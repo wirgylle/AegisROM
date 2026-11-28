@@ -13,7 +13,7 @@
 import { forEachZipEntry, listZipNames } from './zipReader.ts';
 import { safeZipPath } from './portMasterInstall.ts';
 
-export type ThemeCatalogId = 'oga' | 'onion';
+export type ThemeCatalogId = 'oga' | 'onion' | 'spruce';
 
 export const OGA_RESOLUTIONS = ['480x320', '640x480', '854x480', '960x544', '720x720'] as const;
 export type OgaResolution = (typeof OGA_RESOLUTIONS)[number];
@@ -119,6 +119,40 @@ export function parseOnionCatalog(md: string): { themes: ThemeEntry[]; pages: st
   return { themes, pages };
 }
 
+// Галерея spruceOS (README spruceUI/PyUI-Themes): <a href=".../releases/download/<tag>/<file>.7z">
+// <img title="Name" … src="preview"> … <small><i>Author</i></small>. Тема — архив .7z, на карту
+// он кладётся в Themes как есть, spruce распаковывает его сам при следующей загрузке.
+// The spruceOS gallery. A theme is a .7z archive, copied into Themes as is; spruce unpacks it
+// on the next boot.
+export function parseSpruceGallery(md: string): ThemeEntry[] {
+  const out: ThemeEntry[] = [];
+  const seen = new Set<string>();
+  const re =
+    /<a href="(https:\/\/github\.com\/spruceUI\/PyUI-Themes\/releases\/download\/[A-Za-z0-9._-]+\/([^"/?#]+?\.7z))">\s*<img title="([^"]*)"[^>]*?src="([^"]+)"[\s\S]*?<\/a>(?:\s*<br\s*\/?>)?\s*(?:<small><i>([^<]*)<\/i><\/small>)?/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(md))) {
+    const [, downloadUrl, fileEnc, title, previewUrl, author] = m;
+    if (seen.has(downloadUrl)) continue;
+    seen.add(downloadUrl);
+    let file = fileEnc;
+    try {
+      file = decodeURIComponent(fileEnc);
+    } catch {}
+    const folder = file.replace(/\.7z$/i, '');
+    out.push({
+      id: `spruce:${folder.toLowerCase()}`,
+      catalog: 'spruce',
+      name: decodeEntities(title).trim() || folder,
+      author: decodeEntities(author || '').trim(),
+      pageUrl: 'https://github.com/spruceUI/PyUI-Themes',
+      previewUrl,
+      downloadUrl,
+      folderName: folder,
+    });
+  }
+  return out;
+}
+
 // Подходит ли тема к экрану: «да» сначала, потом «не проверена», «нет» скрываем.
 // Whether a theme fits the screen: "yes" first, then "untested"; "no" is hidden.
 export function filterOgaByResolution(list: ThemeEntry[], res: OgaResolution | 'all'): ThemeEntry[] {
@@ -175,7 +209,11 @@ async function findChild(dir: any, name: string): Promise<any | null> {
 // Установлена ли уже тема (есть папка с таким именем). / Whether the theme folder already exists.
 export async function installedThemeFolders(themesDir: any): Promise<Set<string>> {
   const out = new Set<string>();
-  for await (const e of themesDir.values()) if (e.kind === 'directory') out.add(String(e.name).toLowerCase());
+  for await (const e of themesDir.values()) {
+    const n = String(e.name).toLowerCase();
+    if (e.kind === 'directory') out.add(n);
+    else if (n.endsWith('.7z')) out.add(n.slice(0, -3));
+  }
   return out;
 }
 
@@ -230,6 +268,31 @@ export async function installThemeZip(
     onProgress?.(idx + 1, total);
   });
   return { folder: layout.folders.join(', '), folders: layout.folders, files };
+}
+
+/**
+ * Ставит скачанную тему любого каталога: zip распаковывается (installThemeZip),
+ * .7z spruceOS кладётся файлом. Существующее не трогаем (ThemeExistsError).
+ * Installs a downloaded theme of any catalog: a zip is unpacked, a spruceOS .7z is copied as
+ * a file. Nothing existing is touched (ThemeExistsError).
+ */
+export async function installThemeBytes(
+  themesDir: any,
+  bytes: Uint8Array,
+  entry: Pick<ThemeEntry, 'catalog' | 'folderName'>,
+  onProgress?: (done: number, total: number) => void,
+): Promise<{ folder: string; folders: string[]; files: number }> {
+  if (entry.catalog !== 'spruce') return installThemeZip(themesDir, bytes, entry, onProgress);
+  const file = `${entry.folderName}.7z`;
+  const fs = safeZipPath(file);
+  if (!fs || fs.length !== 1) throw new Error(`bad theme file: ${file}`);
+  if ((await findChild(themesDir, file)) || (await findChild(themesDir, entry.folderName))) throw new ThemeExistsError(entry.folderName);
+  const fh = await themesDir.getFileHandle(file, { create: true });
+  const w = await fh.createWritable();
+  await w.write(bytes as unknown as BufferSource);
+  await w.close();
+  onProgress?.(1, 1);
+  return { folder: file, folders: [file], files: 1 };
 }
 
 export const themeCatalogUrl = (catalog: ThemeCatalogId, page?: string) =>
