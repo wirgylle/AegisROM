@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Generates a crisp AegisROM icon ( vibrant royal-blue & emerald shield + retro D-pad & arcade buttons )
@@ -362,9 +363,32 @@ func buildCOFFSyso(icon1, icon2, icon3, icon4, grpIcon, manifest []byte) []byte 
 	return coff.Bytes()
 }
 
-// Note: Using <gdiScaling>true</gdiScaling> instead of raw PerMonitorV2 ensures Windows 11 automatically scales
-// all Win32 controls, buttons, and TrueType fonts crisply on 125%, 150%, and 200% High-DPI displays so nothing is ever tiny!
-const win11ManifestXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+// RU: Два манифеста.
+//   - Setup.exe (aegis-setup): без объявления DPI + gdiScaling — мастер установки из Win32-контролов
+//     с размерами в пикселях, Windows сама растягивает его на 125–200%.
+//   - AegisROM.exe (aegis-gui): PerMonitorV2. Своё окно (WebView2) рисует страницу в реальном DPI
+//     монитора. С gdiScaling процесс получал контекст UNAWARE_GDISCALED, Wails считал DPI уже
+//     настроенным и не включал PerMonitorV2, а Windows растягивала окно картинкой — отсюда размытость.
+//     Мастер установки и классическое окно внутри AegisROM.exe переключают свой поток обратно
+//     в UNAWARE_GDISCALED (см. cmd/aegis-gui/dpi_windows.go).
+// EN: Two manifests.
+//   - Setup.exe (aegis-setup): DPI-unaware + gdiScaling — a Win32 wizard sized in pixels that Windows
+//     stretches at 125–200%.
+//   - AegisROM.exe (aegis-gui): PerMonitorV2. The native window (WebView2) renders at the monitor's
+//     real DPI. With gdiScaling the process got UNAWARE_GDISCALED, Wails treated DPI as already set
+//     and skipped PerMonitorV2, and Windows bitmap-stretched the window, which made it blurry.
+//     The installer wizard and the classic window inside AegisROM.exe switch their thread back to
+//     UNAWARE_GDISCALED (see cmd/aegis-gui/dpi_windows.go).
+const guiDPISettingsXML = `      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>`
+
+const setupDPISettingsXML = `      <gdiScaling xmlns="http://schemas.microsoft.com/SMI/2017/WindowsSettings">true</gdiScaling>`
+
+func win11ManifestXML(dpiSettings string) string {
+	return strings.Replace(win11ManifestTemplate, "{{DPI_SETTINGS}}", dpiSettings, 1)
+}
+
+const win11ManifestTemplate = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity type="win32" name="AegisROM.Desktop.App" version="0.6.0.0" processorArchitecture="amd64"/>
   <description>AegisROM — R36S &amp; Retro Console ROM Cataloger &amp; Scraper</description>
@@ -388,7 +412,7 @@ const win11ManifestXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?
   </compatibility>
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>
-      <gdiScaling xmlns="http://schemas.microsoft.com/SMI/2017/WindowsSettings">true</gdiScaling>
+{{DPI_SETTINGS}}
     </windowsSettings>
   </application>
 </assembly>`
@@ -410,6 +434,8 @@ func main() {
 	_ = os.WriteFile(filepath.Join("public", "favicon.ico"), icoBytes, 0644)
 	_ = os.WriteFile(filepath.Join("public", "aegisrom-icon.png"), png256, 0644)
 
-	sysoBytes := buildCOFFSyso(png256, dib48, dib32, dib16, grpBytes, []byte(win11ManifestXML))
-	_ = os.WriteFile(filepath.Join("cmd", "aegis-gui", "rsrc_windows_amd64.syso"), sysoBytes, 0644)
+	guiSyso := buildCOFFSyso(png256, dib48, dib32, dib16, grpBytes, []byte(win11ManifestXML(guiDPISettingsXML)))
+	_ = os.WriteFile(filepath.Join("cmd", "aegis-gui", "rsrc_windows_amd64.syso"), guiSyso, 0644)
+	setupSyso := buildCOFFSyso(png256, dib48, dib32, dib16, grpBytes, []byte(win11ManifestXML(setupDPISettingsXML)))
+	_ = os.WriteFile(filepath.Join("cmd", "aegis-setup", "rsrc_windows_amd64.syso"), setupSyso, 0644)
 }

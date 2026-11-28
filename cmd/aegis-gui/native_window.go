@@ -241,6 +241,10 @@ func runNativeWindow(handler http.Handler, appDir string, quit <-chan struct{}) 
 	})
 
 	nativeWindowActive.Store(true)
+	// Чёткое окно на 125–200%: поток окна в PerMonitorV2 до создания окон Wails, после — обратно.
+	// Sharp window at 125–200%: the window thread is PerMonitorV2 before Wails creates windows, then back.
+	useNativeWindowThreadDPI()
+	defer useClassicThreadDPI()
 	app := application.New(application.Options{
 		Name:        "AegisROM",
 		Description: "AegisROM",

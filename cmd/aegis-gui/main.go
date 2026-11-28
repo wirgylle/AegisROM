@@ -567,6 +567,9 @@ func buildXmlMappingCandidatesForFolder(folder string) []aegiscore.XmlMappingCan
 
 func main() {
 	runtime.LockOSThread()
+	// Мастер и классическое окно — в старом режиме DPI; своё окно включает PerMonitorV2 само.
+	// Wizard and classic window keep the old DPI mode; the native window turns on PerMonitorV2 itself.
+	useClassicThreadDPI()
 	aegiscore.SetLogger(appendLog)
 	stripSelfZoneIdentifier()
 	procCoInitializeEx.Call(0, 0x2)

@@ -164,7 +164,6 @@ jobs:
           path: |
             public/downloads/AegisROM-Setup-v*-Win11-x64.exe
             public/downloads/AegisROM-Portable-Win11-x64.exe
-            public/downloads/aegis-scanner-win11-x64.exe
             public/downloads/AegisROM-v*-Win11-x64.zip
             public/downloads/version.json
 
@@ -209,7 +208,6 @@ jobs:
           files: |
             public/downloads/AegisROM-Setup-v*-Win11-x64.exe
             public/downloads/AegisROM-Portable-Win11-x64.exe
-            public/downloads/aegis-scanner-win11-x64.exe
             public/downloads/AegisROM-v*-Win11-x64.zip
             public/downloads/version.json
 
@@ -248,7 +246,6 @@ jobs:
           files: |
             public/downloads/AegisROM-Setup-v*-Win11-x64.exe
             public/downloads/AegisROM-Portable-Win11-x64.exe
-            public/downloads/aegis-scanner-win11-x64.exe
             public/downloads/AegisROM-v*-Win11-x64.zip
             public/downloads/version.json
 

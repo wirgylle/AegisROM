@@ -14,7 +14,6 @@ export const RELEASE_DOWNLOAD_BASE = `https://github.com/wirgylle/AegisROM/relea
 export const DOWNLOAD_SETUP_URL = `${RELEASE_DOWNLOAD_BASE}/${SETUP_EXE_FILENAME}`;
 export const DOWNLOAD_ZIP_URL = `${RELEASE_DOWNLOAD_BASE}/${ZIP_PKG_FILENAME}`;
 export const DOWNLOAD_PORTABLE_URL = `${RELEASE_DOWNLOAD_BASE}/${PORTABLE_EXE_FILENAME}`;
-export const DOWNLOAD_SCANNER_EXE_URL = `${RELEASE_DOWNLOAD_BASE}/aegis-scanner-win11-x64.exe`;
 
 // RU: Адреса для доната («Угостить разработчика кофе») лежат в src/data/donate.ts.
 // EN: Donation addresses ("Buy the developer a coffee") live in src/data/donate.ts.
