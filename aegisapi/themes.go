@@ -23,6 +23,8 @@ import (
 var themeCatalogURLs = map[string]string{
 	"oga":   "https://raw.githubusercontent.com/Jetup13/Emulationstation-OGA-Theme-Gallery/main/README.md",
 	"onion": "https://raw.githubusercontent.com/OnionUI/Themes/main/generated/custom/index.md",
+	// Галерея тем spruceOS (PyUI-Themes). / The spruceOS theme gallery (PyUI-Themes).
+	"spruce": "https://raw.githubusercontent.com/spruceUI/PyUI-Themes/HEAD/README.md",
 }
 
 // Каталог Onion разбит на страницы index-15-8a.md и т.п. / The Onion catalog is paged.
@@ -35,6 +37,9 @@ var themeDownloadPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`^https://codeload\.github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/zip/HEAD$`),
 	// Готовый архив темы Onion. / A packaged Onion theme.
 	regexp.MustCompile(`^https://raw\.githubusercontent\.com/OnionUI/Themes/main/release/[^?#]+\.zip$`),
+	// Тема spruceOS: архив .7z из релиза PyUI-Themes, на карту кладётся как есть.
+	// A spruceOS theme: a .7z from a PyUI-Themes release, copied to the card as is.
+	regexp.MustCompile(`^https://github\.com/spruceUI/PyUI-Themes/releases/download/[A-Za-z0-9._-]+/[^/?#]+\.7z$`),
 }
 
 func isThemeDownloadURL(u string) bool {

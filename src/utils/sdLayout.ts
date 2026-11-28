@@ -63,7 +63,7 @@ export interface SdSource {
 
 export interface SdThemeSource {
   // Каталог тем (src/utils/themeCatalog.ts). / Theme catalog.
-  catalog: 'oga' | 'onion';
+  catalog: 'oga' | 'onion' | 'spruce';
   // Папка тем от корня карты. / Themes folder from the card root.
   dir: string;
 }
@@ -285,6 +285,7 @@ export const SD_FIRMWARE_PROFILES: Record<SdRepairFirmwareId, SdFirmwareProfile>
   miyoo_spruce: {
     id: 'miyoo_spruce',
     rootKey: 'sd.root.cardRoot',
+    themes: { catalog: 'spruce', dir: 'Themes' },
     romsDir: 'Roms',
     items: [
       sys('.tmp_update', 'sd.why.tmpUpdate', SPRUCE_RELEASES),
@@ -297,6 +298,7 @@ export const SD_FIRMWARE_PROFILES: Record<SdRepairFirmwareId, SdFirmwareProfile>
       { label: 'spruceOS: README', url: 'https://github.com/spruceUI/spruceOS' },
       { label: 'spruceOS wiki: Installation', url: 'https://github.com/spruceUI/spruceOS/wiki/01.-Installation-Instructions' },
       { label: 'spruceOS wiki: Adding Games', url: 'https://github.com/spruceUI/spruceOS/wiki/11.-Adding-Games' },
+      { label: 'spruceOS themes (PyUI-Themes)', url: 'https://github.com/spruceUI/PyUI-Themes' },
     ],
   },
   trimui_crossmix: {

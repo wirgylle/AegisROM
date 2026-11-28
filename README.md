@@ -70,7 +70,7 @@ The app scans your collection and identifies games by checksums and disc serial 
 - **Hacks and translations** `beta`: detected by name tags (`[T+Rus]`, `[h1]`, `(Hack)`), by DAT hash and by patches in `patch/`. 1G1R doesn't delete them as duplicates but offers to move them to `hackroms/`. The game card shows how a ROM differs from the original. Status filter and sort, "Russian translations only" and "No hacks" builds.
 - **ROM patcher** `beta`: IPS, UPS, BPS and xdelta. Adds a `[T+Rus]` or `[Hack]` tag, puts the result in `hackroms/` and the patch in `patch/`. Details: [docs/hacks.en.md](docs/hacks.en.md) · [Русский](docs/hacks.md).
 - **Cleanup** of junk: `._*` files, stray images, empty service folders.
-- **SD card repair** for your firmware: checks the folders the firmware needs (BIOS, themes, Tools, saves, music…) and the console folders, shows a plan and creates only what is missing. Nothing is deleted or overwritten. Warns when firmware parts are gone (for example ThemeMaster on dArkOS, `.tmp_update` on Onion) and links to where to get them. Profiles: **ArkOS, dArkOS, muOS, KNULLI, Batocera, ROCKNIX, AmberELEC, EmuELEC, Onion OS, spruceOS, CrossMix OS, MinUI**. Themes can be downloaded right there: the ThemeMaster gallery for ArkOS/dArkOS (filtered for the R36S screen) and the official Onion theme repository, each theme into its own new folder. Details: [docs/sd-repair.md](docs/sd-repair.md).
+- **SD card repair** for your firmware: checks the folders the firmware needs (BIOS, themes, Tools, saves, music…) and the console folders, shows a plan and creates only what is missing. Nothing is deleted or overwritten. Warns when firmware parts are gone (for example ThemeMaster on dArkOS, `.tmp_update` on Onion) and links to where to get them. Profiles: **ArkOS, dArkOS, muOS, KNULLI, Batocera, ROCKNIX, AmberELEC, EmuELEC, Onion OS, spruceOS, CrossMix OS, MinUI**. Themes can be downloaded right there: the ThemeMaster gallery for ArkOS/dArkOS (filtered for the R36S screen) the official Onion theme repository and the spruceOS gallery, each theme into its own new folder. Details: [docs/sd-repair.md](docs/sd-repair.md).
 - **Combine**: drop new ROMs into a buffer folder, and the app identifies, renames and sorts them into console folders by itself.
 
 <p align="center"><img src="docs/screenshots/tools.png" alt="Tools" width="900" /></p>
@@ -99,10 +99,17 @@ The app scans your collection and identifies games by checksums and disc serial 
 - Auto-detection of emulators installed on the PC and launching a game right from its card `beta`.
 - Checking PortMaster ports on the PC before copying them to the console `beta`.
 - **BIOS**: a beginner guide to what each console needs, MD5 check against the libretro database and copying BIOS files into a build.
+- **Themes & tools** `beta` (0.6.4): put together a kit for your firmware and copy it to the card with one button, no scripts. Themes come from the same catalogs as in SD card repair (ArkOS/dArkOS, Onion, spruceOS). Tools and apps with a stable download (ThemeMaster, Background Music Player, Onion Speed Test and Time Quick Fix, MinUI Terminal, Syncthing and Grout) are downloaded into the app first and then laid out into the right firmware folders (`tools/`, `App/`, `Tools/<device>/`…). Everything else (PortMaster, Onion community apps, Batocera/KNULLI and muOS themes) comes as a step-by-step instruction with a link to the source. Nothing on the card is overwritten. Details: [docs/extras.md](docs/extras.md).
 
 <p align="center"><img src="docs/screenshots/environment.png" alt="Emulator environment" width="900" /></p>
 
 <p align="center"><img src="docs/screenshots/bios.png" alt="BIOS section" width="900" /></p>
+
+<p align="center"><img src="docs/screenshots/extras-kit-en.png" alt="Themes & tools: a kit for ArkOS" width="900" /></p>
+
+| Themes for the kit | Copied to the card |
+|---|---|
+| <img src="docs/screenshots/extras-themes-en.png" alt="Choosing themes for the kit" /> | <img src="docs/screenshots/extras-upload-en.png" alt="Kit copied to the card" /> |
 
 ### ⚙️ Settings
 The Settings button in the header: theme (light, dark or same as system), language, start section and library view, sorting, 1G1R priority, rename on sort, scraper, duplicate deletion, combine and SD card. These values apply on every start; switches inside sections change only the current session.

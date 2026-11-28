@@ -5,10 +5,11 @@ import {
   OGA_RESOLUTIONS,
   ThemeExistsError,
   filterOgaByResolution,
-  installThemeZip,
+  installThemeBytes,
   installedThemeFolders,
   parseOgaGallery,
   parseOnionCatalog,
+  parseSpruceGallery,
   themeCatalogUrl,
   themeDownloadUrl,
   type OgaResolution,
@@ -24,16 +25,19 @@ import { fetchWithProgress, pctOf } from '../utils/portMasterInstall';
 
 interface ThemeDownloadModalProps {
   catalog: ThemeCatalogId;
-  // Папка тем на карте (уже существует). / The card's themes folder (already exists).
-  themesDir: any;
+  // Папка тем на карте (уже существует); в режиме набора может не быть.
+  // The card's themes folder (already exists); may be absent in kit mode.
+  themesDir?: any;
   themesPath: string;
+  // Режим набора: тема не ставится, а добавляется в набор. / Kit mode: add to the kit instead of installing.
+  kit?: { has: (entry: ThemeEntry) => boolean; toggle: (entry: ThemeEntry) => void };
   onInstalled?: (folder: string, files: number) => void;
   onClose: () => void;
 }
 
 type Job = { phase: 'download' | 'unpack'; done: number; total: number } | { phase: 'done'; files: number } | { phase: 'error'; msg: string };
 
-export const ThemeDownloadModal: React.FC<ThemeDownloadModalProps> = ({ catalog, themesDir, themesPath, onInstalled, onClose }) => {
+export const ThemeDownloadModal: React.FC<ThemeDownloadModalProps> = ({ catalog, themesDir, themesPath, kit, onInstalled, onClose }) => {
   const { t, tf } = useI18n();
   const [themes, setThemes] = useState<ThemeEntry[]>([]);
   const [pages, setPages] = useState<string[]>([]);
@@ -46,6 +50,7 @@ export const ThemeDownloadModal: React.FC<ThemeDownloadModalProps> = ({ catalog,
   const [jobs, setJobs] = useState<Record<string, Job>>({});
 
   const refreshInstalled = useCallback(async () => {
+    if (!themesDir) return;
     try {
       setInstalled(await installedThemeFolders(themesDir));
     } catch {}
@@ -61,6 +66,8 @@ export const ThemeDownloadModal: React.FC<ThemeDownloadModalProps> = ({ catalog,
         const md = await r.text();
         if (catalog === 'oga') {
           setThemes(parseOgaGallery(md));
+        } else if (catalog === 'spruce') {
+          setThemes(parseSpruceGallery(md));
         } else {
           const parsed = parseOnionCatalog(md);
           setThemes((prev) => {
@@ -94,12 +101,13 @@ export const ThemeDownloadModal: React.FC<ThemeDownloadModalProps> = ({ catalog,
   const busy = Object.values(jobs).some((j) => j.phase === 'download' || j.phase === 'unpack');
 
   const install = async (entry: ThemeEntry) => {
+    if (!themesDir) return;
     const set = (j: Job) => setJobs((prev) => ({ ...prev, [entry.id]: j }));
     set({ phase: 'download', done: 0, total: 0 });
     try {
       const zip = await fetchWithProgress(themeDownloadUrl(entry.downloadUrl), (done, total) => set({ phase: 'download', done, total }));
       set({ phase: 'unpack', done: 0, total: 0 });
-      const r = await installThemeZip(themesDir, zip, entry, (done, total) => set({ phase: 'unpack', done, total }));
+      const r = await installThemeBytes(themesDir, zip, entry, (done, total) => set({ phase: 'unpack', done, total }));
       set({ phase: 'done', files: r.files });
       onInstalled?.(r.folder, r.files);
       await refreshInstalled();
@@ -130,7 +138,7 @@ export const ThemeDownloadModal: React.FC<ThemeDownloadModalProps> = ({ catalog,
             <Palette className="w-5 h-5 text-violet-500 shrink-0 mt-0.5" />
             <div className="min-w-0">
               <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">{t(`themes.title.${catalog}`)}</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{tf('themes.subtitle', { path: themesPath })}</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{tf(kit ? 'themes.subtitleKit' : 'themes.subtitle', { path: themesPath })}</p>
             </div>
           </div>
           <button onClick={onClose} aria-label={t('sd.plan.cancel')} className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200">
@@ -214,7 +222,21 @@ export const ThemeDownloadModal: React.FC<ThemeDownloadModalProps> = ({ catalog,
                       </div>
                     )}
                     <div className="mt-auto pt-1">
-                      {isInstalled ? (
+                      {kit ? (
+                        <button
+                          type="button"
+                          onClick={() => kit.toggle(x)}
+                          data-kit-theme={kit.has(x) ? 'in' : 'out'}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold ${
+                            kit.has(x)
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 hover:bg-emerald-200'
+                              : 'bg-violet-600 text-white hover:bg-violet-700'
+                          }`}
+                        >
+                          {kit.has(x) ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}{' '}
+                          {t(kit.has(x) ? 'themes.inKit' : 'themes.addKit')}
+                        </button>
+                      ) : isInstalled ? (
                         <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
                           <CheckCircle2 className="w-3.5 h-3.5" /> {j?.phase === 'done' ? statusLine(j) : t('themes.already')}
                         </span>

@@ -117,6 +117,11 @@ const EN: Dict = {
   'themes.more': 'Load more',
   'themes.footer.oga': 'Catalog: Emulationstation OGA Theme Gallery, the same list ThemeMaster uses. Themes come from their authors\' GitHub repositories.',
   'themes.footer.onion': 'Catalog: the official OnionUI/Themes repository.',
+  'themes.title.spruce': 'spruceOS themes',
+  'themes.footer.spruce': 'Catalog: spruceUI/PyUI-Themes. A theme is copied into Themes as a .7z; spruce unpacks it on the next boot.',
+  'themes.subtitleKit': 'Pick themes for the kit. They are downloaded into the app and copied into {path} on the card later.',
+  'themes.addKit': 'Add to kit',
+  'themes.inKit': 'In the kit',
   'sd.log.themeInstalled': '🎨 Theme installed: {folder} ({files} files).',
 };
 
@@ -232,6 +237,11 @@ const RU: Dict = {
   'themes.more': 'Показать ещё',
   'themes.footer.oga': 'Каталог: Emulationstation OGA Theme Gallery, тот же список, что у ThemeMaster. Темы качаются из GitHub-репозиториев авторов.',
   'themes.footer.onion': 'Каталог: официальный репозиторий OnionUI/Themes.',
+  'themes.title.spruce': 'Темы spruceOS',
+  'themes.footer.spruce': 'Каталог: spruceUI/PyUI-Themes. Тема кладётся в Themes архивом .7z, spruce распакует её при следующей загрузке.',
+  'themes.subtitleKit': 'Выбери темы в набор. Они скачаются в приложение, а на флешку в {path} лягут потом.',
+  'themes.addKit': 'В набор',
+  'themes.inKit': 'В наборе',
   'sd.log.themeInstalled': '🎨 Тема установлена: {folder} (файлов {files}).',
 };
 

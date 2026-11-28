@@ -1821,7 +1821,7 @@ export function App() {
   const [isRepairingSd, setIsRepairingSd] = useState(false);
   const [sdRepairPlan, setSdRepairPlan] = useState<SdRepairPlan | null>(null);
   const [sdRepairLoading, setSdRepairLoading] = useState(false);
-  const [themeTarget, setThemeTarget] = useState<{ catalog: 'oga' | 'onion'; dir: any; path: string } | null>(null);
+  const [themeTarget, setThemeTarget] = useState<{ catalog: 'oga' | 'onion' | 'spruce'; dir: any; path: string } | null>(null);
   const [isApplyingXml, setIsApplyingXml] = useState(false);
   // Проверка ромов (Инструменты). / ROM check (Tools).
   const [isCheckingRoms, setIsCheckingRoms] = useState(false);
