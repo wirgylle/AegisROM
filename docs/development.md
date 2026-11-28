@@ -60,7 +60,7 @@ npm run release:win
 
 1. Собирает фронтенд (`vite build`) и копирует `dist/` в `cmd/aegis-gui/webdist/` (без `.exe`/`.zip`, чтобы бинарники не вшивались в приложение).
 2. Генерирует иконки и манифест Windows (`cmd/gen-rsrc`). Это перезаписывает `.syso` и иконки в `public/` — если вы их не меняли, откатите: `git checkout -- cmd/aegis-gui/rsrc_windows_amd64.syso cmd/aegis-setup/rsrc_windows_amd64.syso cmd/aegis-setup/payload/favicon.ico public/favicon.ico public/aegisrom-icon.png public/downloads/version.json`.
-3. Кросс-компилирует `aegis-scanner-win11-x64.exe`, `AegisROM.exe`, `AegisROM-Portable-Win11-x64.exe` (`-H=windowsgui`).
+3. Кросс-компилирует `AegisROM.exe`, `AegisROM-Portable-Win11-x64.exe` (`-H=windowsgui`).
 4. Сжимает `AegisROM.exe` в `cmd/aegis-setup/payload/AegisROM.exe.gz` и собирает `AegisROM-Setup-v<версия>-Win11-x64.exe`.
 5. Упаковывает `AegisROM-v<версия>-Win11-x64.zip` и обновляет `public/downloads/version.json`.
 

@@ -23,7 +23,7 @@
 │   ├── winsetup/         # Поиск старых копий в реестре/AppData, миграция БД, деинсталляция
 │   └── gen-rsrc/         # Генератор .syso ресурсов, иконок и манифеста Windows 11
 ├── public/
-│   └── downloads/        # Сюда кладёт результат release:win (в git только aegis-scanner.go и version.json)
+│   └── downloads/        # Сюда кладёт результат release:win (в git только version.json)
 ├── scripts/
 │   └── release-win.mjs   # Сборка Windows-дистрибутивов (npm run release:win)
 ├── src/                  # Фронтенд: React 19 + Vite + Tailwind 4
@@ -53,6 +53,6 @@
 ## Известный технический долг
 
 - `src/App.tsx` — монолит на несколько тысяч строк; `cmd/aegis-gui/main.go` после выноса ядра ~3.4k строк Win32-кода.
-- Исходник сканера продублирован: `cmd/aegis-scanner/main.go`, `public/downloads/aegis-scanner.go` (из него собирается релизный `.exe` и он отдаётся на скачивание), `src/data/goScannerSource.ts`.
+- `cmd/aegis-scanner` — консольный сканер для разработки, в релизы не входит (с 0.6.4). / Dev-only CLI scanner, not shipped since 0.6.4.
 - Тесты есть у `aegiscore`, `aegisapi` и `cmd/aegis-server`; у фронтенда тестов нет.
 - Файловые операции (скан, переименование, экспорт сборок) фронтенд делает сам через File System Access API (`showDirectoryPicker`, `createWritable`, `removeEntry`): ~150 мест в `src/App.tsx`, ~45 в `SmartBuildsAndConverterTab.tsx`, `utils/persistentHandles.ts`. Это работает только в Chromium и не работает в Docker/NAS-режиме. Перенос в Go API — шаг 4.

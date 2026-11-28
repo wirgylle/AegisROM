@@ -140,7 +140,6 @@ The macOS version (one `.dmg` for Intel and Apple Silicon) is new in 0.6.0 and h
 | `AegisROM-Setup-vX.Y.Z-Win11-x64.exe` | **Installer.** Recommended. Installs to `C:\Program Files\AegisROM`, creates shortcuts, removes old copies, migrates settings. |
 | `AegisROM-Portable-Win11-x64.exe` | **Portable version** in a single file, no installation. |
 | `AegisROM-vX.Y.Z-Win11-x64.zip` | Full archive with all components. |
-| `aegis-scanner-win11-x64.exe` | Standalone command-line scanner for advanced users. |
 | `AegisROM-vX.Y.Z-macOS-universal.dmg` | **macOS** `beta`, Intel and Apple Silicon. Drag AegisROM to Applications. |
 
 3. Run the installer and follow the wizard.

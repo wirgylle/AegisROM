@@ -18,7 +18,6 @@ cmd/aegis-setup/payload/AegisROM.exe.gz
 
 # Release binaries: published via GitHub Releases, never committed
 public/downloads/*
-!public/downloads/aegis-scanner.go
 !public/downloads/version.json
 *.exe
 *.zip
