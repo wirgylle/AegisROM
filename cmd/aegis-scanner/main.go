@@ -176,6 +176,9 @@ func main() {
 	}
 }
 
+// biosDirRe: папка BIOS («bios», «PSX BIOS», «_bios»), но не «Biosphere». / A BIOS folder, not "Biosphere".
+var biosDirRe = regexp.MustCompile(`(?i)(^|[\s_\-.()\[\]])bios(es)?($|[\s_\-.()\[\]])`)
+
 func scanDirectoryWithPermissionHandling(rootPath string, platformFilter string, jobs chan<- Job) error {
 	return filepath.Walk(rootPath, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -189,7 +192,8 @@ func scanDirectoryWithPermissionHandling(rootPath string, platformFilter string,
 
 		if info.IsDir() {
 			name := info.Name()
-			if strings.HasPrefix(name, ".") || name == "$RECYCLE.BIN" || name == "System Volume Information" {
+			// Папки BIOS не сканируем: там не игры. / BIOS folders are not scanned: they hold no games.
+			if strings.HasPrefix(name, ".") || name == "$RECYCLE.BIN" || name == "System Volume Information" || biosDirRe.MatchString(name) {
 				return filepath.SkipDir
 			}
 			return nil

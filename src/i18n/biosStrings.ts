@@ -94,6 +94,13 @@ const EN: Dict = {
   'bios.build.skippedLog': 'BIOS not copied: {reason}',
   'bios.build.noAccess': 'no access to the BIOS folder',
   'bios.build.nothing': 'no verified BIOS for consoles in this build',
+  'app.scan.biosDirsSkippedLog': "BIOS folders skipped, they hold no games ({count}): {dirs}",
+  'app.scan.biosFilesSkippedLog': "BIOS files skipped, they are not games: {count}",
+  'bios.cleanup.badge': "BIOS in database: {count}",
+  'bios.cleanup.hint': "These records are BIOS files, not games. Remove them from the database? Files on disk stay where they are.",
+  'bios.cleanup.confirm': "Remove {count}",
+  'bios.cleanup.cancel': "Cancel",
+  'bios.cleanup.doneLog': "Removed {count} BIOS records from the database. Files on disk are untouched.",
 };
 
 const RU: Dict = {
@@ -185,6 +192,13 @@ const RU: Dict = {
   'bios.build.skippedLog': 'BIOS не скопированы: {reason}',
   'bios.build.noAccess': 'нет доступа к папке BIOS',
   'bios.build.nothing': 'для консолей сборки нет проверенных BIOS',
+  'app.scan.biosDirsSkippedLog': "Пропущены папки BIOS, в них нет игр ({count}): {dirs}",
+  'app.scan.biosFilesSkippedLog': "Пропущены файлы BIOS, это не игры: {count}",
+  'bios.cleanup.badge': "BIOS в базе: {count}",
+  'bios.cleanup.hint': "Эти записи — файлы BIOS, а не игры. Убрать их из базы? Файлы на диске останутся на месте.",
+  'bios.cleanup.confirm': "Убрать {count}",
+  'bios.cleanup.cancel': "Отмена",
+  'bios.cleanup.doneLog': "Из базы убрано записей BIOS: {count}. Файлы на диске не тронуты.",
 };
 
 const DE: Dict = {
@@ -276,6 +290,13 @@ const DE: Dict = {
   'bios.build.skippedLog': 'BIOS nicht kopiert: {reason}',
   'bios.build.noAccess': 'kein Zugriff auf den BIOS-Ordner',
   'bios.build.nothing': 'keine geprüften BIOS für die Konsolen in diesem Build',
+  'app.scan.biosDirsSkippedLog': "BIOS-Ordner übersprungen, sie enthalten keine Spiele ({count}): {dirs}",
+  'app.scan.biosFilesSkippedLog': "BIOS-Dateien übersprungen, das sind keine Spiele: {count}",
+  'bios.cleanup.badge': "BIOS in der Datenbank: {count}",
+  'bios.cleanup.hint': "Diese Einträge sind BIOS-Dateien, keine Spiele. Aus der Datenbank entfernen? Die Dateien auf der Festplatte bleiben erhalten.",
+  'bios.cleanup.confirm': "{count} entfernen",
+  'bios.cleanup.cancel': "Abbrechen",
+  'bios.cleanup.doneLog': "{count} BIOS-Einträge aus der Datenbank entfernt. Dateien auf der Festplatte unverändert.",
 };
 
 const ES: Dict = {
@@ -367,6 +388,13 @@ const ES: Dict = {
   'bios.build.skippedLog': 'BIOS no copiadas: {reason}',
   'bios.build.noAccess': 'sin acceso a la carpeta de BIOS',
   'bios.build.nothing': 'no hay BIOS verificadas para las consolas de esta compilación',
+  'app.scan.biosDirsSkippedLog': "Carpetas BIOS omitidas, no contienen juegos ({count}): {dirs}",
+  'app.scan.biosFilesSkippedLog': "Archivos BIOS omitidos, no son juegos: {count}",
+  'bios.cleanup.badge': "BIOS en la base: {count}",
+  'bios.cleanup.hint': "Estos registros son archivos BIOS, no juegos. ¿Quitarlos de la base? Los archivos del disco no se tocan.",
+  'bios.cleanup.confirm': "Quitar {count}",
+  'bios.cleanup.cancel': "Cancelar",
+  'bios.cleanup.doneLog': "Se quitaron {count} registros BIOS de la base. Los archivos del disco no se tocaron.",
 };
 
 const FR: Dict = {
@@ -458,6 +486,13 @@ const FR: Dict = {
   'bios.build.skippedLog': 'BIOS non copiés : {reason}',
   'bios.build.noAccess': 'pas d’accès au dossier BIOS',
   'bios.build.nothing': 'aucun BIOS vérifié pour les consoles de cette compilation',
+  'app.scan.biosDirsSkippedLog': "Dossiers BIOS ignorés, ils ne contiennent pas de jeux ({count}) : {dirs}",
+  'app.scan.biosFilesSkippedLog': "Fichiers BIOS ignorés, ce ne sont pas des jeux : {count}",
+  'bios.cleanup.badge': "BIOS dans la base : {count}",
+  'bios.cleanup.hint': "Ces entrées sont des fichiers BIOS, pas des jeux. Les retirer de la base ? Les fichiers sur le disque restent en place.",
+  'bios.cleanup.confirm': "Retirer {count}",
+  'bios.cleanup.cancel': "Annuler",
+  'bios.cleanup.doneLog': "{count} entrées BIOS retirées de la base. Fichiers sur le disque intacts.",
 };
 
 const IT: Dict = {
@@ -549,6 +584,13 @@ const IT: Dict = {
   'bios.build.skippedLog': 'BIOS non copiati: {reason}',
   'bios.build.noAccess': 'nessun accesso alla cartella BIOS',
   'bios.build.nothing': 'nessun BIOS verificato per le console di questa build',
+  'app.scan.biosDirsSkippedLog': "Cartelle BIOS saltate, non contengono giochi ({count}): {dirs}",
+  'app.scan.biosFilesSkippedLog': "File BIOS saltati, non sono giochi: {count}",
+  'bios.cleanup.badge': "BIOS nel database: {count}",
+  'bios.cleanup.hint': "Questi record sono file BIOS, non giochi. Rimuoverli dal database? I file sul disco restano dove sono.",
+  'bios.cleanup.confirm': "Rimuovi {count}",
+  'bios.cleanup.cancel': "Annulla",
+  'bios.cleanup.doneLog': "Rimossi {count} record BIOS dal database. File sul disco intatti.",
 };
 
 const JA: Dict = {
@@ -640,6 +682,13 @@ const JA: Dict = {
   'bios.build.skippedLog': 'BIOSをコピーしませんでした: {reason}',
   'bios.build.noAccess': 'BIOSフォルダーにアクセスできません',
   'bios.build.nothing': 'このビルドの機種向けに確認済みのBIOSがありません',
+  'app.scan.biosDirsSkippedLog': "BIOS フォルダーをスキップしました（ゲームなし、{count}）: {dirs}",
+  'app.scan.biosFilesSkippedLog': "BIOS ファイルをスキップしました（ゲームではありません）: {count}",
+  'bios.cleanup.badge': "データベース内の BIOS: {count}",
+  'bios.cleanup.hint': "これらのレコードはゲームではなく BIOS ファイルです。データベースから削除しますか？ディスク上のファイルはそのままです。",
+  'bios.cleanup.confirm': "{count} 件を削除",
+  'bios.cleanup.cancel': "キャンセル",
+  'bios.cleanup.doneLog': "データベースから BIOS レコードを {count} 件削除しました。ディスク上のファイルは変更されていません。",
 };
 
 const ZH: Dict = {
@@ -731,6 +780,13 @@ const ZH: Dict = {
   'bios.build.skippedLog': 'BIOS 未复制：{reason}',
   'bios.build.noAccess': '无法访问 BIOS 文件夹',
   'bios.build.nothing': '此合集的主机没有已验证的 BIOS',
+  'app.scan.biosDirsSkippedLog': "已跳过 BIOS 文件夹，其中没有游戏（{count}）：{dirs}",
+  'app.scan.biosFilesSkippedLog': "已跳过 BIOS 文件，它们不是游戏：{count}",
+  'bios.cleanup.badge': "数据库中的 BIOS：{count}",
+  'bios.cleanup.hint': "这些记录是 BIOS 文件，不是游戏。要从数据库中移除吗？磁盘上的文件保持不变。",
+  'bios.cleanup.confirm': "移除 {count} 条",
+  'bios.cleanup.cancel': "取消",
+  'bios.cleanup.doneLog': "已从数据库移除 {count} 条 BIOS 记录。磁盘上的文件未改动。",
 };
 
 const SR: Dict = {
@@ -822,6 +878,13 @@ const SR: Dict = {
   'bios.build.skippedLog': 'BIOS nije kopiran: {reason}',
   'bios.build.noAccess': 'nema pristupa BIOS folderu',
   'bios.build.nothing': 'nema proverenih BIOS-a za konzole iz ove kolekcije',
+  'app.scan.biosDirsSkippedLog': "Preskočeni BIOS folderi, u njima nema igara ({count}): {dirs}",
+  'app.scan.biosFilesSkippedLog': "Preskočeni BIOS fajlovi, to nisu igre: {count}",
+  'bios.cleanup.badge': "BIOS u bazi: {count}",
+  'bios.cleanup.hint': "Ovi zapisi su BIOS fajlovi, a ne igre. Ukloniti ih iz baze? Fajlovi na disku ostaju na mestu.",
+  'bios.cleanup.confirm': "Ukloni {count}",
+  'bios.cleanup.cancel': "Otkaži",
+  'bios.cleanup.doneLog': "Iz baze uklonjeno BIOS zapisa: {count}. Fajlovi na disku nisu dirani.",
 };
 
 export const BIOS_STRINGS: Record<string, Dict> = { en: EN, ru: RU, de: DE, es: ES, fr: FR, it: IT, ja: JA, zh: ZH, sr: SR };

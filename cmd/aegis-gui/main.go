@@ -1330,7 +1330,8 @@ func startScan(hwnd uintptr) {
 					lower == "downloaded_images" ||
 					lower == "marquees" ||
 					lower == "banners" ||
-					lower == "videos" {
+					lower == "videos" ||
+					aegiscore.IsBiosDirName(name) {
 					return filepath.SkipDir
 				}
 				return nil
