@@ -4,6 +4,7 @@
 package winsetup
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -209,19 +210,19 @@ func PerformInstall(opts InstallOptions, writeExePayload func(destExe string) er
 	ClearStaleWebViewCaches(oldDirs)
 
 	if err := os.MkdirAll(targetDir, 0755); err != nil {
-		return "", fmt.Errorf("не удалось создать папку %s: %w", targetDir, err)
+		return "", fmt.Errorf("%s: %w", Tf("err.mkdir", targetDir), err)
 	}
 
 	destExe := filepath.Join(targetDir, "AegisROM.exe")
 	selfExe, _ := os.Executable()
 	if !strings.EqualFold(filepath.Clean(selfExe), filepath.Clean(destExe)) {
 		if err := writeExePayload(destExe); err != nil {
-			return "", fmt.Errorf("не удалось записать %s: %w", destExe, err)
+			return "", fmt.Errorf("%s: %w", Tf("err.write", destExe), err)
 		}
 	}
 	st, err := os.Stat(destExe)
 	if err != nil || st.Size() < 100000 {
-		return "", fmt.Errorf("проверка файла %s не пройдена после записи", destExe)
+		return "", errors.New(Tf("err.verify", destExe))
 	}
 
 	if len(iconBytes) > 0 {
@@ -251,7 +252,7 @@ func PerformInstall(opts InstallOptions, writeExePayload func(destExe string) er
 					"--no-prompt",
 					targetDir,
 					iconLoc,
-					"AegisROM v"+AppVersion+" (Beta) — Менеджер библиотек ромов, R36S и PortMaster",
+					Tf("shortcut.desc", AppVersion),
 				)
 			}
 		}
@@ -347,6 +348,13 @@ const (
 	idProgress      = 1009
 	idEditReport    = 1010
 	idLblStatus     = 1011
+	idComboLang     = 1012
+
+	cbsDropDownList = 0x0003
+	cbAddString     = 0x0143
+	cbGetCurSel     = 0x0147
+	cbSetCurSel     = 0x014E
+	cbnSelChange    = 1
 )
 
 type wndClassExW struct {
@@ -387,6 +395,7 @@ type SetupResult struct {
 
 func ShowNativeSetupWindow(writeExePayload func(destExe string) error, iconBytes []byte) SetupResult {
 	var res SetupResult
+	InitLang()
 	report := DiscoverAllInstallations()
 
 	icc := initCommonControlsEx{
@@ -425,7 +434,17 @@ func ShowNativeSetupWindow(writeExePayload func(destExe string) error, iconBytes
 		hProgress    uintptr
 		hLblStatus   uintptr
 		hEditReport  uintptr
+		hComboLang   uintptr
 	)
+	// Подписи, которые меняются при смене языка. / Labels re-texted on a language switch.
+	type labelled struct {
+		h   uintptr
+		get func() string
+	}
+	var labels []labelled
+	setText := func(h uintptr, text string) {
+		procSetWindowTextW.Call(h, uintptr(unsafe.Pointer(UTF16Ptr(text))))
+	}
 
 	getCtrlText := func(h uintptr) string {
 		n, _, _ := procGetWindowTextLengthW.Call(h)
@@ -438,33 +457,35 @@ func ShowNativeSetupWindow(writeExePayload func(destExe string) error, iconBytes
 		return r == bstChecked
 	}
 
-	refreshUI := func() {
+	refreshUI := func(keepDir bool) {
 		report = DiscoverAllInstallations()
 		var statusStr string
 		var reportBox string
 		if !report.HasAny {
-			statusStr = "Готово к чистой установке AegisROM v" + AppVersion + " (Beta)"
-			reportBox = "Других копий AegisROM на компьютере не обнаружено.\r\nБудет выполнена установка в выбранную папку."
+			statusStr = Tf("status.clean", AppVersion)
+			reportBox = T("report.clean")
 		} else if report.HasUpToDate && !report.HasOldCopies && len(report.Installations) == 1 {
-			statusStr = "✔ Установлена актуальная версия v" + AppVersion + " (Beta)"
+			statusStr = Tf("status.uptodate", AppVersion)
 			reportBox = strings.Join(report.SummaryLines, "\r\n")
 		} else {
-			statusStr = fmt.Sprintf("🔄 Найдено копий на ПК: %d — требуется обновление / очистка до v%s", len(report.Installations), AppVersion)
+			statusStr = Tf("status.found", len(report.Installations), AppVersion)
 			reportBox = strings.Join(report.SummaryLines, "\r\n")
 		}
 		procSetWindowTextW.Call(hLblStatus, uintptr(unsafe.Pointer(UTF16Ptr(statusStr))))
 		procSetWindowTextW.Call(hEditReport, uintptr(unsafe.Pointer(UTF16Ptr(reportBox))))
-		procSetWindowTextW.Call(hEditDir, uintptr(unsafe.Pointer(UTF16Ptr(report.PrimaryDir))))
+		if !keepDir {
+			procSetWindowTextW.Call(hEditDir, uintptr(unsafe.Pointer(UTF16Ptr(report.PrimaryDir))))
+		}
 		if report.HasAny {
 			procEnableWindow.Call(hBtnUninst, 1)
 			if report.HasOldCopies {
-				procSetWindowTextW.Call(hBtnInstall, uintptr(unsafe.Pointer(UTF16Ptr("Обновить до v"+AppVersion+" Beta"))))
+				procSetWindowTextW.Call(hBtnInstall, uintptr(unsafe.Pointer(UTF16Ptr(Tf("btn.update", AppVersion)))))
 			} else {
-				procSetWindowTextW.Call(hBtnInstall, uintptr(unsafe.Pointer(UTF16Ptr("Переустановить"))))
+				procSetWindowTextW.Call(hBtnInstall, uintptr(unsafe.Pointer(UTF16Ptr(T("btn.reinstall")))))
 			}
 		} else {
 			procEnableWindow.Call(hBtnUninst, 0)
-			procSetWindowTextW.Call(hBtnInstall, uintptr(unsafe.Pointer(UTF16Ptr("Установить v"+AppVersion+" Beta"))))
+			procSetWindowTextW.Call(hBtnInstall, uintptr(unsafe.Pointer(UTF16Ptr(Tf("btn.install", AppVersion)))))
 		}
 	}
 
@@ -491,7 +512,7 @@ func ShowNativeSetupWindow(writeExePayload func(destExe string) error, iconBytes
 			cid := uint16(wParam & 0xFFFF)
 			switch cid {
 			case idBtnBrowse:
-				chosen := BrowseForFolder(hwnd, "Выберите папку для установки AegisROM v"+AppVersion)
+				chosen := BrowseForFolder(hwnd, Tf("browse.title", AppVersion))
 				if chosen != "" {
 					if !strings.EqualFold(filepath.Base(chosen), "AegisROM") {
 						chosen = filepath.Join(chosen, "AegisROM")
@@ -514,23 +535,26 @@ func ShowNativeSetupWindow(writeExePayload func(destExe string) error, iconBytes
 					oldDirs = append(oldDirs, inst.Dir)
 				}
 				procSendMessageW.Call(hProgress, pbmSetPos, 25, 0)
-				procSetWindowTextW.Call(hLblStatus, uintptr(unsafe.Pointer(UTF16Ptr("⏳ Остановка старых копий и установка файлов..."))))
+				procSetWindowTextW.Call(hLblStatus, uintptr(unsafe.Pointer(UTF16Ptr(T("status.installing")))))
 
 				var destExe string
 				var err error
+				// Язык уходит в приложение и в процесс с правами администратора.
+				// The language goes to the app and to the elevated process.
+				SaveSetupLang()
 				if needsAdminRights(opts.TargetDir, oldDirs) {
 					selfExe, _ := os.Executable()
-					args := fmt.Sprintf(`--elevated-install --target "%s" --cleanup=%v --shortcuts=%v`,
-						opts.TargetDir, opts.CleanupOldCopies, opts.CreateShortcuts)
+					args := fmt.Sprintf(`--elevated-install --target "%s" --cleanup=%v --shortcuts=%v --lang=%s`,
+						opts.TargetDir, opts.CleanupOldCopies, opts.CreateShortcuts, CurrentLang())
 					code, elevErr := RunElevatedAndWait(selfExe, args, filepath.Dir(selfExe))
 					if elevErr != nil {
 						err = elevErr
 					} else if code != 0 {
-						err = fmt.Errorf("установка с правами администратора завершилась с кодом %d", code)
+						err = errors.New(Tf("err.elevated.code", code))
 					} else {
 						destExe = filepath.Join(opts.TargetDir, "AegisROM.exe")
 						if st, stErr := os.Stat(destExe); stErr != nil || st.Size() < 100000 {
-							err = fmt.Errorf("файл %s не найден после установки", destExe)
+							err = errors.New(Tf("err.notfound", destExe))
 						}
 					}
 				} else {
@@ -539,8 +563,8 @@ func ShowNativeSetupWindow(writeExePayload func(destExe string) error, iconBytes
 
 				if err != nil {
 					procSendMessageW.Call(hProgress, pbmSetPos, 0, 0)
-					procSetWindowTextW.Call(hLblStatus, uintptr(unsafe.Pointer(UTF16Ptr("❌ Ошибка установки"))))
-					MessageBox(hwnd, "Не удалось завершить установку:\n\n"+err.Error(), "Ошибка установки AegisROM", MB_OK|MB_ICONERROR)
+					procSetWindowTextW.Call(hLblStatus, uintptr(unsafe.Pointer(UTF16Ptr(T("status.failed")))))
+					MessageBox(hwnd, Tf("err.install.body", err.Error()), T("err.install.title"), MB_OK|MB_ICONERROR)
 					return 0
 				}
 
@@ -549,14 +573,13 @@ func ShowNativeSetupWindow(writeExePayload func(destExe string) error, iconBytes
 				res.InstalledExe = destExe
 				res.LaunchAfter = opts.LaunchAfter
 				MessageBox(hwnd,
-					fmt.Sprintf("✔ AegisROM v%s (Beta) успешно установлен!\n\nПапка: %s\nСтарые копии из AppData/других папок очищены: %v",
-						AppVersion, opts.TargetDir, map[bool]string{true: "Да", false: "Нет"}[opts.CleanupOldCopies]),
-					"Установка завершена", MB_OK|MB_ICONINFORMATION)
+					Tf("done.body", AppVersion, opts.TargetDir, map[bool]string{true: T("yes"), false: T("no")}[opts.CleanupOldCopies]),
+					T("done.title"), MB_OK|MB_ICONINFORMATION)
 				procDestroyWindow.Call(hwnd)
 			case idBtnUninstall:
 				ans := MessageBox(hwnd,
-					"Удалить все найденные копии AegisROM, ярлыки и записи реестра с компьютера?\n(Ваши ромы и сохранённые базы игр останутся нетронутыми.)",
-					"Удаление AegisROM", MB_YESNO|MB_ICONQUESTION)
+					T("uninst.confirm"),
+					T("uninst.title"), MB_YESNO|MB_ICONQUESTION)
 				if ans != IDYES {
 					return 0
 				}
@@ -571,18 +594,30 @@ func ShowNativeSetupWindow(writeExePayload func(destExe string) error, iconBytes
 					if elevErr != nil {
 						err = elevErr
 					} else if code != 0 {
-						err = fmt.Errorf("удаление завершилось с кодом %d", code)
+						err = errors.New(Tf("uninst.err.code", code))
 					}
 				} else {
 					err = PerformUninstallAll()
 				}
 				if err != nil {
-					MessageBox(hwnd, "Ошибка удаления:\n"+err.Error(), "Удаление AegisROM", MB_OK|MB_ICONERROR)
+					MessageBox(hwnd, Tf("uninst.err.body", err.Error()), T("uninst.title"), MB_OK|MB_ICONERROR)
 					return 0
 				}
 				res.Uninstalled = true
-				MessageBox(hwnd, "🗑 Все копии AegisROM успешно удалены с компьютера.", "Удаление завершено", MB_OK|MB_ICONINFORMATION)
-				refreshUI()
+				MessageBox(hwnd, T("uninst.done.body"), T("uninst.done.title"), MB_OK|MB_ICONINFORMATION)
+				refreshUI(false)
+			case idComboLang:
+				if uint16(wParam>>16) == cbnSelChange {
+					sel, _, _ := procSendMessageW.Call(hComboLang, cbGetCurSel, 0, 0)
+					if int(sel) >= 0 && int(sel) < len(SetupLanguages) {
+						SetLang(SetupLanguages[sel].Code)
+						setText(hwnd, Tf("window.title", AppVersion))
+						for _, l := range labels {
+							setText(l.h, l.get())
+						}
+						refreshUI(true)
+					}
+				}
 			case idBtnCancel:
 				procDestroyWindow.Call(hwnd)
 			}
@@ -610,7 +645,7 @@ func ShowNativeSetupWindow(writeExePayload func(destExe string) error, iconBytes
 	}
 	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
-	winW, winH := int32(640), int32(475)
+	winW, winH := int32(640), int32(511)
 	scrW, _, _ := procGetSystemMetrics.Call(0)
 	scrH, _, _ := procGetSystemMetrics.Call(1)
 	posX := (int32(scrW) - winW) / 2
@@ -627,7 +662,7 @@ func ShowNativeSetupWindow(writeExePayload func(destExe string) error, iconBytes
 	hWnd, _, _ = procCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(className)),
-		uintptr(unsafe.Pointer(UTF16Ptr("Мастер установки AegisROM v"+AppVersion+" (Beta)"))),
+		uintptr(unsafe.Pointer(UTF16Ptr(Tf("window.title", AppVersion)))),
 		style|wsVisible,
 		uintptr(posX), uintptr(posY), uintptr(winW), uintptr(winH),
 		0, 0, hInst, 0,
@@ -652,31 +687,47 @@ func ShowNativeSetupWindow(writeExePayload func(destExe string) error, iconBytes
 		return ctl
 	}
 
-	mk("STATIC", "AegisROM v"+AppVersion+" (Beta) — Установщик для Windows 10/11", 0, 0, 20, 16, 585, 26, 0, hFontTitle)
-	hLblStatus = mk("STATIC", "Сканирование установленных копий...", 0, 0, 20, 48, 585, 22, idLblStatus, hFontBold)
-	mk("STATIC", "Обнаруженные установки (Program Files, AppData\\Local, реестр и ярлыки):", 0, 0, 20, 76, 585, 20, 0, hFontUI)
-	hEditReport = mk("EDIT", "", esMultiline|esReadOnly|wsVScroll|wsBorder, wsExClientEdge, 20, 98, 585, 86, idEditReport, hFontMono)
+	// mkL: элемент с переводимой подписью. / mkL: a control with a translatable caption.
+	mkL := func(cls string, get func() string, st uintptr, x, y, w, h, id int32, font uintptr) uintptr {
+		ctl := mk(cls, get(), st, 0, x, y, w, h, id, font)
+		labels = append(labels, labelled{ctl, get})
+		return ctl
+	}
+	const dy = 36 // строка выбора языка / language row
 
-	mk("STATIC", "Папка установки:", 0, 0, 20, 194, 460, 20, 0, hFontUI)
-	hEditDir = mk("EDIT", report.PrimaryDir, esAutoHScroll|wsTabStop|wsBorder, wsExClientEdge, 20, 218, 475, 28, idEditDir, hFontUI)
-	mk("BUTTON", "Обзор...", bsPushButton|wsTabStop, 0, 505, 217, 100, 30, idBtnBrowse, hFontUI)
+	mkL("STATIC", func() string { return Tf("header", AppVersion) }, 0, 20, 16, 585, 26, 0, hFontTitle)
+	mkL("STATIC", func() string { return T("lang.label") }, 0, 20, 56, 150, 22, 0, hFontUI)
+	hComboLang = mk("COMBOBOX", "", cbsDropDownList|wsVScroll|wsTabStop, 0, 175, 52, 220, 300, idComboLang, hFontUI)
+	for i, l := range SetupLanguages {
+		procSendMessageW.Call(hComboLang, cbAddString, 0, uintptr(unsafe.Pointer(UTF16Ptr(l.Label))))
+		if l.Code == CurrentLang() {
+			procSendMessageW.Call(hComboLang, cbSetCurSel, uintptr(i), 0)
+		}
+	}
+	hLblStatus = mk("STATIC", T("status.scanning"), 0, 0, 20, 48+dy, 585, 22, idLblStatus, hFontBold)
+	mkL("STATIC", func() string { return T("found.label") }, 0, 20, 76+dy, 585, 20, 0, hFontUI)
+	hEditReport = mk("EDIT", "", esMultiline|esReadOnly|wsVScroll|wsBorder, wsExClientEdge, 20, 98+dy, 585, 86, idEditReport, hFontMono)
 
-	hChkCleanup = mk("BUTTON", "Удалить старые копии из AppData\\Local / других папок и очистить кэш", bsAutoCheckBox|wsTabStop, 0, 20, 258, 585, 24, idChkCleanup, hFontUI)
-	hChkShortcut = mk("BUTTON", "Создать ярлыки «AegisROM» на Рабочем столе и в меню «Пуск»", bsAutoCheckBox|wsTabStop, 0, 20, 284, 585, 24, idChkShortcuts, hFontUI)
-	hChkLaunch = mk("BUTTON", "Запустить AegisROM v"+AppVersion+" (Beta) после завершения установки", bsAutoCheckBox|wsTabStop, 0, 20, 310, 585, 24, idChkLaunch, hFontUI)
+	mkL("STATIC", func() string { return T("dir.label") }, 0, 20, 194+dy, 460, 20, 0, hFontUI)
+	hEditDir = mk("EDIT", report.PrimaryDir, esAutoHScroll|wsTabStop|wsBorder, wsExClientEdge, 20, 218+dy, 475, 28, idEditDir, hFontUI)
+	mkL("BUTTON", func() string { return T("btn.browse") }, bsPushButton|wsTabStop, 505, 217+dy, 100, 30, idBtnBrowse, hFontUI)
+
+	hChkCleanup = mkL("BUTTON", func() string { return T("chk.cleanup") }, bsAutoCheckBox|wsTabStop, 20, 258+dy, 585, 24, idChkCleanup, hFontUI)
+	hChkShortcut = mkL("BUTTON", func() string { return T("chk.shortcuts") }, bsAutoCheckBox|wsTabStop, 20, 284+dy, 585, 24, idChkShortcuts, hFontUI)
+	hChkLaunch = mkL("BUTTON", func() string { return Tf("chk.launch", AppVersion) }, bsAutoCheckBox|wsTabStop, 20, 310+dy, 585, 24, idChkLaunch, hFontUI)
 
 	procSendMessageW.Call(hChkCleanup, bmSetCheck, bstChecked, 0)
 	procSendMessageW.Call(hChkShortcut, bmSetCheck, bstChecked, 0)
 	procSendMessageW.Call(hChkLaunch, bmSetCheck, bstChecked, 0)
 
-	hProgress = mk("msctls_progress32", "", 0, 0, 20, 344, 585, 18, idProgress, hFontUI)
+	hProgress = mk("msctls_progress32", "", 0, 0, 20, 344+dy, 585, 18, idProgress, hFontUI)
 	procSendMessageW.Call(hProgress, pbmSetRange32, 0, 100)
 
-	hBtnInstall = mk("BUTTON", "Установить v"+AppVersion+" Beta", bsDefPushButton|wsTabStop, 0, 20, 376, 235, 42, idBtnInstall, hFontBold)
-	hBtnUninst = mk("BUTTON", "Удалить все копии", bsPushButton|wsTabStop, 0, 265, 376, 190, 42, idBtnUninstall, hFontUI)
-	mk("BUTTON", "Закрыть", bsPushButton|wsTabStop, 0, 465, 376, 140, 42, idBtnCancel, hFontUI)
+	hBtnInstall = mk("BUTTON", Tf("btn.install", AppVersion), bsDefPushButton|wsTabStop, 0, 20, 376+dy, 235, 42, idBtnInstall, hFontBold)
+	hBtnUninst = mkL("BUTTON", func() string { return T("btn.uninstall") }, bsPushButton|wsTabStop, 265, 376+dy, 190, 42, idBtnUninstall, hFontUI)
+	mkL("BUTTON", func() string { return T("btn.close") }, bsPushButton|wsTabStop, 465, 376+dy, 140, 42, idBtnCancel, hFontUI)
 
-	refreshUI()
+	refreshUI(false)
 	procShowWindow.Call(hWnd, SW_SHOWNORMAL)
 	procUpdateWindow.Call(hWnd)
 	procSetForegroundWindow.Call(hWnd)

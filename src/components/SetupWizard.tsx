@@ -118,6 +118,9 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
 
   const goNext = () => {
     setPickError('');
+    // Язык, предложенный по системе, тоже запоминаем: дальше он не зависит от смены языка ОС.
+    // Keep the system-suggested language too, so it no longer follows OS language changes.
+    if (step === 'lang') setLang(lang);
     if (isLast) {
       if (!fsSupported) onLater();
       else onStart({ installMode, ownMode, renamePresetId, storageMode, catalogMode, layout: storageMode === 'unified' ? layout : null });

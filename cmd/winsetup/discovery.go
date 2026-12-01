@@ -240,9 +240,9 @@ func DiscoverAllInstallations() DiscoveryReport {
 		wow  uint32
 		label string
 	}{
-		{HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, "Реестр HKLM"},
-		{HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, "Реестр HKLM (x86)"},
-		{HKEY_CURRENT_USER, 0, "Реестр HKCU"},
+		{HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, Tf("src.registry", "HKLM")},
+		{HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, Tf("src.registry", "HKLM (x86)")},
+		{HKEY_CURRENT_USER, 0, Tf("src.registry", "HKCU")},
 	}
 	const uninstallRoot = `Software\Microsoft\Windows\CurrentVersion\Uninstall`
 	for _, rl := range regLocations {
@@ -286,8 +286,8 @@ func DiscoverAllInstallations() DiscoveryReport {
 		{filepath.Join(localApp, "AegisROM"), `AppData\Local`},
 		{filepath.Join(roamingApp, "AegisROM"), `AppData\Roaming`},
 		{filepath.Join(roamingApp, "Programs", "AegisROM"), `AppData\Roaming\Programs`},
-		{filepath.Join(userProf, "AegisROM"), "Профиль пользователя"},
-		{filepath.Join(sysDrive+`\`, "AegisROM"), `Диск ` + sysDrive},
+		{filepath.Join(userProf, "AegisROM"), T("src.profile")},
+		{filepath.Join(sysDrive+`\`, "AegisROM"), Tf("src.drive", sysDrive)},
 	}
 	for _, dc := range dirChecks {
 		if dc.path != "" && !strings.HasPrefix(dc.path, string(filepath.Separator)) {
@@ -305,7 +305,7 @@ func DiscoverAllInstallations() DiscoveryReport {
 			if !ent.IsDir() && strings.HasSuffix(strings.ToLower(ent.Name()), ".lnk") && strings.Contains(strings.ToLower(ent.Name()), "aegis") {
 				target := ReadWindowsShortcutTarget(filepath.Join(folder, ent.Name()))
 				if target != "" && strings.HasSuffix(strings.ToLower(target), ".exe") {
-					addCandidate(filepath.Dir(target), filepath.Base(target), "Ярлык: "+ent.Name(), "")
+					addCandidate(filepath.Dir(target), filepath.Base(target), Tf("src.shortcut", ent.Name()), "")
 				}
 			}
 		}
@@ -321,11 +321,11 @@ func DiscoverAllInstallations() DiscoveryReport {
 		if inst.IsLegacyPreBeta {
 			report.HasLegacyPreBeta = true
 		}
-		badge := "обновить"
+		badge := T("badge.update")
 		if inst.IsCurrentVersion {
-			badge = "актуальная"
+			badge = T("badge.current")
 		} else if inst.IsLegacyPreBeta {
-			badge = "устаревшая сборка"
+			badge = T("badge.legacy")
 		}
 		report.SummaryLines = append(report.SummaryLines, fmt.Sprintf("• %s — v%s (%s, %s)", inst.Dir, inst.Version, badge, inst.Source))
 		if report.PrimaryDir == "" {
