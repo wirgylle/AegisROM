@@ -136,9 +136,15 @@ export interface BufferRomPreviewItem {
   proposedFileName: string;
   targetFolderRelPath: string;
   actionLabel: string;
+  /** Вид действия при запуске (см. utils/bufferConflicts). / Action kind on run. */
+  actionKind: import('../utils/bufferConflicts').BufferActionKind;
   isDuplicateOrJunk: boolean;
   fileSize: number;
   crc32: string;
+  /** Путь такой же игры в библиотеке, если есть. / Path of the same game in the library, if any. */
+  existingPath?: string;
+  /** Решение для совпадения с библиотекой. / Choice for a library match. */
+  existingPolicy?: import('../utils/bufferConflicts').BufferExistingPolicy;
 }
 
 export interface PortMasterPcRuntimeInfo {

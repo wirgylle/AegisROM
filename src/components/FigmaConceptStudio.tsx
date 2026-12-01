@@ -189,6 +189,8 @@ import { resolveQuickTestCore, pickCueDataTrack, pickBiosForRegion, fileExt } fr
 import type { LocatedRom } from '../utils/romLocate';
 import { nativePathOf } from '../utils/nativeFs';
 import { getVerifiedBiosFiles } from '../utils/biosScan';
+import { BufferPreviewList, BufferRunButton } from './BufferPreviewList';
+import type { BufferActionKind, BufferExistingPolicy } from '../utils/bufferConflicts';
 
 export interface MultiDiscEntry {
   id: string;
@@ -454,6 +456,10 @@ interface FigmaConceptStudioProps {
   combineAddToLibrary?: boolean;
   onChangeCombineAddToLibrary?: (val: boolean) => void;
   bufferPreviewItems?: BufferRomPreviewItem[];
+  bufferActionTotals?: Partial<Record<BufferActionKind, number>>;
+  combineExistingPolicy?: BufferExistingPolicy;
+  onChangeCombineExistingPolicy?: (p: BufferExistingPolicy) => void;
+  onChangeBufferItemPolicy?: (id: string, p: BufferExistingPolicy) => void;
   onRunBufferAutoProcess?: () => void;
   onDownloadBufferCmdScript?: () => void;
   isNativeDesktopHost?: boolean;
@@ -847,6 +853,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   combineAddToLibrary = true,
   onChangeCombineAddToLibrary,
   bufferPreviewItems = [],
+  bufferActionTotals = {},
+  combineExistingPolicy = 'keep_old',
+  onChangeCombineExistingPolicy,
+  onChangeBufferItemPolicy,
   onRunBufferAutoProcess,
   onDownloadBufferCmdScript,
   isNativeDesktopHost = false,
@@ -4389,59 +4399,21 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                   </div>
 
                   {/* Step 4: Live Preview & Action Buttons */}
-                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-900">
-                    <div className="bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
-                      <span className="font-semibold text-slate-800 dark:text-slate-200">
-                        {t('tools.comb.previewTitle')} ({bufferPreviewItems.length})
-                      </span>
-                      <span className="text-[11px] font-mono text-slate-500">
-                        {bufferFolderName || effectiveLibraryPath}
-                      </span>
-                    </div>
-
-                    <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-                      {bufferPreviewItems.length === 0 ? (
-                        <div className="p-4 text-center text-slate-500">
-                          {t('tools.comb.previewEmpty')}
-                        </div>
-                      ) : (
-                        bufferPreviewItems.slice(0, 40).map((item) => (
-                          <div
-                            key={item.id}
-                            className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/40"
-                          >
-                            <div className="min-w-0 flex-1 font-mono truncate text-rose-600 dark:text-rose-400">
-                              {item.originalFileName}
-                            </div>
-                            <span className="text-slate-400 shrink-0">→</span>
-                            <div
-                              className={`min-w-0 flex-[1.4] font-mono font-bold truncate ${
-                                item.isDuplicateOrJunk
-                                  ? 'text-amber-600 dark:text-amber-400'
-                                  : 'text-emerald-700 dark:text-emerald-400'
-                              }`}
-                            >
-                              {item.targetFolderRelPath}/{item.proposedFileName}
-                            </div>
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 shrink-0">
-                              {item.actionLabel}
-                            </span>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
+                  <BufferPreviewList
+                    items={bufferPreviewItems}
+                    totals={bufferActionTotals}
+                    folderLabel={bufferFolderName || effectiveLibraryPath}
+                    policy={combineExistingPolicy}
+                    onChangePolicy={onChangeCombineExistingPolicy}
+                    onChangeItemPolicy={onChangeBufferItemPolicy}
+                  />
 
                   <div className="flex flex-wrap items-center gap-2.5">
-                    <button data-tool="runBuffer"
-                      type="button"
-                      onClick={() => onRunBufferAutoProcess?.()}
+                    <BufferRunButton
+                      replaceCount={bufferActionTotals.replace || 0}
                       disabled={activeRunning}
-                      className="bg-accent hover:bg-accent-hover text-white flex-1 min-w-[240px] py-2.5 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                    >
-                      <Play className="w-4 h-4 fill-white shrink-0" />
-                      <span>{t('tools.comb.runBuffer')}</span>
-                    </button>
+                      onRun={() => onRunBufferAutoProcess?.()}
+                    />
 
                     <button
                       type="button"
