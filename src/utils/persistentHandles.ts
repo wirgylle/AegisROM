@@ -206,9 +206,11 @@ export function lookupMediaKinds(idx: HydratedMediaIndex, keys: Iterable<string>
  */
 // Глубина 5: корень → roms → консоль → media → images (раскладка Skraper) и ещё уровень запаса.
 // Depth 5: root → roms → console → media → images (Skraper layout) plus one spare level.
+// extraRoots: ещё папки медиа (media/ единой папки). / extraRoots: more media folders (media/ of the single folder).
 export async function collectLocalMediaFromHandle(
   rootHandle: any,
-  maxDepth = 5
+  maxDepth = 5,
+  extraRoots: any[] = []
 ): Promise<HydratedMediaIndex> {
   const imagesByStem = new Map<string, File>();
   const videosByStem = new Map<string, File>();
@@ -283,6 +285,7 @@ export async function collectLocalMediaFromHandle(
   }
 
   await walk(rootHandle, 0, '');
+  for (const extra of extraRoots) if (extra && extra !== rootHandle) await walk(extra, 0, '');
   return { imagesByStem, videosByStem, kinds, manualsByStem, kindsByStem };
 }
 
