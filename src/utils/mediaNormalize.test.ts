@@ -45,6 +45,8 @@ function handle(name: string, n: Node): any {
   return {
     kind: 'directory',
     name,
+    __node: n,
+    isSameEntry: async (o: any) => Boolean(o && o.__node === n),
     async *values() {
       for (const [k, v] of [...n.dirs]) yield handle(k, v);
       for (const k of [...n.files.keys()]) yield fileHandle(k);
@@ -251,4 +253,70 @@ test('sameBytes compares big files in chunks', async () => {
   assert.equal(await sameBytes(new Blob([big]), new Blob([other])), true);
   other[other.length - 1] = 8;
   assert.equal(await sameBytes(new Blob([big]), new Blob([other])), false);
+});
+
+// Иерархия папок: битность, единая папка (media/ рядом с roms/), ES-DE downloaded_media.
+// Folder hierarchy: bitness folders, single folder (media/ next to roms/), ES-DE downloaded_media.
+test('findConsoleDirsWithMedia: deep Skraper folders under roms/<bitness>/<console>', async () => {
+  const t = mkTree({ 'roms/16bit/snes/a.sfc': '', 'roms/16bit/snes/media/box2dfront/a.png': 'A' });
+  const found = (await findConsoleDirsWithMedia(handle('root', t))).map((f) => f.path);
+  assert.deepEqual(found, ['roms/16bit/snes']);
+});
+
+test('ES-DE: downloaded_media/<console>/covers goes next to the ROMs', async () => {
+  const t = mkTree({
+    'ROMs/snes/Super Metroid (USA).sfc': '',
+    'downloaded_media/snes/covers/Super Metroid (USA).png': 'C',
+    'downloaded_media/snes/screenshots/Super Metroid (USA).png': 'S',
+  });
+  const root = handle('root', t);
+  const found = await findConsoleDirsWithMedia(root);
+  assert.equal(found.length, 1);
+  assert.equal(found[0].path, 'downloaded_media/snes');
+  assert.equal(found[0].direct, true);
+  const plan = await planConsoleMedia(found[0].dir, found[0].path, { romDir: found[0].romDir, targetDir: found[0].targetDir, direct: true });
+  const moves = plan.actions.filter((a) => a.type === 'move').map((a: any) => a.to).sort();
+  assert.deepEqual(moves, ['images/Super Metroid (USA)-thumb.png', 'images/Super Metroid (USA)-image.png'].sort());
+  await applyConsolePlan(plan, { deleteDuplicates: false });
+  assert.deepEqual(ls(t, 'ROMs/snes/images'), ['Super Metroid (USA)-image.png', 'Super Metroid (USA)-thumb.png']);
+  assert.equal(t.dirs.get('downloaded_media')!.dirs.get('snes')!.dirs.size, 0);
+});
+
+test('single folder: Skraper media in roms/<console>/media goes to the media/ mirror', async () => {
+  const t = mkTree({
+    'roms/8bit/nes/Metroid (USA).nes': '',
+    'roms/8bit/nes/media/box2dfront/Metroid (USA).png': 'B',
+    'media/8bit/nes/images/Mega Man 2 (USA)-image.png': 'M',
+  });
+  const root = handle('root', t);
+  // Зеркало: roms/<путь> → media/<путь>. / Mirror: roms/<path> → media/<path>.
+  const targetFor = async (d: any) => {
+    let m = await root.getDirectoryHandle('media', { create: true });
+    for (const seg of ['8bit', d.name]) m = await m.getDirectoryHandle(seg, { create: true });
+    return m;
+  };
+  const found = await findConsoleDirsWithMedia(root, 4, targetFor);
+  // Уже разложенное media/8bit/nes/images не трогается. / The laid-out media/8bit/nes/images is left alone.
+  assert.deepEqual(found.map((f) => f.path), ['roms/8bit/nes']);
+  const f = found[0];
+  const plan = await planConsoleMedia(f.dir, f.path, { targetDir: f.targetDir });
+  await applyConsolePlan(plan, { deleteDuplicates: false });
+  assert.deepEqual(ls(t, 'media/8bit/nes/images'), ['Mega Man 2 (USA)-image.png', 'Metroid (USA)-image.png']);
+  assert.equal(t.dirs.get('roms')!.dirs.get('8bit')!.dirs.get('nes')!.dirs.has('images'), false);
+});
+
+test('single folder: files already in the media/ mirror are not planned', async () => {
+  const t = mkTree({
+    'roms/8bit/nes/Metroid (USA).nes': '',
+    'media/8bit/nes/images/Metroid (USA)-image.png': 'M',
+    'media/8bit/nes/box2dfront/Metroid (USA).png': 'B',
+  });
+  const root = handle('root', t);
+  const targetFor = async (d: any) => (await (await root.getDirectoryHandle('media')).getDirectoryHandle('8bit')).getDirectoryHandle(d.name);
+  const found = await findConsoleDirsWithMedia(root, 4, targetFor);
+  assert.deepEqual(found.map((f) => [f.path, f.direct]), [['media/8bit/nes', true]]);
+  const plan = await planConsoleMedia(found[0].dir, found[0].path, { romDir: found[0].romDir, targetDir: found[0].targetDir, direct: true });
+  // images/ — уже раскладка, её файлы не в плане; box2dfront упирается в другую обложку — конфликт, ничего не трогаем.
+  // images/ is the layout and stays out of the plan; box2dfront hits a different cover: a conflict, left alone.
+  assert.deepEqual(plan.actions.map((a: any) => [a.type, a.from]), [['conflict', 'box2dfront/Metroid (USA).png']]);
 });

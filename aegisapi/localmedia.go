@@ -115,8 +115,11 @@ type mediaSlot struct {
 // LocalMediaIndex: картинки и видео папки библиотеки по ключам имени.
 // LocalMediaIndex: images and videos of a library folder by name key.
 type LocalMediaIndex struct {
-	slots  map[string]*mediaSlot
-	videos map[string]string
+	// slots и videos по области папок (scopeKey → ключ имени → файлы), см. mediaScopeOf.
+	// slots and videos per folder scope (scopeKey → name key → files), see mediaScopeOf.
+	slots  map[string]map[string]*mediaSlot
+	videos map[string]map[string]string
+	scopes map[string][]string
 	// kinds: все виды медиа (gamemedia.go) по имени рома, для фильтра «Медиа».
 	// kinds: every media kind (gamemedia.go) by ROM name, for the "Media" filter.
 	kinds map[string]map[string]bool
@@ -126,16 +129,34 @@ type LocalMediaIndex struct {
 
 // IndexLocalMedia обходит root на глубину maxDepth (папки фона, карт и мануалов пропускаются).
 // IndexLocalMedia walks root down to maxDepth (fan art, map and manual folders are skipped).
-func IndexLocalMedia(root string, maxDepth int) *LocalMediaIndex {
-	idx := &LocalMediaIndex{slots: map[string]*mediaSlot{}, videos: map[string]string{}, kinds: map[string]map[string]bool{}, readSize: readImageFileSize}
-	root = strings.TrimSpace(root)
-	if root == "" {
-		return idx
+func IndexLocalMedia(root string, maxDepth int, extraRoots ...string) *LocalMediaIndex {
+	idx := &LocalMediaIndex{
+		slots:    map[string]map[string]*mediaSlot{},
+		videos:   map[string]map[string]string{},
+		scopes:   map[string][]string{},
+		kinds:    map[string]map[string]bool{},
+		readSize: readImageFileSize,
 	}
+	seen := map[string]bool{}
+	for _, r := range append([]string{root}, extraRoots...) {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			continue
+		}
+		r = filepath.Clean(r)
+		if seen[strings.ToLower(r)] {
+			continue
+		}
+		seen[strings.ToLower(r)] = true
+		idx.walkRoot(r, maxDepth)
+	}
+	return idx
+}
+
+func (idx *LocalMediaIndex) walkRoot(root string, maxDepth int) {
 	if st, err := os.Stat(root); err != nil || !st.IsDir() {
-		return idx
+		return
 	}
-	root = filepath.Clean(root)
 	baseDepth := strings.Count(root, string(filepath.Separator))
 	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -155,14 +176,36 @@ func IndexLocalMedia(root string, maxDepth int) *LocalMediaIndex {
 			}
 			return nil
 		}
-		idx.add(p)
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			rel = name
+		}
+		idx.addRel(p, filepath.ToSlash(rel))
 		return nil
 	})
-	return idx
 }
 
+// add: файл без пути от корня (область пустая). / A file without a root-relative path (empty scope).
 func (idx *LocalMediaIndex) add(p string) {
+	idx.addRel(p, filepath.Base(p))
+}
+
+func (idx *LocalMediaIndex) addRel(p, rel string) {
 	name := filepath.Base(p)
+	scope := mediaScopeOf(rel)
+	scopeKey := strings.Join(scope, "/")
+	if idx.scopes == nil {
+		idx.scopes = map[string][]string{}
+		idx.slots = map[string]map[string]*mediaSlot{}
+		idx.videos = map[string]map[string]string{}
+	}
+	if _, ok := idx.scopes[scopeKey]; !ok {
+		idx.scopes[scopeKey] = scope
+		idx.slots[scopeKey] = map[string]*mediaSlot{}
+		idx.videos[scopeKey] = map[string]string{}
+	}
+	slots := idx.slots[scopeKey]
+	videos := idx.videos[scopeKey]
 	ext := strings.ToLower(filepath.Ext(name))
 	parent := filepath.Dir(p)
 	dirPath := filepath.Base(filepath.Dir(parent)) + "/" + filepath.Base(parent)
@@ -192,8 +235,8 @@ func (idx *LocalMediaIndex) add(p string) {
 	if localVideoExts[ext] {
 		for _, k := range []string{rawNoExt, stripped, norm} {
 			if k != "" {
-				if _, ok := idx.videos[k]; !ok {
-					idx.videos[k] = p
+				if _, ok := videos[k]; !ok {
+					videos[k] = p
 				}
 			}
 		}
@@ -210,10 +253,10 @@ func (idx *LocalMediaIndex) add(p string) {
 		if k == "" {
 			continue
 		}
-		s := idx.slots[k]
+		s := slots[k]
 		if s == nil {
 			s = &mediaSlot{kinds: map[string]string{}}
-			idx.slots[k] = s
+			slots[k] = s
 		}
 		if isThumb {
 			if s.thumb == "" {
@@ -228,6 +271,20 @@ func (idx *LocalMediaIndex) add(p string) {
 // Lookup: пути картинок по видам и путь видео для ключей имени рома.
 // Lookup: image paths by kind and a video path for the ROM name keys.
 func (idx *LocalMediaIndex) Lookup(keys []string) (map[string]string, string) {
+	return idx.LookupFor(keys, "")
+}
+
+// LookupFor: как Lookup, но медиа берётся из области папок, лучше всего совпавшей с путём рома
+// (папка консоли, подпапка, зеркало в media/), а не первое попавшееся с тем же именем.
+// LookupFor: like Lookup, but media comes from the folder scope that best matches the ROM path
+// (console folder, subfolder, media/ mirror), not the first file with the same name.
+func (idx *LocalMediaIndex) LookupFor(keys []string, romRel string) (map[string]string, string) {
+	scopeKey, ok := idx.bestScope(keys, mediaScopeOf(romRel))
+	if !ok {
+		return map[string]string{}, ""
+	}
+	slots := idx.slots[scopeKey]
+	videos := idx.videos[scopeKey]
 	out := map[string]string{}
 	thumb := ""
 	video := ""
@@ -235,7 +292,7 @@ func (idx *LocalMediaIndex) Lookup(keys []string) (map[string]string, string) {
 		if k == "" {
 			continue
 		}
-		if s := idx.slots[k]; s != nil {
+		if s := slots[k]; s != nil {
 			for _, kind := range MediaKinds {
 				if _, ok := out[kind]; !ok && s.kinds[kind] != "" {
 					out[kind] = s.kinds[kind]
@@ -246,7 +303,7 @@ func (idx *LocalMediaIndex) Lookup(keys []string) (map[string]string, string) {
 			}
 		}
 		if video == "" {
-			video = idx.videos[k]
+			video = videos[k]
 		}
 	}
 	if thumb == "" {
@@ -418,6 +475,9 @@ type ResolveMediaItem struct {
 	Title     string `json:"title"`
 	CleanFile string `json:"cleanFile"`
 	OldFile   string `json:"oldFile"`
+	// RelativePath: путь рома от папки библиотеки, по нему выбирается папка консоли с медиа.
+	// RelativePath: the ROM path from the library folder; it picks the console folder with media.
+	RelativePath string `json:"relativePath,omitempty"`
 }
 
 // ResolvedMedia: ответ для одной строки. media — ссылки по видам, boxArtUrl — боксарт в первую очередь.
@@ -451,8 +511,8 @@ func (idx *LocalMediaIndex) MediaKindsOf(names []string) []string {
 
 // ResolveLocalMedia ищет медиа строк в папке библиотеки; ссылки ведут на urlPrefix + путь.
 // ResolveLocalMedia finds media for rows in the library folder; URLs are urlPrefix + escaped path.
-func ResolveLocalMedia(libraryPath string, items []ResolveMediaItem, urlPrefix string) []ResolvedMedia {
-	idx := IndexLocalMedia(libraryPath, 5)
+func ResolveLocalMedia(libraryPath string, items []ResolveMediaItem, urlPrefix string, mediaRoots ...string) []ResolvedMedia {
+	idx := IndexLocalMedia(libraryPath, 6, append(mediaRoots, siblingMediaRoot(libraryPath))...)
 	link := func(p string) string {
 		if p == "" {
 			return ""
@@ -461,7 +521,7 @@ func ResolveLocalMedia(libraryPath string, items []ResolveMediaItem, urlPrefix s
 	}
 	out := make([]ResolvedMedia, 0, len(items))
 	for _, it := range items {
-		paths, video := idx.Lookup(RomMediaKeys(it.OldFile, it.CleanFile, it.Title))
+		paths, video := idx.LookupFor(RomMediaKeys(it.OldFile, it.CleanFile, it.Title), it.RelativePath)
 		res := ResolvedMedia{ID: it.ID, VideoURL: link(video), BoxArtURL: link(PreferredCover(paths))}
 		stemOf := func(s string) string {
 			b := filepath.Base(s)
@@ -477,4 +537,113 @@ func ResolveLocalMedia(libraryPath string, items []ResolveMediaItem, urlPrefix s
 		out = append(out, res)
 	}
 	return out
+}
+
+// mediaServiceDirs: папки вида медиа и контейнеры, они не входят в область (как SERVICE_DIRS в
+// src/utils/scanMediaIndex.ts, держать в паре).
+// Kind and container folders, left out of a scope (same as SERVICE_DIRS in scanMediaIndex.ts).
+var mediaServiceDirs = func() map[string]bool {
+	m := map[string]bool{}
+	for _, n := range []string{
+		"media", "downloaded_media", "roms", "organized", "images", "image", "videos", "video", "snapvideos",
+		"video-snaps", "named_logos", "named_snaps", "named_titles", "named_boxarts", "mix", "miximage",
+		"miximages", "thumbs", "downloaded_images", "download_images", "3dboxes", "backcovers",
+		"physicalmedia", "box3d", "box-3d", "manuals", "manual", "docs",
+	} {
+		m[n] = true
+	}
+	for n := range mediaDirKind {
+		m[n] = true
+	}
+	for n := range NonCoverMediaDirs {
+		m[n] = true
+	}
+	return m
+}()
+
+// mediaScopeOf: папки пути (без файла) в нижнем регистре без служебных.
+// mediaScopeOf: the lower-case path folders (file dropped) without service ones.
+func mediaScopeOf(rel string) []string {
+	parts := strings.Split(strings.ReplaceAll(rel, "\\", "/"), "/")
+	out := []string{}
+	for i, p := range parts {
+		if i == len(parts)-1 || p == "" || p == "." {
+			continue
+		}
+		low := strings.ToLower(p)
+		if !mediaServiceDirs[low] {
+			out = append(out, low)
+		}
+	}
+	return out
+}
+
+// mediaScopeScore: совпавшие папки +2, лишние папки медиа −1; ничего общего — не подходит.
+// mediaScopeScore: matching folders +2, extra media folders −1; nothing in common: no fit.
+func mediaScopeScore(rom, media []string) (int, bool) {
+	if len(media) == 0 {
+		return 0, true
+	}
+	set := map[string]bool{}
+	for _, r := range rom {
+		set[r] = true
+	}
+	hit, extra := 0, 0
+	for _, m := range media {
+		if set[m] {
+			hit++
+		} else {
+			extra++
+		}
+	}
+	if hit == 0 && len(rom) > 0 {
+		return 0, false
+	}
+	return hit*2 - extra, true
+}
+
+func (idx *LocalMediaIndex) bestScope(keys []string, romScope []string) (string, bool) {
+	names := make([]string, 0, len(idx.scopes))
+	for k := range idx.scopes {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	best, bestScore, found := "", 0, false
+	for _, sk := range names {
+		has := false
+		for _, k := range keys {
+			if k == "" {
+				continue
+			}
+			if idx.slots[sk][k] != nil || idx.videos[sk][k] != "" {
+				has = true
+				break
+			}
+		}
+		if !has {
+			continue
+		}
+		score, ok := mediaScopeScore(romScope, idx.scopes[sk])
+		if !ok {
+			continue
+		}
+		if !found || score > bestScore {
+			best, bestScore, found = sk, score, true
+		}
+	}
+	return best, found
+}
+
+// siblingMediaRoot: у папки roms/ единой папки медиа лежит рядом, в media/ (зеркало дерева roms/).
+// siblingMediaRoot: for the single-folder roms/, media sits next to it in media/ (mirrors roms/).
+func siblingMediaRoot(libraryPath string) string {
+	lp := filepath.Clean(strings.TrimSpace(libraryPath))
+	if lp == "" || lp == "." || !strings.EqualFold(filepath.Base(lp), "roms") {
+		return ""
+	}
+	m := filepath.Join(filepath.Dir(lp), "media")
+	if st, err := os.Stat(m); err == nil && st.IsDir() {
+		return m
+	}
+	return ""
 }

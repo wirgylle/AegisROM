@@ -305,13 +305,14 @@ import {
 } from './utils/mediaVersions';
 import {
   MEDIA_KINDS,
-  MediaKindIndex,
   classifyMediaUrl,
   preferredCoverUrl,
   readImageSize,
   stripBlobMedia,
+  type MediaKind,
   type MediaSet,
 } from './utils/mediaKinds';
+import { ScanMediaIndex } from './utils/scanMediaIndex';
 import { HackMoveModal, type HackMoveCandidate } from './components/HackMoveModal';
 import { SdRepairPlanModal, type SdRepairSelection } from './components/SdRepairPlanModal';
 import { ThemeDownloadModal } from './components/ThemeDownloadModal';
@@ -2481,11 +2482,15 @@ export function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             libraryPath: libraryPathHint || dbState.masterLibraryPath || selectedFolderName,
+            // media/ единой папки повторяет дерево roms/. / The single-folder media/ mirrors roms/.
+            mediaRoots: [layoutDir('media')?.path].filter((p): p is string => typeof p === 'string' && p !== ''),
             items: cleanedRows.map((r) => ({
               id: r.id,
               title: r.title,
               oldFile: r.oldFile,
               cleanFile: r.cleanFile,
+              // Путь рома: медиа берётся из его папки консоли. / ROM path: media comes from its console folder.
+              relativePath: r.relativePath,
             })),
           }),
         });
@@ -2540,15 +2545,25 @@ export function App() {
           let imgFile: File | undefined;
           let vidFile: File | undefined;
           const stemKeys = [oldStem, cleanStem, r.title.toLowerCase(), titleNorm];
-          for (const k of stemKeys) {
-            if (!k) continue;
-            if (!imgFile && mediaIdx.imagesByStem.has(k)) imgFile = mediaIdx.imagesByStem.get(k);
-            if (!vidFile && mediaIdx.videosByStem.has(k)) vidFile = mediaIdx.videosByStem.get(k);
+          // Сначала медиа из папки консоли рома (иерархия папок), потом по одному имени.
+          // Media from the ROM's console folder first (folder hierarchy), then by name alone.
+          const romRel = r.relativePath || r.oldFile || '';
+          const scopedHit = await mediaIdx.scoped.lookup(stemKeys, romRel, readImageSize);
+          imgFile = scopedHit.image;
+          vidFile = scopedHit.video;
+          if (!romRel) {
+            for (const k of stemKeys) {
+              if (!k) continue;
+              if (!imgFile && mediaIdx.imagesByStem.has(k)) imgFile = mediaIdx.imagesByStem.get(k);
+              if (!vidFile && mediaIdx.videosByStem.has(k)) vidFile = mediaIdx.videosByStem.get(k);
+            }
           }
           // Картинки по видам; обложкой становится боксарт. / Images by kind; box art becomes the cover.
           let media: MediaSet | undefined = stripBlobMedia(r.media);
           if (imgFile) {
-            const files = await mediaIdx.kinds.lookup(stemKeys, readImageSize);
+            const files = Object.keys(scopedHit.kinds).length
+              ? scopedHit.kinds
+              : await mediaIdx.kinds.lookup(stemKeys, readImageSize);
             const local: MediaSet = {};
             const urlOf = new Map<File, string>();
             for (const kind of MEDIA_KINDS) {
@@ -3380,13 +3395,15 @@ export function App() {
     };
   };
 
-  // Helper to index local image/video files found in images/, videos/, download_images/, etc.
+  // Картинки и видео из images/, videos/, media/* и т. п. В индекс идёт путь файла, чтобы ром брал
+  // медиа из своей папки консоли (иерархия папок), а не первое попавшееся с тем же именем.
+  // Images and videos from images/, videos/, media/*… The file path goes into the index so a ROM takes
+  // media from its own console folder (folder hierarchy), not the first file with the same name.
   const registerLocalMediaFile = (
     file: File,
-    imgMap: Map<string, File>,
-    vidMap: Map<string, File>,
-    kindIndex?: MediaKindIndex<File>,
-    dirName?: string
+    index: ScanMediaIndex<File>,
+    dirName: string | undefined,
+    relPath: string
   ) => {
     const dot = file.name.lastIndexOf('.');
     if (dot === -1) return;
@@ -3423,13 +3440,7 @@ export function App() {
     const compKey = buildComparisonKey(extractCleanTitle(stem));
     if (compKey && compKey.length >= 2) keys.add(compKey);
 
-    const targetMap = isImg ? imgMap : vidMap;
-    for (const k of keys) {
-      if (!targetMap.has(k)) {
-        targetMap.set(k, file);
-      }
-    }
-    if (isImg && kindIndex) kindIndex.addFile(keys, file.name, dirName, file);
+    index.add(keys, file.name, dirName, relPath, file, isVid);
   };
 
   // Мануал (PDF из manuals/, media/manuals/ или с суффиксом -manual) под ключами имени рома.
@@ -3449,9 +3460,7 @@ export function App() {
 
   const attachLocalMediaToRom = async (
     rom: ScannedRomFile,
-    imgMap: Map<string, File>,
-    vidMap: Map<string, File>,
-    kindIndex?: MediaKindIndex<File>,
+    index: ScanMediaIndex<File>,
     manuals?: ManualIndex<File>
   ): Promise<ScannedRomFile> => {
     const baseNoExt = rom.fileName.replace(/\.[^/.]+$/, '').trim().toLowerCase();
@@ -3463,13 +3472,12 @@ export function App() {
       rom.comparisonKey,
     ].filter(Boolean) as string[];
 
-    let matchedImgFile: File | undefined;
-    let matchedVidFile: File | undefined;
-
-    for (const k of candidateKeys) {
-      if (!matchedImgFile && imgMap.has(k)) matchedImgFile = imgMap.get(k);
-      if (!matchedVidFile && vidMap.has(k)) matchedVidFile = vidMap.get(k);
-    }
+    // Медиа из области папок рома (консоль, подпапка, зеркало в media/). / Media from the ROM's folder scope.
+    const match = index.size > 0
+      ? await index.lookup(candidateKeys, rom.relativePath || rom.fileName, readImageSize)
+      : { kinds: {} as Partial<Record<MediaKind, File>>, image: undefined, video: undefined };
+    const matchedImgFile: File | undefined = match.image;
+    const matchedVidFile: File | undefined = match.video;
 
     let boxArtUrl = rom.scrapedBoxArtUrl;
     let videoUrl = rom.scrapedVideoUrl;
@@ -3479,8 +3487,8 @@ export function App() {
 
     // Картинки по видам: боксарт, скриншот, баннер… Обложкой берём боксарт, а не первую попавшуюся.
     // Images by kind: box art, screenshot, banner… The cover is box art, not the first image found.
-    if (kindIndex && kindIndex.size > 0) {
-      const files = await kindIndex.lookup(candidateKeys, readImageSize);
+    if (Object.keys(match.kinds).length > 0) {
+      const files = match.kinds;
       const set: MediaSet = {};
       const urlOf = new Map<File, string>();
       for (const kind of MEDIA_KINDS) {
@@ -3527,6 +3535,37 @@ export function App() {
       mediaStatus,
       ...(manual ? { manualFile: manual.file, manualRel: manual.relPath } : {}),
     };
+  };
+
+  // Найти медиа в папке библиотеки (и в media/ единой папки) для ромов сеанса без своей картинки.
+  // Нужна после мастера: ромы и медиа переложены, а у строк остались старые ссылки.
+  // Finds media in the library folder (and the single-folder media/) for session ROMs without a local
+  // image. Used after the wizard: ROMs and media were moved, rows still had old links.
+  const attachFolderMediaToSession = async (root: any) => {
+    const list = romsRef.current;
+    if (!root || list.length === 0) return;
+    const isLocal = (u?: string) => Boolean(u && (u.startsWith('blob:') || u.includes('/api/native/')));
+    if (list.every((r) => isLocal(r.scrapedBoxArtUrl))) return;
+    try {
+      const idx = await collectLocalMediaFromHandle(root, 6, [layoutDir('media')]);
+      if (idx.scoped.size === 0) return;
+      let changed = 0;
+      const next: ScannedRomFile[] = [];
+      for (const r of list) {
+        if (isLocal(r.scrapedBoxArtUrl)) {
+          next.push(r);
+          continue;
+        }
+        const withMedia = await attachLocalMediaToRom(r, idx.scoped);
+        if (withMedia.scrapedBoxArtUrl !== r.scrapedBoxArtUrl || withMedia.scrapedVideoUrl !== r.scrapedVideoUrl) changed++;
+        next.push(withMedia);
+      }
+      if (changed === 0) return;
+      romsRef.current = next;
+      setRoms(next);
+      setScanRevision((n) => n + 1);
+      syncScannedRomsIntoDb(next, root.name, false);
+    } catch {}
   };
 
   // Automatically resolves official Libretro BoxArt covers and Archive.org .mp4 short gameplay videos
@@ -4135,9 +4174,7 @@ export function App() {
       parentHandle: any;
       gamelistMap?: Map<string, string>;
     }> = [];
-    const localImageFilesMap = new Map<string, File>();
-    const localVideoFilesMap = new Map<string, File>();
-    const localMediaKinds = new MediaKindIndex<File>();
+    const localMedia = new ScanMediaIndex<File>();
     const localManuals = new ManualIndex<File>();
     // Файлы патчей из папок patch/. / Patch files from patch/ folders.
     const discoveredPatches: Array<{ file: File; relPath: string }> = [];
@@ -4160,7 +4197,7 @@ export function App() {
             try {
               const mFile = await mEntry.getFile();
               if (registerManualFile(mFile, `${relPath}/${mEntry.name}`, localManuals)) continue;
-              registerLocalMediaFile(mFile, localImageFilesMap, localVideoFilesMap, localMediaKinds, mediaDirHandle.name);
+              registerLocalMediaFile(mFile, localMedia, mediaDirHandle.name, `${relPath}/${mEntry.name}`);
             } catch {}
           }
         }
@@ -4195,14 +4232,12 @@ export function App() {
           const mediaRel = prefix ? `${prefix}/${entry.name}` : entry.name;
           // Skraper: <консоль>/media/images, media/videos, media/manuals… — обходим каждую подпапку.
           // Skraper: <console>/media/images, media/videos, media/manuals… — walk every subfolder.
+          // Внутри может быть любая иерархия: media/<вид>/, media/<консоль>/<вид>/ (единая папка
+          // без активного режима), downloaded_media/<консоль>/covers (ES-DE) — обходим всё дерево.
+          // Any hierarchy may sit inside: media/<kind>/, media/<console>/<kind>/, ES-DE
+          // downloaded_media/<console>/covers — walk the whole tree.
           if (MEDIA_CONTAINER_DIRS.has(lowerName)) {
-            await walkMediaFolderHandle(entry, mediaRel);
-            try {
-              for await (const sub of entry.values()) {
-                if (stopRequestedRef.current) break;
-                if (sub.kind === 'directory') await walkMediaFolderHandle(sub, `${mediaRel}/${sub.name}`);
-              }
-            } catch {}
+            await walkLayoutMedia(entry, mediaRel, 0);
             continue;
           }
           if (
@@ -4221,7 +4256,7 @@ export function App() {
               'logos',
             ].includes(lowerName)
           ) {
-            await walkMediaFolderHandle(entry, mediaRel);
+            await walkLayoutMedia(entry, mediaRel, 0);
             continue;
           }
           if (
@@ -4264,7 +4299,7 @@ export function App() {
           ) {
             try {
               const mFile = await entry.getFile();
-              registerLocalMediaFile(mFile, localImageFilesMap, localVideoFilesMap, localMediaKinds, dirHandle.name);
+              registerLocalMediaFile(mFile, localMedia, dirHandle.name, relCandidate);
             } catch {}
           } else if (ext === '.pdf') {
             try {
@@ -4282,7 +4317,7 @@ export function App() {
       try {
         for await (const sub of dirHandle.values()) {
           if (stopRequestedRef.current) break;
-          if (sub.kind === 'directory' && !sub.name.startsWith('.')) {
+          if (sub.kind === 'directory' && !sub.name.startsWith('.') && !isBiosDirName(sub.name)) {
             await walkLayoutMedia(sub, relPath ? `${relPath}/${sub.name}` : sub.name, depth + 1);
           }
         }
@@ -4313,8 +4348,8 @@ export function App() {
         name: rootHandle.name,
         total: pairedDiscovered.length,
         paired: pairedCueCount > 0 ? tf('app.scan.pairedNote', { count: pairedCueCount }) : '',
-        covers: localImageFilesMap.size,
-        videos: localVideoFilesMap.size,
+        covers: localMedia.imageCount,
+        videos: localMedia.videoCount,
       });
       setCurrentActionText(foundMsg);
       addLog(foundMsg);
@@ -4348,7 +4383,7 @@ export function App() {
         );
         if (item) {
           inspected.push(
-            await attachLocalMediaToRom(item, localImageFilesMap, localVideoFilesMap, localMediaKinds, localManuals)
+            await attachLocalMediaToRom(item, localMedia, localManuals)
           );
         }
         if (pairedDiscovered.length > 0) {
@@ -4493,9 +4528,7 @@ export function App() {
     addLog(fbStartMsg);
 
     const gamelistByFolder = new Map<string, Map<string, string>>();
-    const localImageFilesMap = new Map<string, File>();
-    const localVideoFilesMap = new Map<string, File>();
-    const localMediaKinds = new MediaKindIndex<File>();
+    const localMedia = new ScanMediaIndex<File>();
     const localManuals = new ManualIndex<File>();
 
     for (const f of files) {
@@ -4516,13 +4549,7 @@ export function App() {
         } else if (['.png', '.jpg', '.jpeg', '.bmp', '.webp', '.mp4', '.webm'].includes(ext)) {
           const relMedia = (f as any).webkitRelativePath || f.name;
           const relParts = relMedia.split('/');
-          registerLocalMediaFile(
-            f,
-            localImageFilesMap,
-            localVideoFilesMap,
-            localMediaKinds,
-            relParts.length > 1 ? relParts[relParts.length - 2] : ''
-          );
+          registerLocalMediaFile(f, localMedia, relParts.length > 1 ? relParts[relParts.length - 2] : '', relMedia);
         }
       }
     }
@@ -4586,7 +4613,7 @@ export function App() {
       );
       if (item) {
         inspected.push(
-          await attachLocalMediaToRom(item, localImageFilesMap, localVideoFilesMap, localMediaKinds, localManuals)
+          await attachLocalMediaToRom(item, localMedia, localManuals)
         );
       }
       if (i % 5 === 0 || i === pairedDiscovered.length - 1) {
@@ -7993,6 +8020,11 @@ export function App() {
           }
         }
       }
+      if (stopped()) return;
+
+      // Медиа, перенесённое из своей папки (media/ или images/ рядом с ромами), сразу к играм сеанса.
+      // Media carried from the own folder (media/ or images/ next to ROMs) goes onto the session games.
+      await attachFolderMediaToSession(storage);
       if (stopped()) return;
 
       // 5. Save the library file next to the chosen folder
