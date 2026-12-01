@@ -227,6 +227,8 @@ export interface RomActionsPanelProps {
   isNative: boolean;
   busy: boolean;
   onEdit: () => void;
+  /** Окно удаления (из базы или насовсем). Без него — старое удаление файлов рома. / The delete window; without it the old ROM-files delete. */
+  onDelete?: () => void;
   onOnlineRename?: () => void;
   onScrape?: () => void;
   onWriteGamelist?: () => void;
@@ -248,6 +250,7 @@ export const RomActionsPanel: React.FC<RomActionsPanelProps> = ({
   isNative,
   busy,
   onEdit,
+  onDelete,
   onOnlineRename,
   onScrape,
   onWriteGamelist,
@@ -488,7 +491,7 @@ export const RomActionsPanel: React.FC<RomActionsPanelProps> = ({
               </button>
             )}
             {!confirmDelete ? (
-              <button type="button" className={btnDanger} disabled={off} onClick={() => setConfirmDelete(true)}>
+              <button type="button" className={btnDanger} disabled={off} onClick={() => (onDelete ? onDelete() : setConfirmDelete(true))}>
                 <Trash2 className="w-3.5 h-3.5" />
                 {s.fileDelete}
               </button>

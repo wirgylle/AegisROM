@@ -112,6 +112,8 @@ import { GameRelationsPanel } from './GameRelationsPanel';
 import { GameDetailView } from './GameDetailView';
 import { RomActionsPanel } from './RomActionsPanel';
 import type { RomActionsApi, RomRowActionResult } from '../utils/romActions';
+import type { RomDeleteApi } from '../utils/romDelete';
+import { RomDeleteModal } from './RomDeleteModal';
 import {
   buildCollections,
   buildSeries,
@@ -429,6 +431,8 @@ interface FigmaConceptStudioProps {
   onMassMoveRoms?: (targetIds: string[]) => void;
   /** Действия над одним ромом в полном виде игры. / Single-ROM actions in the full game view. */
   romActions?: RomActionsApi;
+  /** Удаление игр: из базы или насовсем с файлами. / Deleting games: from the database or for good with files. */
+  romDelete?: RomDeleteApi;
   /** Редактор: записать gamelist.xml в папках этих ромов. / Editor: write gamelist.xml in these ROMs' folders. */
   onEditorWriteGamelist?: (targetIds: string[]) => void;
   /** Редактор: скраппер только для этих ромов. / Editor: run the scraper for these ROMs only. */
@@ -831,6 +835,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   onMassDeleteRoms,
   onMassMoveRoms,
   romActions,
+  romDelete,
   onEditorWriteGamelist,
   onEditorScrapeMedia,
   onMassSplitRoms,
@@ -2204,6 +2209,37 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     });
   }, []);
 
+  // Удаление игр (окно RomDeleteModal): из полного вида, правой панели, Редактора и Комбайна.
+  // Deleting games (RomDeleteModal): from the full view, the right panel, the Editor and the Combine tool.
+  // Снимок записей на момент открытия: окно не закрывается, когда они уходят из базы.
+  // A snapshot of the records when opened: the window stays while they leave the database.
+  const [deleteSnap, setDeleteSnap] = useState<{ rows: UnifiedGameRow[]; allRows: UnifiedGameRow[] } | null>(null);
+  const openDeleteRoms = (ids: string[]) => {
+    if (!ids.length) return;
+    const want = new Set(ids);
+    const allRows = savedDatabases.flatMap((db) => db.rows);
+    const seen = new Set<string>();
+    const rows = allRows.filter((r) => want.has(r.id) && !seen.has(r.id) && (seen.add(r.id), true));
+    if (rows.length) setDeleteSnap({ rows, allRows });
+  };
+  const removeRowsFromDatabases = (ids: string[]) => {
+    if (!ids.length) return;
+    const set = new Set(ids);
+    setSavedDatabases((prev) => {
+      if (!prev.some((db) => db.rows.some((r) => set.has(r.id)))) return prev;
+      const next = prev.map((db) => (db.rows.some((r) => set.has(r.id)) ? { ...db, rows: db.rows.filter((r) => !set.has(r.id)) } : db));
+      persistDatabasesSafely(next);
+      return next;
+    });
+    setCheckedGameIds((prev) => {
+      if (!ids.some((id) => prev[id])) return prev;
+      const next = { ...prev };
+      for (const id of ids) delete next[id];
+      return next;
+    });
+    if (gameDetailOpenRef.current && selectedGame && set.has(selectedGame.id)) closeGameDetail();
+  };
+
   const toggleCheckGame = useCallback((id: string) => {
     setCheckedGameIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
@@ -2790,6 +2826,18 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             <Maximize2 className="w-4 h-4" />
             <span>{t('gd.open')}</span>
           </button>
+          {romDelete && (
+            <button
+              type="button"
+              onClick={() => openDeleteRoms([selectedGame.id])}
+              title={t('del.buttonHint')}
+              data-testid="panel-delete"
+              className="basis-full h-9 px-3 rounded-lg text-sm font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>{t('del.button')}</span>
+            </button>
+          )}
         </div>
       </>
     );
@@ -2935,6 +2983,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               isNative={Boolean(isNativeDesktopHost)}
               busy={Boolean(isAnyProcessRunning)}
               onEdit={() => openEditorForOne(selectedGame.id)}
+              onDelete={romDelete ? () => openDeleteRoms([selectedGame.id]) : undefined}
               onOnlineRename={onOnlineRename ? () => onOnlineRename([selectedGame.id]) : undefined}
               onScrape={onScrapeMedia ? () => onScrapeMedia([selectedGame.id]) : undefined}
               onWriteGamelist={onEditorWriteGamelist ? () => onEditorWriteGamelist([selectedGame.id]) : undefined}
@@ -3659,6 +3708,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                   onWriteGamelist={onEditorWriteGamelist}
                   onScrapeMedia={onEditorScrapeMedia}
                   onMoveRoms={canRunOps ? onMassMoveRoms : undefined}
+                  onDeleteRoms={romDelete ? openDeleteRoms : undefined}
                   onAddLog={onAddLog}
                   busy={activeRunning}
                 />
@@ -4624,7 +4674,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <button data-tool="massDelete"
                         type="button"
                         disabled={activeRunning || massMatchedGames.length === 0}
-                        onClick={() => setConfirmMassDelete(true)}
+                        onClick={() =>
+                          romDelete ? openDeleteRoms(massMatchedGames.map((g) => g.id)) : setConfirmMassDelete(true)
+                        }
                         className="py-2 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
                       >
                         <Trash2 className="w-3.5 h-3.5 shrink-0" />
@@ -4977,6 +5029,16 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             setEnvInitialSubTab('bios');
             setPreviewTab('env');
           }}
+        />
+      )}
+
+      {romDelete && deleteSnap && (
+        <RomDeleteModal
+          rows={deleteSnap.rows}
+          allRows={deleteSnap.allRows}
+          api={romDelete}
+          onRemoveRows={removeRowsFromDatabases}
+          onClose={() => setDeleteSnap(null)}
         />
       )}
 
