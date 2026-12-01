@@ -194,5 +194,51 @@ if (OUT) fs.mkdirSync(OUT, { recursive: true });
   });
   console.log('top folders:', emptyOrg.join(', '));
   expect(!emptyOrg.some((x) => /organized/i.test(x)), 'C: пустых Organized/ не осталось');
+
+  // D) Старая база как у Valentin: bdrom/<консоль>/ромы + bdrom/<консоль>/media/images|videos.
+  //    Новый корень, «Поколение → Консоль», потом повтор без изменений.
+  // D) Valentin's old base: bdrom/<console>/ROMs + bdrom/<console>/media/images|videos.
+  await p.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    for (const n of ['ROOT', 'OWN']) { try { await root.removeEntry(n, { recursive: true }); } catch {} }
+    const own = await root.getDirectoryHandle('OWN', { create: true });
+    const write = async (dir, name, u) => { const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(u); await w.close(); };
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+    const mp4 = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32]);
+    let seed = 50;
+    for (const [code, ext, titles] of [['nes', '.nes', ['Alpha Quest', 'Brave Saga', 'Cosmic Racer']], ['snes', '.sfc', ['Dark Legend', 'Eternal Wars']], ['genesis', '.md', ['Final Strike', 'Golden Axe Test']], ['gba', '.gba', ['Hyper Story']]]) {
+      const dir = await own.getDirectoryHandle(code, { create: true });
+      const media = await dir.getDirectoryHandle('media', { create: true });
+      const im = await media.getDirectoryHandle('images', { create: true });
+      const vi = await media.getDirectoryHandle('videos', { create: true });
+      for (const title of titles) {
+        const u = new Uint8Array(2048);
+        if (code === 'nes') u.set([0x4e, 0x45, 0x53, 0x1a, 2, 1]);
+        for (let i = 16; i < u.length; i++) u[i] = (i * 13 + seed * 5) & 255;
+        u[20] = seed++ & 255;
+        await write(dir, `${title} (USA)${ext}`, u);
+        await write(im, `${title} (USA).png`, png);
+        await write(vi, `${title} (USA).mp4`, mp4);
+      }
+    }
+  });
+  await p.reload({ waitUntil: 'load' });
+  await p.waitForTimeout(1500);
+  const askedD = await runWizard('D-bdrom', 'r36s_gen_direct', 'yes');
+  f = await tree();
+  console.log('D', JSON.stringify(summarize(f), null, 1));
+  expect(!askedD, 'D: новый корень, вопроса о переносе нет');
+  expect(!f.some((x) => /organized/i.test(x)), 'D: нет Organized');
+  expect(!f.some((x) => /^roms\/.*\/media\//.test(x)), 'D: нет media внутри roms');
+  expect(romCount(f) === 8, 'D: 8 ромов');
+  expect(f.filter((x) => /^roms\/[1-9]_\w+[^/]*\/nes\/[^/]+\.nes$/.test(x)).length === 3, 'D: roms/<битность>/nes');
+  expect(f.filter((x) => /^media\/[1-9]_\w+[^/]*\/(nes|snes|genesis|gba)\/images\/.+-image\.png$/.test(x)).length === 8, 'D: 8 картинок в media/<битность>/<консоль>/images');
+  expect(f.filter((x) => /^media\/[1-9]_\w+[^/]*\/(nes|snes|genesis|gba)\/videos\/.+-video\.mp4$/.test(x)).length === 8, 'D: 8 видео в media/<битность>/<консоль>/videos');
+  await p.reload({ waitUntil: 'load' });
+  await p.waitForTimeout(1500);
+  const askedD2 = await runWizard('D2-rerun', 'r36s_gen_direct', 'yes');
+  const f2 = await tree();
+  expect(!askedD2, 'D2: повтор без вопроса о переносе');
+  expect(f2.length === f.length, `D2: повтор без дублей (${f.length} → ${f2.length} файлов)`);
   await b.close();
 })();
