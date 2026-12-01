@@ -4,6 +4,8 @@
 type Dict = Record<string, string>;
 
 const EN: Dict = {
+  'gd.open': 'Show everything about the game',
+  'gd.openHint': 'Opens the full game view. Double click a game does the same.',
   'lv.media': 'Media',
   'lv.mediaHint': 'Which picture the cards show and how',
   'lv.mediaGrid': 'Tiles show',
@@ -44,6 +46,8 @@ const EN: Dict = {
 };
 
 const RU: Dict = {
+  'gd.open': 'Всё об игре',
+  'gd.openHint': 'Открыть полный вид игры. То же делает двойной щелчок по игре.',
   'lv.media': 'Медиа',
   'lv.mediaHint': 'Какую картинку показывать на карточках и как',
   'lv.mediaGrid': 'Плитка показывает',

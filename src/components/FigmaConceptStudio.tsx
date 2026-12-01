@@ -40,6 +40,7 @@ import {
   LibraryBig,
   Image as ImageIcon,
   Loader2,
+  Maximize2,
 } from 'lucide-react';
 import { GameInspectorCoverVideo } from './GameInspectorCoverVideo';
 import { MediaVersionsPanel, type MediaVersionsView } from './MediaVersionsPanel';
@@ -101,8 +102,8 @@ import {
   setDetached,
   suggestGroups,
 } from '../utils/manualGroups';
-import { NO_STUDIO, studioKeyOf, studioOf } from '../utils/studio';
 import { GameRelationsPanel } from './GameRelationsPanel';
+import { GameDetailView } from './GameDetailView';
 import {
   buildCollections,
   buildSeries,
@@ -1030,13 +1031,13 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
   // Dynamic Sidebar Grouping Mode: 'console' | 'bitness' | 'genre' | 'age'
   const [sidebarGroupBy, setSidebarGroupBy] = useState<
-    'console' | 'bitness' | 'genre' | 'age' | 'studio'
+    'console' | 'bitness' | 'genre' | 'age'
   >(() => loadAppSettings().sidebarGroupBy);
   const [activeSidebarFilterKey, setActiveSidebarFilterKey] = useState<string>('ALL');
 
   // Library Main Sorting Mode: 'title' | 'console' | 'bitness' | 'genre' | 'age' | 'size'
   const [librarySortBy, setLibrarySortBy] = useState<
-    'title' | 'console' | 'bitness' | 'genre' | 'age' | 'size' | 'status' | 'studio'
+    'title' | 'console' | 'bitness' | 'genre' | 'age' | 'size' | 'status'
   >(() => loadAppSettings().librarySortBy);
   // Сохранили «Настройки» — применяем значения по умолчанию к текущему сеансу (раздел при открытии не трогаем).
   // Settings saved — apply the defaults to this session (the start section is left alone).
@@ -1778,9 +1779,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         const primaryGenre = (g.genre || t('app.miscGenre')).split('/')[0].trim();
         key = primaryGenre;
         label = localizeGenre(primaryGenre, t);
-      } else if (sidebarGroupBy === 'studio') {
-        key = studioKeyOf(g);
-        label = key === NO_STUDIO ? t('studio.unknown') : studioOf(g);
       } else {
         // 'age'
         key = g.ageRating;
@@ -1809,9 +1807,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     } else if (sidebarGroupBy === 'bitness') {
       const order: Record<string, number> = { '8-bit': 1, '16-bit': 2, '32/64-bit': 3 };
       list.sort((a, b) => (order[a.key] || 99) - (order[b.key] || 99));
-    } else if (sidebarGroupBy === 'studio') {
-      // По алфавиту, «не указана» в конце. / Alphabetical, "not set" last.
-      list.sort((a, b) => (a.key === NO_STUDIO ? 1 : 0) - (b.key === NO_STUDIO ? 1 : 0) || activeCollator.compare(a.label, b.label));
     } else {
       list.sort((a, b) => b.count - a.count || activeCollator.compare(a.label, b.label));
     }
@@ -1874,9 +1869,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         if (sidebarGroupBy === 'age' && g.ageRating !== activeSidebarFilterKey) {
           continue;
         }
-        if (sidebarGroupBy === 'studio' && studioKeyOf(g) !== activeSidebarFilterKey) {
-          continue;
-        }
       }
       if (libraryModFilter !== 'all') {
         const grp = modGroup((g.modKind as RomModKind) || 'original');
@@ -1937,12 +1929,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       }
       if (librarySortBy === 'size') {
         return b.sizeMB - a.sizeMB;
-      }
-      if (librarySortBy === 'studio') {
-        // Игры без студии в конце. / Games without a studio go last.
-        const sa = studioOf(a);
-        const sb = studioOf(b);
-        return (sa ? 0 : 1) - (sb ? 0 : 1) || activeCollator.compare(sa, sb) || activeCollator.compare(a.title, b.title);
       }
       if (librarySortBy === 'status') {
         return (
@@ -2106,9 +2092,35 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
   const modeShortCode = t(`header.viewShort.${selectedConcept}`);
 
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const handleSelectGame = useCallback((id: string) => {
     setSelectedGameId(id);
     setSelectedDiscIndex(null);
+  }, []);
+
+  // Полный вид игры в средней колонке (двойной щелчок по рому). Прокрутку списка запоминаем и возвращаем.
+  // The full game view in the middle column (double click a ROM). The list scroll is kept and restored.
+  const [gameDetailOpen, setGameDetailOpen] = useState(false);
+  const gameDetailOpenRef = useRef(false);
+  const libraryScrollTopRef = useRef(0);
+  const openGameDetail = useCallback(
+    (id: string) => {
+      if (!gameDetailOpenRef.current) libraryScrollTopRef.current = mainScrollRef.current?.scrollTop || 0;
+      gameDetailOpenRef.current = true;
+      handleSelectGame(id);
+      setGameDetailOpen(true);
+      setInspectorOpen(false);
+      requestAnimationFrame(() => mainScrollRef.current?.scrollTo({ top: 0 }));
+    },
+    [handleSelectGame]
+  );
+  const closeGameDetail = useCallback(() => {
+    gameDetailOpenRef.current = false;
+    setGameDetailOpen(false);
+    const top = libraryScrollTopRef.current;
+    requestAnimationFrame(() => {
+      if (mainScrollRef.current) mainScrollRef.current.scrollTop = top;
+    });
   }, []);
 
   const toggleCheckGame = useCallback((id: string) => {
@@ -2277,7 +2289,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     : currentActionText || simActionText || latestLogLine;
 
   // Narrow windows (<1024px): the inspector slides over the content; open it when a game is picked.
-  const [inspectorOpen, setInspectorOpen] = useState(false);
   const inspectorSkipFirstRef = useRef(true);
   useEffect(() => {
     if (inspectorSkipFirstRef.current) {
@@ -2285,11 +2296,14 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       return;
     }
     // Only the Library shows the game inspector; other sections select games without opening it.
-    if (previewTab === 'library') setInspectorOpen(true);
+    // В полном виде игры панель не выезжает. / Not over the full game view.
+    if (previewTab === 'library' && !gameDetailOpenRef.current) setInspectorOpen(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGameId]);
   useEffect(() => {
     setInspectorOpen(false);
+    gameDetailOpenRef.current = false;
+    setGameDetailOpen(false);
   }, [previewTab]);
 
   // Tools: the right panel describes the tool under the pointer / keyboard focus.
@@ -2331,6 +2345,563 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     setCopiedLogs(true);
     setTimeout(() => setCopiedLogs(false), 2000);
   };
+
+  // Игра для правой панели и полного вида (двойной щелчок). / The game for the right panel and the full view (double click).
+  const gameView = (() => {
+    if (showContextPanel || !selectedGame) return null;
+    const resolvedEmu = resolvePriorityEmulatorForConsole(
+      selectedGame.consoleShort,
+      emulatorCustomPaths,
+      starredEmulatorsByConsole
+    );
+    const activeEmuName = `${resolvedEmu.option.name.split(' (')[0]} ★`;
+
+    const hasMultiDisc = Boolean(selectedGame.discs && selectedGame.discs.length > 1);
+    const activeDiscObj =
+      hasMultiDisc && selectedDiscIndex !== null && selectedGame.discs
+        ? selectedGame.discs[selectedDiscIndex] || selectedGame.discs[0]
+        : null;
+
+    const handleLaunchGame = async () => {
+      const targetRom = activeDiscObj
+        ? activeDiscObj.cleanFile || activeDiscObj.oldFile
+        : hasMultiDisc && selectedGame.m3uFileName
+        ? selectedGame.m3uFileName
+        : selectedGame.oldFile || selectedGame.cleanFile;
+      const targetRelPath = activeDiscObj
+        ? activeDiscObj.relativePath || ''
+        : selectedGame.relativePath || '';
+      if (isNativeDesktopHost) {
+        onAddLog?.(
+          `▶ ${tf('insp.launchLog', {
+            title: selectedGame.title,
+            rom: targetRom,
+            emu: resolvedEmu.option.name,
+          })}`
+        );
+        try {
+          const resp = await fetch('/api/native/emulators/launch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              consoleCode: selectedGame.consoleShort,
+              emulatorId: resolvedEmu.option.id,
+              exePath: resolvedEmu.exePath,
+              coreFile: resolvedEmu.option.isUniversalRetroArch
+                ? resolvedEmu.option.coreOrBinary
+                : '',
+              romFileName: targetRom,
+              relativePath: targetRelPath,
+              libraryPath: effectiveLibraryPath,
+              sdCardPath: selectedFolderName || '',
+              isRetroArch: Boolean(resolvedEmu.option.isUniversalRetroArch),
+            }),
+          });
+          const data = await resp.json();
+          if (data && data.ok) {
+            updateLiveTaskProgress(
+              false,
+              100,
+              `✔ ${tf('insp.launchOk', {
+                pid: data.pid,
+                title: selectedGame.title,
+                emu: resolvedEmu.option.name,
+              })}`
+            );
+            onAddLog?.(
+              `✔ ${tf('insp.launchOkLog', {
+                pid: data.pid,
+                cmd: data.commandLine,
+              })}`
+            );
+          } else {
+            const errTxt = data?.error || t('insp.launchErrNotFound');
+            updateLiveTaskProgress(false, 0, `⚠ ${errTxt}`);
+            onAddLog?.(`⚠ ${tf('insp.launchCancelled', { err: errTxt })}`);
+          }
+        } catch (err) {
+          onAddLog?.(`⛔ ${tf('insp.launchProcessErr', { err: String(err) })}`);
+        }
+        return;
+      }
+
+      // Browser fallback: create an honest, ready-to-run .CMD launcher script instead of fake animation
+      const romArg = targetRelPath
+        ? targetRelPath.replace(/\//g, '\\')
+        : targetRom;
+      const cliResolved = resolvedEmu.option.cliTemplate
+        .replace(resolvedEmu.option.defaultExePath, resolvedEmu.exePath)
+        .replace('{ROM_PATH}', romArg);
+      const cmdLines = [
+        '@echo off',
+        'chcp 65001 >nul',
+        `echo ${tf('insp.cmdEcho', {
+          title: selectedGame.title,
+          console: selectedGame.consoleShort,
+        })}`,
+        cliResolved,
+        'if errorlevel 1 pause',
+      ];
+      const blob = new Blob([cmdLines.join('\r\n')], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Play_${selectedGame.title.replace(/[^a-zA-Z0-9а-яА-Я_-]/g, '_').slice(0, 40)}.cmd`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
+      onAddLog?.(
+        `📜 ${tf('insp.browserCmdLog', {
+          title: selectedGame.title,
+          cli: cliResolved,
+        })}`
+      );
+    };
+
+    // «Запуск»: встроенное WASM-ядро прямо в окне приложения (основной способ).
+    const qtDisc =
+      activeDiscObj || (hasMultiDisc && selectedGame.discs ? selectedGame.discs[0] : null);
+    const qtFileName = qtDisc
+      ? qtDisc.cleanFile || qtDisc.oldFile
+      : selectedGame.oldFile || selectedGame.cleanFile;
+    const qtCore = resolveQuickTestCore(selectedGame.consoleShort, qtFileName);
+    // В десктопе ром лежит на диске: и файл, и сохранения берём по этому адресу.
+    // Desktop: the ROM is on disk, both the file and its saves are found by this address.
+    const romDiskRef = isNativeDesktopHost
+      ? {
+          romFileName: qtFileName,
+          relativePath: (qtDisc ? qtDisc.relativePath : selectedGame.relativePath) || '',
+          consoleCode: selectedGame.consoleShort,
+          // Имя папки из браузера не путь на диске: в своём окне берём абсолютный.
+          // A browser folder name is not a disk path: the native window gives the absolute one.
+          libraryPath: libraryDiskPath || effectiveLibraryPath || '',
+          sdCardPath: selectedFolderName || '',
+        }
+      : null;
+    const handleQuickTest = async () => {
+      if (!qtCore) return;
+      const src = qtDisc || selectedGame;
+      let romRef = romDiskRef;
+      let file: File | undefined | null = src.fileObj;
+      let cueText = src.cueText;
+      let companions = src.companionFiles;
+      // Игра из базы без скана: файла в сеансе нет, берём его по пути из базы.
+      // A database game without a scan: no session file, take it by the database path.
+      if (!file && onResolveRomForLaunch) {
+        const relPath = src.relativePath || '';
+        const found = await onResolveRomForLaunch({
+          relativePath: relPath || qtFileName,
+          altNames: [src.cleanFile, src.oldFile].filter((n): n is string => Boolean(n)),
+          parentHandle: src.parentHandle,
+        });
+        if (found) {
+          // В своём окне знаем точный путь на диске: по нему же и сохранения.
+          // In the native window the exact disk path is known: saves use it too.
+          const diskPath = nativePathOf(found.file);
+          if (diskPath && romRef) romRef = { ...romRef, relativePath: diskPath };
+          file = found.file;
+          cueText = found.cueText;
+          companions = found.companionFiles;
+        }
+      }
+      if (file && fileExt(file.name) === 'cue') {
+        file = pickCueDataTrack(cueText, companions);
+      }
+      // BIOS из раздела «BIOS»: только проверенные по MD5. Запрос доступа к папке
+      // допустим только по клику, поэтому берём их здесь, а не в окне теста.
+      let biosFile: File | null = null;
+      if (qtCore.biosKey) {
+        try {
+          const list = await getVerifiedBiosFiles(qtCore.biosKey, true);
+          biosFile = pickBiosForRegion(list, selectedGame.region)?.file || null;
+        } catch {
+          biosFile = null;
+        }
+      }
+      setQuickTestReq({
+        title: selectedGame.title,
+        consoleShort: selectedGame.consoleShort,
+        core: qtCore,
+        biosFile,
+        saveTarget: romRef,
+        source: file
+          ? { kind: 'file', file }
+          : romRef
+          ? { kind: 'native', ...romRef }
+          : { kind: 'pick' },
+      });
+    };
+
+
+    const groupPills = (withAdd: boolean) => {
+      const ib = groupBadgesOf(selectedGame.id);
+      if (!withAdd && !ib?.collection && !ib?.series) return null;
+      const pill =
+        'h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer transition min-w-0';
+      return (
+        <div className="flex items-stretch gap-1.5">
+          {ib?.collection && (
+            <button
+              type="button"
+              onClick={() => openGroupModal(selectedGame.id, 'collection')}
+              title={ib.collection.label || undefined}
+              className={pill}
+            >
+              <Layers className="w-3.5 h-3.5 shrink-0" />
+              <span className="tabular-nums">{ib.collection.count}</span>
+            </button>
+          )}
+          {ib?.series && (
+            <button
+              type="button"
+              onClick={() => openGroupModal(selectedGame.id, 'series')}
+              title={ib.series.label || undefined}
+              className={pill}
+            >
+              <LibraryBig className="w-3.5 h-3.5 shrink-0" />
+              <span className="tabular-nums">{ib.series.count}</span>
+            </button>
+          )}
+          {withAdd && (
+            <button
+              type="button"
+              onClick={() => openAddToGroup(selectedGame.id, true)}
+              className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 cursor-pointer transition min-w-0"
+            >
+              <FolderPlus className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{t('atg.button')}</span>
+            </button>
+          )}
+        </div>
+      );
+    };
+    const coverNode = (
+      <GameInspectorCoverVideo
+        title={selectedGame.title}
+        consoleCode={selectedGame.consoleShort}
+        genre={selectedGame.genre}
+        year={selectedGame.year}
+        region={selectedGame.region}
+        boxArtUrl={selectedGame.boxArtUrl}
+        videoUrl={selectedGame.videoUrl}
+      />
+    );
+    const playButton = (
+      <button
+        type="button"
+        onClick={qtCore ? handleQuickTest : handleLaunchGame}
+        title={
+          qtCore
+            ? tf('qt.buttonHint', { core: qtCore.label })
+            : `${tf('qt.unsupported', { console: selectedGame.consoleShort })} (${activeEmuName})`
+        }
+        className="flex-1 min-w-[12rem] h-10 px-4 rounded-lg bg-accent hover:bg-accent-hover text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition"
+      >
+        <Play className="w-4 h-4 fill-white shrink-0" />
+        <span className="truncate">
+          {qtCore
+            ? t('qt.button')
+            : isNativeDesktopHost
+            ? t('insp.launchNative')
+            : t('insp.launchCmd')}
+        </span>
+      </button>
+    );
+    const addToBuildButton = (
+      <button
+        type="button"
+        onClick={() => {
+          setAddToBuildGame(selectedGame);
+          setNewBuildNameInput('');
+        }}
+        title={t('lib.addToBuild')}
+        className="h-10 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition"
+      >
+        <Plus className="w-4 h-4" />
+        <span>{t('lib.addToBuild')}</span>
+      </button>
+    );
+
+    // Правая панель: только главное. Остальное — в полном виде игры.
+    // Right panel: only the essentials. Everything else is in the full game view.
+    const panel = (
+      <>
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 rounded-md px-2 py-0.5">
+              {selectedGame.consoleShort} · {selectedGame.bitness}
+              {hasMultiDisc && selectedGame.discs
+                ? ` · ${tf('lib.multiDiscCount', { count: selectedGame.discs.length })}`
+                : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => setInspectorOpen(false)}
+              className="lg:hidden w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 flex items-center justify-center cursor-pointer"
+              title={t('status.close')}
+              aria-label={t('status.close')}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {coverNode}
+
+          <div>
+            <h3 className="text-lg font-bold leading-snug text-slate-900 dark:text-slate-100">
+              {selectedGame.title}
+            </h3>
+            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {[selectedGame.genre ? localizeGenre(selectedGame.genre, t) : '', selectedGame.year ? `${selectedGame.year}${t('lib.yearSuffix')}` : '', selectedGame.region, selectedGame.size]
+                .filter(Boolean)
+                .join(' · ')}
+            </div>
+            {selectedGame.modKind && selectedGame.modKind !== 'original' && (
+              <div className="mt-1.5 text-xs font-semibold text-violet-700 dark:text-violet-300 truncate" title={selectedGame.modNote}>
+                {t(`hack.kind.${selectedGame.modKind}`, selectedGame.modKind)}
+                {selectedGame.modTag ? ` [${selectedGame.modTag}]` : ''}
+              </div>
+            )}
+          </div>
+
+          {groupPills(false)}
+        </div>
+
+        <div className="flex flex-wrap items-stretch gap-2">
+          {playButton}
+          {addToBuildButton}
+          <button
+            type="button"
+            onClick={() => openGameDetail(selectedGame.id)}
+            title={t('gd.openHint')}
+            className="basis-full h-9 px-3 rounded-lg text-sm font-semibold text-accent hover:bg-accent-soft dark:hover:bg-accent-soft-dark inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
+          >
+            <Maximize2 className="w-4 h-4" />
+            <span>{t('gd.open')}</span>
+          </button>
+        </div>
+      </>
+    );
+
+    const detail = (
+      <GameDetailView
+        game={selectedGame}
+        onBack={closeGameDetail}
+        cover={coverNode}
+        mediaVersions={
+          onLoadMediaVersions && onSelectMediaVersion && (
+            <MediaVersionsPanel
+              gameKey={`${selectedGame.id}|${mediaVersionsRev}`}
+              title={selectedGame.title}
+              load={() => onLoadMediaVersions(selectedGame)}
+              select={async (slot, id) => {
+                const url = await onSelectMediaVersion(selectedGame, slot, id);
+                if (!url) return false;
+                patchRowMedia(selectedGame.id, slot, url);
+                return true;
+              }}
+            />
+          )
+        }
+        gallery={
+          <GameMediaGallery
+            gameKey={`${selectedGame.id}|${mediaVersionsRev}|${gameMediaRev}`}
+            title={selectedGame.title}
+            load={async () => {
+              const viaHandles = onLoadGameMedia ? await onLoadGameMedia(selectedGame).catch(() => null) : null;
+              if (viaHandles && viaHandles.length) return viaHandles;
+              if (romDiskRef) {
+                try {
+                  const r = await fetch(`/api/native/fs/game-media?${nativeRomQuery(romDiskRef)}`, { cache: 'no-store' });
+                  const data = await r.json();
+                  if (data?.ok && Array.isArray(data.items)) return data.items as GameMediaItem[];
+                } catch {}
+              }
+              return viaHandles || [];
+            }}
+            onKinds={(kinds) => patchRowMediaKinds(selectedGame.id, kinds)}
+          />
+        }
+        groupButtons={groupPills(true)}
+        relations={
+          <GameRelationsPanel
+            game={selectedGame}
+            versions={libraryGroups.collectionOf.get(selectedGame.id)?.members || [selectedGame]}
+            series={(libraryGroups.seriesOf.get(selectedGame.id)?.games || []).filter(
+              (c) => !c.members.some((m) => m.id === selectedGame.id)
+            )}
+            libraryLeadByKey={libraryLeadByKey}
+            onSelect={handleSelectGame}
+          />
+        }
+        actions={
+          <div className="flex flex-wrap items-stretch gap-2 max-w-xl">
+            {playButton}
+            {addToBuildButton}
+            <ManualButton
+              title={selectedGame.title}
+              file={selectedGame.manualFile}
+              manualRel={selectedGame.manualRel}
+              romRef={romDiskRef}
+            />
+            {qtCore && (
+              <button
+                type="button"
+                onClick={handleLaunchGame}
+                title={
+                  isNativeDesktopHost
+                    ? `${t('insp.launchExternalHint')}: ${resolvedEmu.exePath}`
+                    : `${t('insp.launchCmd')}: ${selectedGame.title}`
+                }
+                className="basis-full inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:underline cursor-pointer max-w-full"
+              >
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {isNativeDesktopHost
+                    ? tf('insp.launchExternal', { emu: activeEmuName })
+                    : t('insp.launchCmd')}
+                </span>
+              </button>
+            )}
+          </div>
+        }
+        discs={
+          hasMultiDisc && selectedGame.discs && (
+            <div className="bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/80 rounded-xl p-3 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-indigo-950 dark:text-indigo-200">
+                  💿 {t('insp.multiDiscTitle')} ({tf('lib.multiDiscCount', { count: selectedGame.discs.length })})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDiscIndex(null)}
+                  className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold cursor-pointer transition ${
+                    selectedDiscIndex === null
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300'
+                  }`}
+                >
+                  {t('insp.playlistM3U')}
+                </button>
+              </div>
+
+              <div className="text-[11px] font-mono text-indigo-900/80 dark:text-indigo-300 truncate">
+                📁 {selectedGame.consoleShort.toLowerCase()}/{selectedGame.multiDiscFolderName}/
+              </div>
+
+              <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                {selectedGame.discs.map((disc, dIdx) => {
+                  const isActive = selectedDiscIndex === dIdx;
+                  return (
+                    <button
+                      key={disc.id}
+                      type="button"
+                      onClick={() => setSelectedDiscIndex(isActive ? null : dIdx)}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-left font-mono text-[11px] cursor-pointer transition ${
+                        isActive
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white dark:bg-slate-900 border-indigo-200/80 dark:border-indigo-800/70 text-slate-800 dark:text-slate-200 hover:border-indigo-400'
+                      }`}
+                    >
+                      <span className="truncate font-semibold">
+                        {t('insp.discLabel')} {disc.discNumber}: {disc.cleanFile || disc.oldFile}
+                      </span>
+                      <span className={`shrink-0 tabular-nums ${isActive ? 'text-indigo-100' : 'text-slate-500 dark:text-slate-400'}`}>
+                        {disc.size}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )
+        }
+        portExtra={
+          (selectedGame.consoleShort.toUpperCase() === 'PORTS' ||
+            selectedGame.consoleShort.toUpperCase() === 'PORTMASTER') && (() => {
+            const slugGuess =
+              selectedGame.portMasterSlug ||
+              selectedGame.oldFile.replace(/\.sh$/i, '').replace(/\s+/g, '');
+            const pcPlan = inferPortMasterPcTestPlan(
+              {
+                slug: slugGuess,
+                title: selectedGame.title,
+                runtime: [],
+                requirements: [],
+                instructionsRaw: selectedGame.status,
+                requiredDataTargetPath: selectedGame.portMasterDataPath || `ports/${slugGuess}`,
+                items: [selectedGame.oldFile || `${slugGuess}.sh`],
+              },
+              tf
+            );
+            return (
+              <div className="bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3 space-y-2 text-xs">
+                <div className="font-semibold text-emerald-900 dark:text-emerald-200">
+                  🧪 {t('insp.pmTestTitle')} {pcPlan.emulatorDisplayName}
+                </div>
+                <div className="text-[11px] text-emerald-800 dark:text-emerald-300 leading-relaxed">
+                  {pcPlan.explanation}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const blob = new Blob([pcPlan.cmdScript], {
+                        type: 'text/plain;charset=utf-8',
+                      });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `Test_Port_${slugGuess}.cmd`;
+                      document.body.appendChild(a);
+                      a.click();
+                      a.remove();
+                      setTimeout(() => URL.revokeObjectURL(url), 2500);
+                      onAddLog?.(
+                        `🧪 ${tf('insp.pcTestDownloadedLog', {
+                          title: selectedGame.title,
+                          emu: pcPlan.emulatorDisplayName,
+                        })}`
+                      );
+                    }}
+                    className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 px-2.5 py-1.5 rounded-lg font-bold text-[11px] cursor-pointer"
+                  >
+                    📜 {t('insp.pmDownloadCmd')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewTab('env')}
+                    className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 font-bold text-[11px] cursor-pointer"
+                  >
+                    🎮 {t('insp.pmOpenEnv')}
+                  </button>
+                </div>
+              </div>
+            );
+          })()
+        }
+        saves={
+          <RomSavesPanel
+            romRef={romDiskRef}
+            title={selectedGame.title}
+            emulatorPaths={Array.from(
+              new Set([resolvedEmu.exePath, ...Object.values(emulatorCustomPaths || {})].filter(Boolean))
+            )}
+            scanCount={selectedGame.saveCount}
+            refreshKey={quickTestReq ? 'playing' : 'idle'}
+            onAddLog={onAddLog}
+          />
+        }
+        builtInCore={qtCore ? qtCore.label : null}
+        priorityEmulatorId={resolvedEmu.option.id}
+        priorityEmulatorName={activeEmuName}
+        exePath={resolvedEmu.exePath}
+        onOpenEnv={() => setPreviewTab('env')}
+      />
+    );
+    return { panel, detail };
+  })();
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 select-none transition-colors">
@@ -2513,7 +3084,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                   { id: 'bitness', label: t('cat.byBitness') },
                   { id: 'genre', label: t('cat.byGenre') },
                   { id: 'age', label: t('cat.byAge') },
-                  { id: 'studio', label: t('studio.by') },
                 ].map((mode) => (
                   <button
                     key={mode.id}
@@ -2527,7 +3097,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         }
                       });
                     }}
-                    className={`py-1 px-1.5 rounded-md text-center cursor-pointer transition ${mode.id === 'studio' ? 'col-span-2' : ''} ${
+                    className={`py-1 px-1.5 rounded-md text-center cursor-pointer transition ${
                       sidebarGroupBy === mode.id
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -2561,8 +3131,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       ? t('cat.allBitness')
                       : sidebarGroupBy === 'genre'
                       ? t('cat.allGenre')
-                      : sidebarGroupBy === 'studio'
-                      ? t('studio.all')
                       : t('cat.allAge')}
                   </span>
                   <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
@@ -2607,7 +3175,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           {/* ============================================================ */}
           {/* TAB 1: БИБЛИОТЕКА (Чистое отображение ромов + Открыть/Сохранить БД + «+» в сборку) */}
           {/* ============================================================ */}
-          {previewTab === 'library' && (
+          {previewTab === 'library' && gameDetailOpen && gameView?.detail}
+          {previewTab === 'library' && !(gameDetailOpen && gameView) && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-slate-200 dark:border-slate-800">
                 <div>
@@ -2674,8 +3243,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         ? t('cat.allBitness')
                         : sidebarGroupBy === 'genre'
                         ? t('cat.allGenre')
-                        : sidebarGroupBy === 'studio'
-                        ? t('studio.all')
                         : t('cat.allAge')}{' '}
                       ({enrichedGamesSource.length})
                     </option>
@@ -2733,7 +3300,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <option value="genre">{t('lib.sort.genre')}</option>
                       <option value="age">{t('lib.sort.age')}</option>
                       <option value="size">{t('lib.sort.size')}</option>
-                      <option value="studio">{t('lib.sort.studio')}</option>
                       <option value="status">{t('lib.sort.status')}</option>
                     </select>
                   </div>
@@ -2940,6 +3506,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                 mediaPrefs={libraryMediaPrefs}
                 checkedGameIds={checkedGameIds}
                 onSelectGame={handleSelectGame}
+                onOpenGame={openGameDetail}
                 onToggleCheck={toggleCheckGame}
                 onAddToBuild={(game) => {
                   setAddToBuildGame(game);
@@ -4063,579 +4630,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               logs={logs}
             />
           )}
-          {!showContextPanel && selectedGame && (() => {
-            const resolvedEmu = resolvePriorityEmulatorForConsole(
-              selectedGame.consoleShort,
-              emulatorCustomPaths,
-              starredEmulatorsByConsole
-            );
-            const activeEmuName = `${resolvedEmu.option.name.split(' (')[0]} ★`;
-
-            const hasMultiDisc = Boolean(selectedGame.discs && selectedGame.discs.length > 1);
-            const activeDiscObj =
-              hasMultiDisc && selectedDiscIndex !== null && selectedGame.discs
-                ? selectedGame.discs[selectedDiscIndex] || selectedGame.discs[0]
-                : null;
-
-            const handleLaunchGame = async () => {
-              const targetRom = activeDiscObj
-                ? activeDiscObj.cleanFile || activeDiscObj.oldFile
-                : hasMultiDisc && selectedGame.m3uFileName
-                ? selectedGame.m3uFileName
-                : selectedGame.oldFile || selectedGame.cleanFile;
-              const targetRelPath = activeDiscObj
-                ? activeDiscObj.relativePath || ''
-                : selectedGame.relativePath || '';
-              if (isNativeDesktopHost) {
-                onAddLog?.(
-                  `▶ ${tf('insp.launchLog', {
-                    title: selectedGame.title,
-                    rom: targetRom,
-                    emu: resolvedEmu.option.name,
-                  })}`
-                );
-                try {
-                  const resp = await fetch('/api/native/emulators/launch', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      consoleCode: selectedGame.consoleShort,
-                      emulatorId: resolvedEmu.option.id,
-                      exePath: resolvedEmu.exePath,
-                      coreFile: resolvedEmu.option.isUniversalRetroArch
-                        ? resolvedEmu.option.coreOrBinary
-                        : '',
-                      romFileName: targetRom,
-                      relativePath: targetRelPath,
-                      libraryPath: effectiveLibraryPath,
-                      sdCardPath: selectedFolderName || '',
-                      isRetroArch: Boolean(resolvedEmu.option.isUniversalRetroArch),
-                    }),
-                  });
-                  const data = await resp.json();
-                  if (data && data.ok) {
-                    updateLiveTaskProgress(
-                      false,
-                      100,
-                      `✔ ${tf('insp.launchOk', {
-                        pid: data.pid,
-                        title: selectedGame.title,
-                        emu: resolvedEmu.option.name,
-                      })}`
-                    );
-                    onAddLog?.(
-                      `✔ ${tf('insp.launchOkLog', {
-                        pid: data.pid,
-                        cmd: data.commandLine,
-                      })}`
-                    );
-                  } else {
-                    const errTxt = data?.error || t('insp.launchErrNotFound');
-                    updateLiveTaskProgress(false, 0, `⚠ ${errTxt}`);
-                    onAddLog?.(`⚠ ${tf('insp.launchCancelled', { err: errTxt })}`);
-                  }
-                } catch (err) {
-                  onAddLog?.(`⛔ ${tf('insp.launchProcessErr', { err: String(err) })}`);
-                }
-                return;
-              }
-
-              // Browser fallback: create an honest, ready-to-run .CMD launcher script instead of fake animation
-              const romArg = targetRelPath
-                ? targetRelPath.replace(/\//g, '\\')
-                : targetRom;
-              const cliResolved = resolvedEmu.option.cliTemplate
-                .replace(resolvedEmu.option.defaultExePath, resolvedEmu.exePath)
-                .replace('{ROM_PATH}', romArg);
-              const cmdLines = [
-                '@echo off',
-                'chcp 65001 >nul',
-                `echo ${tf('insp.cmdEcho', {
-                  title: selectedGame.title,
-                  console: selectedGame.consoleShort,
-                })}`,
-                cliResolved,
-                'if errorlevel 1 pause',
-              ];
-              const blob = new Blob([cmdLines.join('\r\n')], { type: 'text/plain;charset=utf-8' });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = `Play_${selectedGame.title.replace(/[^a-zA-Z0-9а-яА-Я_-]/g, '_').slice(0, 40)}.cmd`;
-              document.body.appendChild(a);
-              a.click();
-              a.remove();
-              setTimeout(() => URL.revokeObjectURL(url), 3000);
-              onAddLog?.(
-                `📜 ${tf('insp.browserCmdLog', {
-                  title: selectedGame.title,
-                  cli: cliResolved,
-                })}`
-              );
-            };
-
-            // «Запуск»: встроенное WASM-ядро прямо в окне приложения (основной способ).
-            const qtDisc =
-              activeDiscObj || (hasMultiDisc && selectedGame.discs ? selectedGame.discs[0] : null);
-            const qtFileName = qtDisc
-              ? qtDisc.cleanFile || qtDisc.oldFile
-              : selectedGame.oldFile || selectedGame.cleanFile;
-            const qtCore = resolveQuickTestCore(selectedGame.consoleShort, qtFileName);
-            // В десктопе ром лежит на диске: и файл, и сохранения берём по этому адресу.
-            // Desktop: the ROM is on disk, both the file and its saves are found by this address.
-            const romDiskRef = isNativeDesktopHost
-              ? {
-                  romFileName: qtFileName,
-                  relativePath: (qtDisc ? qtDisc.relativePath : selectedGame.relativePath) || '',
-                  consoleCode: selectedGame.consoleShort,
-                  // Имя папки из браузера не путь на диске: в своём окне берём абсолютный.
-                  // A browser folder name is not a disk path: the native window gives the absolute one.
-                  libraryPath: libraryDiskPath || effectiveLibraryPath || '',
-                  sdCardPath: selectedFolderName || '',
-                }
-              : null;
-            const handleQuickTest = async () => {
-              if (!qtCore) return;
-              const src = qtDisc || selectedGame;
-              let romRef = romDiskRef;
-              let file: File | undefined | null = src.fileObj;
-              let cueText = src.cueText;
-              let companions = src.companionFiles;
-              // Игра из базы без скана: файла в сеансе нет, берём его по пути из базы.
-              // A database game without a scan: no session file, take it by the database path.
-              if (!file && onResolveRomForLaunch) {
-                const relPath = src.relativePath || '';
-                const found = await onResolveRomForLaunch({
-                  relativePath: relPath || qtFileName,
-                  altNames: [src.cleanFile, src.oldFile].filter((n): n is string => Boolean(n)),
-                  parentHandle: src.parentHandle,
-                });
-                if (found) {
-                  // В своём окне знаем точный путь на диске: по нему же и сохранения.
-                  // In the native window the exact disk path is known: saves use it too.
-                  const diskPath = nativePathOf(found.file);
-                  if (diskPath && romRef) romRef = { ...romRef, relativePath: diskPath };
-                  file = found.file;
-                  cueText = found.cueText;
-                  companions = found.companionFiles;
-                }
-              }
-              if (file && fileExt(file.name) === 'cue') {
-                file = pickCueDataTrack(cueText, companions);
-              }
-              // BIOS из раздела «BIOS»: только проверенные по MD5. Запрос доступа к папке
-              // допустим только по клику, поэтому берём их здесь, а не в окне теста.
-              let biosFile: File | null = null;
-              if (qtCore.biosKey) {
-                try {
-                  const list = await getVerifiedBiosFiles(qtCore.biosKey, true);
-                  biosFile = pickBiosForRegion(list, selectedGame.region)?.file || null;
-                } catch {
-                  biosFile = null;
-                }
-              }
-              setQuickTestReq({
-                title: selectedGame.title,
-                consoleShort: selectedGame.consoleShort,
-                core: qtCore,
-                biosFile,
-                saveTarget: romRef,
-                source: file
-                  ? { kind: 'file', file }
-                  : romRef
-                  ? { kind: 'native', ...romRef }
-                  : { kind: 'pick' },
-              });
-            };
-
-            return (
-              <>
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 rounded-md px-2 py-0.5">
-                      {selectedGame.consoleShort} · {selectedGame.bitness}
-                      {hasMultiDisc && selectedGame.discs
-                        ? ` · ${tf('lib.multiDiscCount', { count: selectedGame.discs.length })}`
-                        : ''}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setInspectorOpen(false)}
-                      className="lg:hidden w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 flex items-center justify-center cursor-pointer"
-                      title={t('status.close')}
-                      aria-label={t('status.close')}
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  {/* Cover Art that plays Short Gameplay Video on Hover! */}
-                  <GameInspectorCoverVideo
-                    title={selectedGame.title}
-                    consoleCode={selectedGame.consoleShort}
-                    genre={selectedGame.genre}
-                    year={selectedGame.year}
-                    region={selectedGame.region}
-                    boxArtUrl={selectedGame.boxArtUrl}
-                    videoUrl={selectedGame.videoUrl}
-                  />
-
-                  {/* Версии обложки: миниатюры и окно выбора (utils/mediaVersions.ts). */}
-                  {/* Cover versions: thumbnails and the picker window. */}
-                  {onLoadMediaVersions && onSelectMediaVersion && (
-                    <MediaVersionsPanel
-                      gameKey={`${selectedGame.id}|${mediaVersionsRev}`}
-                      title={selectedGame.title}
-                      load={() => onLoadMediaVersions(selectedGame)}
-                      select={async (slot, id) => {
-                        const url = await onSelectMediaVersion(selectedGame, slot, id);
-                        if (!url) return false;
-                        patchRowMedia(selectedGame.id, slot, url);
-                        return true;
-                      }}
-                    />
-                  )}
-
-                  {/* Все медиа игры (Skraper: фон, карты, картридж, Steam grid, советы…). */}
-                  {/* Every media file of the game (Skraper: fan art, maps, cartridge, Steam grid, tips…). */}
-                  <GameMediaGallery
-                    gameKey={`${selectedGame.id}|${mediaVersionsRev}|${gameMediaRev}`}
-                    title={selectedGame.title}
-                    load={async () => {
-                      const viaHandles = onLoadGameMedia ? await onLoadGameMedia(selectedGame).catch(() => null) : null;
-                      if (viaHandles && viaHandles.length) return viaHandles;
-                      if (romDiskRef) {
-                        try {
-                          const r = await fetch(`/api/native/fs/game-media?${nativeRomQuery(romDiskRef)}`, { cache: 'no-store' });
-                          const data = await r.json();
-                          if (data?.ok && Array.isArray(data.items)) return data.items as GameMediaItem[];
-                        } catch {}
-                      }
-                      return viaHandles || [];
-                    }}
-                    onKinds={(kinds) => patchRowMediaKinds(selectedGame.id, kinds)}
-                  />
-
-                  <div>
-                    <h3 className="text-lg font-bold leading-snug text-slate-900 dark:text-slate-100">
-                      {selectedGame.title}
-                    </h3>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      {localizeGenre(selectedGame.genre, t)} · {selectedGame.year}
-                      {t('lib.yearSuffix')} · {selectedGame.size} · {t('insp.serialPrefix')} {selectedGame.serial}
-                    </div>
-                  </div>
-
-                  <div className="space-y-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
-                    <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800 gap-2">
-                      <span className="text-slate-500 dark:text-slate-400 shrink-0">{t('insp.oldFile')}</span>
-                      <span className="font-mono text-rose-600 dark:text-rose-400 truncate">
-                        {activeDiscObj ? activeDiscObj.oldFile : selectedGame.oldFile}
-                      </span>
-                    </div>
-                    <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800 gap-2">
-                      <span className="text-slate-500 dark:text-slate-400 shrink-0">
-                        {hasMultiDisc ? t('insp.multiDiscFolder') : t('insp.cleanFile')}
-                      </span>
-                      <span className="font-mono font-bold text-slate-900 dark:text-slate-100 truncate">
-                        {activeDiscObj ? activeDiscObj.cleanFile : selectedGame.cleanFile}
-                      </span>
-                    </div>
-                    {selectedGame.titleSource && (
-                      <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800 gap-2">
-                        <span className="text-slate-500 dark:text-slate-400 shrink-0">{t('insp.titleSource')}</span>
-                        <span className="text-slate-900 dark:text-slate-100 truncate">
-                          {t(`title.src.${selectedGame.titleSource}`, selectedGame.titleSource)}
-                        </span>
-                      </div>
-                    )}
-                    {selectedGame.modKind && selectedGame.modKind !== 'original' && (
-                      <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800 gap-2">
-                        <span className="text-slate-500 dark:text-slate-400 shrink-0">{t('insp.modStatus')}</span>
-                        <span className="text-violet-600 dark:text-violet-400 text-right" title={selectedGame.modNote}>
-                          <span className="font-bold">
-                            {t(`hack.kind.${selectedGame.modKind}`, selectedGame.modKind)}
-                            {selectedGame.modTag ? ` [${selectedGame.modTag}]` : ''}
-                          </span>
-                          {selectedGame.modNote && <span className="block">{selectedGame.modNote}</span>}
-                        </span>
-                      </div>
-                    )}
-                    {(!selectedGame.modKind || selectedGame.modKind === 'original') && selectedGame.modNote && (
-                      <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800 gap-2">
-                        <span className="text-slate-500 dark:text-slate-400 shrink-0">{t('insp.modStatus')}</span>
-                        <span className="text-emerald-600 dark:text-emerald-400 text-right">{selectedGame.modNote}</span>
-                      </div>
-                    )}
-                    {selectedGame.titleNote && (
-                      <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800 gap-2">
-                        <span className="text-slate-500 dark:text-slate-400 shrink-0">{t('insp.titleNote')}</span>
-                        <span className="text-amber-600 dark:text-amber-400 text-right" title={selectedGame.titleNote}>
-                          {selectedGame.titleNote}
-                        </span>
-                      </div>
-                    )}
-                    <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800 gap-2">
-                      <span className="text-slate-500 dark:text-slate-400 shrink-0">{t('insp.priorityEmu')}</span>
-                      <span className="font-bold text-blue-600 dark:text-blue-400 truncate" title={resolvedEmu.exePath}>
-                        {activeEmuName}
-                      </span>
-                    </div>
-                    <div className="flex justify-between py-1 gap-2">
-                      <span className="text-slate-500 dark:text-slate-400 shrink-0">{t('insp.exePath')}</span>
-                      <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400 truncate" title={resolvedEmu.exePath}>
-                        {resolvedEmu.exePath}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Versions, series and description */}
-                  {(() => {
-                    const ib = groupBadgesOf(selectedGame.id);
-                    const pill =
-                      'h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer transition min-w-0';
-                    return (
-                      <div className="flex items-stretch gap-1.5">
-                        {ib?.collection && (
-                          <button
-                            type="button"
-                            onClick={() => openGroupModal(selectedGame.id, 'collection')}
-                            title={ib.collection.label || undefined}
-                            className={pill}
-                          >
-                            <Layers className="w-3.5 h-3.5 shrink-0" />
-                            <span className="tabular-nums">{ib.collection.count}</span>
-                          </button>
-                        )}
-                        {ib?.series && (
-                          <button
-                            type="button"
-                            onClick={() => openGroupModal(selectedGame.id, 'series')}
-                            title={ib.series.label || undefined}
-                            className={pill}
-                          >
-                            <LibraryBig className="w-3.5 h-3.5 shrink-0" />
-                            <span className="tabular-nums">{ib.series.count}</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => openAddToGroup(selectedGame.id, true)}
-                          className="flex-1 min-w-0 h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
-                        >
-                          <FolderPlus className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate">{t('atg.button')}</span>
-                        </button>
-                      </div>
-                    );
-                  })()}
-
-                  <GameRelationsPanel
-                    game={selectedGame}
-                    versions={libraryGroups.collectionOf.get(selectedGame.id)?.members || [selectedGame]}
-                    series={(libraryGroups.seriesOf.get(selectedGame.id)?.games || []).filter(
-                      (c) => !c.members.some((m) => m.id === selectedGame.id)
-                    )}
-                    libraryLeadByKey={libraryLeadByKey}
-                    onSelect={handleSelectGame}
-                  />
-
-                  {/* Multi-Disc Folder & Disc List Switcher */}
-                  {hasMultiDisc && selectedGame.discs && (
-                    <div className="bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/80 rounded-xl p-3 space-y-2 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-indigo-950 dark:text-indigo-200">
-                          💿 {t('insp.multiDiscTitle')} ({tf('lib.multiDiscCount', { count: selectedGame.discs.length })})
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedDiscIndex(null)}
-                          className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold cursor-pointer transition ${
-                            selectedDiscIndex === null
-                              ? 'bg-indigo-600 text-white'
-                              : 'bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300'
-                          }`}
-                        >
-                          {t('insp.playlistM3U')}
-                        </button>
-                      </div>
-
-                      <div className="text-[11px] font-mono text-indigo-900/80 dark:text-indigo-300 truncate">
-                        📁 {selectedGame.consoleShort.toLowerCase()}/{selectedGame.multiDiscFolderName}/
-                      </div>
-
-                      <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
-                        {selectedGame.discs.map((disc, dIdx) => {
-                          const isActive = selectedDiscIndex === dIdx;
-                          return (
-                            <button
-                              key={disc.id}
-                              type="button"
-                              onClick={() => setSelectedDiscIndex(isActive ? null : dIdx)}
-                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-left font-mono text-[11px] cursor-pointer transition ${
-                                isActive
-                                  ? 'bg-indigo-600 text-white border-indigo-600'
-                                  : 'bg-white dark:bg-slate-900 border-indigo-200/80 dark:border-indigo-800/70 text-slate-800 dark:text-slate-200 hover:border-indigo-400'
-                              }`}
-                            >
-                              <span className="truncate font-semibold">
-                                {t('insp.discLabel')} {disc.discNumber}: {disc.cleanFile || disc.oldFile}
-                              </span>
-                              <span className={`shrink-0 tabular-nums ${isActive ? 'text-indigo-100' : 'text-slate-500 dark:text-slate-400'}`}>
-                                {disc.size}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {(selectedGame.consoleShort.toUpperCase() === 'PORTS' ||
-                    selectedGame.consoleShort.toUpperCase() === 'PORTMASTER') && (() => {
-                    const slugGuess =
-                      selectedGame.portMasterSlug ||
-                      selectedGame.oldFile.replace(/\.sh$/i, '').replace(/\s+/g, '');
-                    const pcPlan = inferPortMasterPcTestPlan(
-                      {
-                        slug: slugGuess,
-                        title: selectedGame.title,
-                        runtime: [],
-                        requirements: [],
-                        instructionsRaw: selectedGame.status,
-                        requiredDataTargetPath: selectedGame.portMasterDataPath || `ports/${slugGuess}`,
-                        items: [selectedGame.oldFile || `${slugGuess}.sh`],
-                      },
-                      tf
-                    );
-                    return (
-                      <div className="bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3 space-y-2 text-xs">
-                        <div className="font-semibold text-emerald-900 dark:text-emerald-200">
-                          🧪 {t('insp.pmTestTitle')} {pcPlan.emulatorDisplayName}
-                        </div>
-                        <div className="text-[11px] text-emerald-800 dark:text-emerald-300 leading-relaxed">
-                          {pcPlan.explanation}
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const blob = new Blob([pcPlan.cmdScript], {
-                                type: 'text/plain;charset=utf-8',
-                              });
-                              const url = URL.createObjectURL(blob);
-                              const a = document.createElement('a');
-                              a.href = url;
-                              a.download = `Test_Port_${slugGuess}.cmd`;
-                              document.body.appendChild(a);
-                              a.click();
-                              a.remove();
-                              setTimeout(() => URL.revokeObjectURL(url), 2500);
-                              onAddLog?.(
-                                `🧪 ${tf('insp.pcTestDownloadedLog', {
-                                  title: selectedGame.title,
-                                  emu: pcPlan.emulatorDisplayName,
-                                })}`
-                              );
-                            }}
-                            className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 px-2.5 py-1.5 rounded-lg font-bold text-[11px] cursor-pointer"
-                          >
-                            📜 {t('insp.pmDownloadCmd')}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setPreviewTab('env')}
-                            className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 font-bold text-[11px] cursor-pointer"
-                          >
-                            🎮 {t('insp.pmOpenEnv')}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })()}
-                </div>
-
-                <div className="flex flex-wrap items-stretch gap-2">
-                  {/* «Запуск» — встроенное WASM-ядро, основной способ. Внешний эмулятор — запасной, ниже. */}
-                  {/* Play uses the built-in WASM core (primary); the external emulator is a secondary option below. */}
-                  <button
-                    type="button"
-                    onClick={qtCore ? handleQuickTest : handleLaunchGame}
-                    title={
-                      qtCore
-                        ? tf('qt.buttonHint', { core: qtCore.label })
-                        : `${tf('qt.unsupported', { console: selectedGame.consoleShort })} (${activeEmuName})`
-                    }
-                    className="flex-1 min-w-[12rem] h-10 px-4 rounded-lg bg-accent hover:bg-accent-hover text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition"
-                  >
-                    <Play className="w-4 h-4 fill-white shrink-0" />
-                    <span className="truncate">
-                      {qtCore
-                        ? t('qt.button')
-                        : isNativeDesktopHost
-                        ? t('insp.launchNative')
-                        : t('insp.launchCmd')}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAddToBuildGame(selectedGame);
-                      setNewBuildNameInput('');
-                    }}
-                    title={t('lib.addToBuild')}
-                    className="h-10 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>{t('lib.addToBuild')}</span>
-                  </button>
-
-                  {/* Мануал (PDF из media/manuals Skraper и т. п.), только если он есть. */}
-                  {/* Manual (PDF from Skraper media/manuals etc.), only when there is one. */}
-                  <ManualButton
-                    title={selectedGame.title}
-                    file={selectedGame.manualFile}
-                    manualRel={selectedGame.manualRel}
-                    romRef={romDiskRef}
-                  />
-
-                  {qtCore && (
-                    <button
-                      type="button"
-                      onClick={handleLaunchGame}
-                      title={
-                        isNativeDesktopHost
-                          ? `${t('insp.launchExternalHint')}: ${resolvedEmu.exePath}`
-                          : `${t('insp.launchCmd')}: ${selectedGame.title}`
-                      }
-                      className="basis-full inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:underline cursor-pointer max-w-full"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">
-                        {isNativeDesktopHost
-                          ? tf('insp.launchExternal', { emu: activeEmuName })
-                          : t('insp.launchCmd')}
-                      </span>
-                    </button>
-                  )}
-                </div>
-
-                {/* Сохранения рядом с ромом: текущие, история, импорт и папки эмуляторов. */}
-                {/* Saves next to the ROM: current, history, import and emulator folders. */}
-                <RomSavesPanel
-                  romRef={romDiskRef}
-                  title={selectedGame.title}
-                  emulatorPaths={Array.from(
-                    new Set([resolvedEmu.exePath, ...Object.values(emulatorCustomPaths || {})].filter(Boolean))
-                  )}
-                  scanCount={selectedGame.saveCount}
-                  refreshKey={quickTestReq ? 'playing' : 'idle'}
-                  onAddLog={onAddLog}
-                />
-              </>
-            );
-          })()}
+          {gameView?.panel}
         </aside>
       </div>
 

@@ -121,15 +121,6 @@ test('sanitizeGroupsState отбрасывает мусор', () => {
   assert.deepEqual(s.rejected, ['r']);
 });
 
-test('studioOf / studioKeyOf', async () => {
-  const { studioOf, studioKeyOf, NO_STUDIO } = await import('./studio.ts');
-  assert.equal(studioOf({ developer: 'Sonic Team / Sega Technical Institute' }), 'Sonic Team');
-  assert.equal(studioOf({ developer: '', publisher: 'Konami' }), 'Konami');
-  assert.equal(studioOf({ developer: 'Official Release', publisher: 'Capcom, Nintendo' }), 'Capcom');
-  assert.equal(studioKeyOf({ developer: 'Capcom Co., Ltd.' }), studioKeyOf({ developer: 'capcom co' }));
-  assert.equal(studioKeyOf({}), NO_STUDIO);
-});
-
 // Случай из отчёта: три версии одной игры на разных консолях и одна другая игра с тем же началом.
 // The reported case: three versions of one game on different consoles and one other game.
 const jungle = [
