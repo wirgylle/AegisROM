@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { LucideIcon } from 'lucide-react';
 import {
@@ -69,6 +69,9 @@ export interface HubTool {
 
 export interface HubGroup {
   id: string;
+  icon: LucideIcon;
+  tone: HubTone;
+  badge: string;
   tools: HubTool[];
 }
 
@@ -81,117 +84,86 @@ export interface HubMode<M extends string> {
 }
 
 /* ------------------------------------------------------------------ */
-/* Mode tabs                                                          */
-/* ------------------------------------------------------------------ */
-
-export function ToolsModeTabs<M extends string>({
-  modes,
-  value,
-  onChange,
-}: {
-  modes: HubMode<M>[];
-  value: M;
-  onChange: (m: M) => void;
-}) {
-  const { tf } = useI18n();
-  return (
-    <div role="tablist" className="grid grid-cols-3 gap-2">
-      {modes.map((m) => {
-        const active = m.id === value;
-        const Icon = m.icon;
-        return (
-          <button
-            key={m.id}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            data-hub-mode={m.id}
-            onClick={() => onChange(m.id)}
-            className={`group flex flex-col sm:flex-row items-center gap-1.5 sm:gap-3 rounded-xl border px-2 sm:px-3 py-2.5 text-center sm:text-left cursor-pointer transition ${
-              active
-                ? 'border-accent bg-accent-soft dark:bg-accent-soft-dark ring-1 ring-accent'
-                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800'
-            }`}
-          >
-            <span
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${
-                active ? 'bg-accent text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              <Icon className="h-5 w-5" />
-            </span>
-            <span className="min-w-0">
-              <span
-                className={`block text-[13px] sm:text-sm font-semibold leading-tight ${
-                  active ? 'text-accent dark:text-accent-dark' : 'text-slate-900 dark:text-slate-100'
-                }`}
-              >
-                {m.label}
-                <span className="hidden sm:inline ml-1.5 text-[11px] font-normal text-slate-500 dark:text-slate-400 tabular-nums">
-                  {tf('hub.tools', { n: m.count })}
-                </span>
-              </span>
-              <span className="hidden md:block truncate text-xs text-slate-500 dark:text-slate-400">{m.desc}</span>
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* Card art                                                           */
+/* Sections of group cards                                            */
 /* ------------------------------------------------------------------ */
 
 const DOTS =
   "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14'%3E%3Ccircle cx='2' cy='2' r='1' fill='white' fill-opacity='0.18'/%3E%3C/svg%3E\")";
 
-const ToolArt: React.FC<{ tool: HubTool }> = ({ tool }) => {
-  const Icon = tool.icon;
+/**
+ * RU: Обложка группы, вытянутая по вертикали как боксарт. Сверху бейдж, по центру иконка группы,
+ *     внизу значки инструментов, которые лежат внутри.
+ * EN: Group art, portrait like a box art. Badge on top, group icon in the middle,
+ *     icons of the tools inside at the bottom.
+ */
+const GroupArt: React.FC<{ group: HubGroup; tools: HubTool[] }> = ({ group, tools }) => {
+  const Icon = group.icon;
   return (
     <div
-      className={`relative aspect-[4/3] w-full overflow-hidden rounded-xl bg-gradient-to-br ${TONE_ART[tool.tone]} shadow-sm`}
+      className={`relative aspect-[3/4] w-full overflow-hidden rounded-xl bg-gradient-to-b ${TONE_ART[group.tone]} shadow-sm ring-1 ring-black/5 transition group-hover:shadow-lg group-hover:ring-2 group-hover:ring-accent/60`}
     >
       <div className="absolute inset-0" style={{ backgroundImage: DOTS }} />
-      {/* Крупная полупрозрачная иконка фоном и чёткая по центру. / Big faint icon behind, crisp one in the middle. */}
-      <Icon className="absolute -right-4 -bottom-4 h-28 w-28 text-white/10" strokeWidth={1.25} />
-      <div className="absolute inset-0 flex items-center justify-center">
+      <Icon className="absolute -right-6 top-1/3 h-36 w-36 text-white/10" strokeWidth={1.25} />
+      <span className="absolute left-2 top-2 rounded bg-black/55 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-white">
+        {group.badge}
+      </span>
+      <span className="absolute right-2 top-2 rounded-full bg-white/20 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white">
+        {tools.length}
+      </span>
+      <div className="absolute inset-x-0 top-[22%] flex justify-center">
         <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white/15 ring-1 ring-white/25 backdrop-blur-[2px] transition group-hover:scale-105">
           <Icon className="h-8 w-8 text-white drop-shadow" strokeWidth={1.75} />
         </span>
       </div>
-      <span className="absolute left-2 top-2 rounded bg-black/55 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-white">
-        {tool.badge}
-      </span>
+      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/45 to-transparent px-2.5 pb-2.5 pt-8">
+        <div className="flex flex-wrap justify-center gap-1">
+          {tools.map((x) => {
+            const TI = x.icon;
+            return (
+              <span key={x.id} className="flex h-6 w-6 items-center justify-center rounded-md bg-white/20 text-white">
+                <TI className="h-3.5 w-3.5" />
+              </span>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 };
 
-/* ------------------------------------------------------------------ */
-/* Card grid with hover description                                   */
-/* ------------------------------------------------------------------ */
-
 interface TipState {
-  tool: HubTool;
+  group: HubGroup;
   x: number;
   y: number;
-  side: 'right' | 'left';
 }
 
-const TIP_W = 280;
+const TIP_W = 290;
 
-export const ToolGroups: React.FC<{
+export interface HubSection<M extends string> {
+  mode: HubMode<M>;
   groups: HubGroup[];
-  onOpen: (id: string) => void;
-}> = ({ groups, onOpen }) => {
-  const { t } = useI18n();
+}
+
+/**
+ * RU: Разделы Библиотека / Флешка / Комбайн друг под другом. В каждом ряд карточек-групп
+ *     (похожие инструменты в одной карточке), ряд растягивается и центрируется.
+ * EN: Library / Flash drive / Combine sections stacked. Each holds a row of group cards
+ *     (similar tools share one card); the row stretches and stays centered.
+ */
+export function ToolSections<M extends string>({
+  sections,
+  onOpen,
+}: {
+  sections: HubSection<M>[];
+  onOpen: (mode: M, groupId: string) => void;
+}) {
+  const { t, tf } = useI18n();
   const [tip, setTip] = useState<TipState | null>(null);
 
-  const showTip = (tool: HubTool, el: HTMLElement) => {
+  const showTip = (group: HubGroup, el: HTMLElement) => {
     const r = el.getBoundingClientRect();
     const right = r.right + 12 + TIP_W < window.innerWidth;
-    setTip({ tool, x: right ? r.right + 10 : r.left - 10 - TIP_W, y: Math.max(8, r.top), side: right ? 'right' : 'left' });
+    setTip({ group, x: right ? r.right + 10 : Math.max(8, r.left - 10 - TIP_W), y: Math.max(8, r.top) });
   };
 
   useEffect(() => {
@@ -202,44 +174,62 @@ export const ToolGroups: React.FC<{
   }, [tip]);
 
   return (
-    <div className="space-y-6">
-      {groups.map((g) => {
-        const tools = g.tools.filter((x) => !x.hidden);
-        if (!tools.length) return null;
+    <div className="space-y-5">
+      {sections.map(({ mode, groups }) => {
+        const MIcon = mode.icon;
+        const visible = groups.filter((g) => g.tools.some((x) => !x.hidden));
         return (
-          <section key={g.id} aria-labelledby={`hub-g-${g.id}`}>
-            <div className="mb-2.5 flex items-baseline gap-2">
-              <h3 id={`hub-g-${g.id}`} className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                {t(`hub.group.${g.id}`)}
-              </h3>
-              <span className="text-xs text-slate-500 dark:text-slate-400">{t(`hub.group.${g.id}.desc`)}</span>
+          <section
+            key={mode.id}
+            data-hub-section={mode.id}
+            aria-labelledby={`hub-s-${mode.id}`}
+            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40 p-4"
+          >
+            <div className="mb-4 flex items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-white">
+                <MIcon className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <h3 id={`hub-s-${mode.id}`} className="text-base font-semibold leading-tight text-slate-900 dark:text-slate-100">
+                  {mode.label}
+                  <span className="ml-2 text-xs font-normal text-slate-500 dark:text-slate-400 tabular-nums">
+                    {tf('hub.tools', { n: mode.count })}
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">{mode.desc}</p>
+              </div>
             </div>
-            <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))' }}>
-              {tools.map((tool) => (
-                <button
-                  key={tool.id}
-                  type="button"
-                  data-tool={`hub.${tool.id}`}
-                  data-hub-tool={tool.id}
-                  data-tool-label={t(`hub.tool.${tool.id}.title`)}
-                  onClick={() => {
-                    setTip(null);
-                    onOpen(tool.id);
-                  }}
-                  onMouseEnter={(e) => showTip(tool, e.currentTarget)}
-                  onMouseLeave={() => setTip(null)}
-                  onFocus={(e) => showTip(tool, e.currentTarget)}
-                  onBlur={() => setTip(null)}
-                  aria-describedby={tip?.tool.id === tool.id ? 'hub-tip' : undefined}
-                  className="group min-w-0 rounded-xl text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-950"
-                >
-                  <ToolArt tool={tool} />
-                  <div className="mt-2 truncate text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-accent dark:group-hover:text-accent-dark">
-                    {t(`hub.tool.${tool.id}.title`)}
-                  </div>
-                  <div className="truncate text-xs text-slate-500 dark:text-slate-400">{t(`hub.tool.${tool.id}.sub`)}</div>
-                </button>
-              ))}
+            <div className="flex flex-wrap items-start justify-center gap-4">
+              {visible.map((g) => {
+                const tools = g.tools.filter((x) => !x.hidden);
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    data-tool={`hubg.${g.id}`}
+                    data-hub-group={`${mode.id}.${g.id}`}
+                    data-tool-label={t(`hub.group.${g.id}`)}
+                    onClick={() => {
+                      setTip(null);
+                      onOpen(mode.id, g.id);
+                    }}
+                    onMouseEnter={(e) => showTip(g, e.currentTarget)}
+                    onMouseLeave={() => setTip(null)}
+                    onFocus={(e) => showTip(g, e.currentTarget)}
+                    onBlur={() => setTip(null)}
+                    aria-describedby={tip?.group === g ? 'hub-tip' : undefined}
+                    className="group min-w-0 w-[calc(50%-8px)] sm:w-[168px] rounded-xl text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-950"
+                  >
+                    <GroupArt group={g} tools={tools} />
+                    <div className="mt-2 truncate text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-accent dark:group-hover:text-accent-dark">
+                      {t(`hub.group.${g.id}`)}
+                    </div>
+                    <div className="line-clamp-2 text-xs text-slate-500 dark:text-slate-400">
+                      {tools.map((x) => t(`hub.tool.${x.id}.title`)).join(' · ')}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </section>
         );
@@ -254,23 +244,38 @@ export const ToolGroups: React.FC<{
             style={{ left: tip.x, top: tip.y, width: TIP_W }}
           >
             <div className="flex items-center gap-2">
-              <span className={`flex h-7 w-7 items-center justify-center rounded-lg ${TONE_ICON[tip.tool.tone]}`}>
-                <tip.tool.icon className="h-4 w-4" />
+              <span className={`flex h-7 w-7 items-center justify-center rounded-lg ${TONE_ICON[tip.group.tone]}`}>
+                <tip.group.icon className="h-4 w-4" />
               </span>
-              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                {t(`hub.tool.${tip.tool.id}.title`)}
-              </span>
+              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{t(`hub.group.${tip.group.id}`)}</span>
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              {t(`hub.tool.${tip.tool.id}.desc`)}
-            </p>
+            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">{t(`hub.group.${tip.group.id}.desc`)}</p>
+            <ul className="mt-2 space-y-1.5">
+              {tip.group.tools
+                .filter((x) => !x.hidden)
+                .map((x) => (
+                  <li key={x.id} className="flex items-start gap-2">
+                    <x.icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
+                    <span className="text-xs leading-snug">
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">{t(`hub.tool.${x.id}.title`)}</span>
+                      <span className="text-slate-500 dark:text-slate-400"> · {t(`hub.tool.${x.id}.sub`)}</span>
+                    </span>
+                  </li>
+                ))}
+            </ul>
             <p className="mt-2 text-[11px] font-medium text-accent dark:text-accent-dark">{t('hub.open')}</p>
           </div>,
           document.body
         )}
     </div>
   );
-};
+}
+
+/**
+ * RU: Окно знает группы текущего раздела, чтобы показать вкладки соседних инструментов группы.
+ * EN: The window knows the groups of the current section to show tabs for the group's other tools.
+ */
+export const HubNavContext = React.createContext<{ groups: HubGroup[]; onSwitch: (id: string) => void } | null>(null);
 
 /* ------------------------------------------------------------------ */
 /* Centered tool window                                               */
@@ -291,6 +296,9 @@ export const ToolWindow: React.FC<{
 }> = ({ tool, open, onClose, wide, children }) => {
   const { t } = useI18n();
   const boxRef = useRef<HTMLDivElement>(null);
+  const nav = useContext(HubNavContext);
+  const group = nav?.groups.find((g) => g.tools.some((x) => x.id === tool.id));
+  const siblings = group ? group.tools.filter((x) => !x.hidden) : [];
   const Icon = tool.icon;
 
   useEffect(() => {
@@ -319,7 +327,7 @@ export const ToolWindow: React.FC<{
           }
         }}
         className={`flex max-h-[calc(100vh-2rem)] w-full ${
-          wide ? 'max-w-4xl' : 'max-w-3xl'
+          wide || siblings.length > 3 ? 'max-w-4xl' : 'max-w-3xl'
         } flex-col overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl outline-none`}
       >
         <div className="flex items-start gap-3 border-b border-slate-200 dark:border-slate-800 px-5 py-4">
@@ -327,6 +335,11 @@ export const ToolWindow: React.FC<{
             <Icon className="h-5 w-5" />
           </span>
           <div className="min-w-0 flex-1">
+            {group && siblings.length > 1 && (
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                {t(`hub.group.${group.id}`)}
+              </div>
+            )}
             <h2 id={`hub-w-${tool.id}`} className="text-base font-semibold text-slate-900 dark:text-slate-100">
               {t(`hub.tool.${tool.id}.title`)}
             </h2>
@@ -344,6 +357,32 @@ export const ToolWindow: React.FC<{
             <X className="h-5 w-5" />
           </button>
         </div>
+        {nav && siblings.length > 1 && (
+          <div role="tablist" className="flex flex-wrap gap-1 border-b border-slate-200 dark:border-slate-800 px-3 pt-2">
+            {siblings.map((x) => {
+              const active = x.id === tool.id;
+              const TI = x.icon;
+              return (
+                <button
+                  key={x.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-hub-tab={x.id}
+                  onClick={() => nav.onSwitch(x.id)}
+                  className={`flex shrink-0 items-center gap-1.5 rounded-t-lg border-b-2 px-3 py-2 text-xs font-semibold cursor-pointer transition ${
+                    active
+                      ? 'border-accent text-accent dark:text-accent-dark bg-accent-soft/60 dark:bg-accent-soft-dark'
+                      : 'border-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <TI className="h-3.5 w-3.5" />
+                  {t(`hub.tool.${x.id}.title`)}
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4 text-xs [&>button]:w-full [&>button]:justify-center [&>button]:py-3">{children}</div>
       </div>
     </div>,
@@ -360,65 +399,59 @@ export type HubModeId = 'library' | 'sd_folder' | 'combine';
 
 type T = (key: string, fallback?: string) => string;
 
-const tool = (t: T, id: string, icon: LucideIcon, group: string, tone: HubTone): HubTool => ({
+// Значки и цвета групп. Одинаковые группы в разных разделах выглядят одинаково.
+// Group icons and colors. The same group looks the same in every section.
+const GROUP_LOOK: Record<string, { icon: LucideIcon; tone: HubTone }> = {
+  base: { icon: Database, tone: 'blue' },
+  media: { icon: ImageIcon, tone: 'emerald' },
+  names: { icon: TextCursorInput, tone: 'violet' },
+  order: { icon: FolderTree, tone: 'amber' },
+  hacks: { icon: Wand2, tone: 'rose' },
+  card: { icon: Usb, tone: 'cyan' },
+  buffer: { icon: Inbox, tone: 'slate' },
+  mass: { icon: Boxes, tone: 'slate' },
+};
+
+const tool = (t: T, id: string, icon: LucideIcon, group: string): HubTool => ({
   id,
   icon,
-  tone,
+  tone: GROUP_LOOK[group].tone,
   badge: t(`hub.badge.${group}`),
+});
+
+const grp = (t: T, id: string, tools: [string, LucideIcon][]): HubGroup => ({
+  id,
+  icon: GROUP_LOOK[id].icon,
+  tone: GROUP_LOOK[id].tone,
+  badge: t(`hub.badge.${id}`),
+  tools: tools.map(([tid, icon]) => tool(t, tid, icon, id)),
 });
 
 export function hubGroups(t: T, mode: HubModeId): HubGroup[] {
   if (mode === 'library') {
     return [
-      { id: 'base', tools: [tool(t, 'scan', ScanSearch, 'base', 'blue'), tool(t, 'gameData', FileSpreadsheet, 'base', 'blue')] },
-      {
-        id: 'media',
-        tools: [
-          tool(t, 'scraper', Sparkles, 'media', 'emerald'),
-          tool(t, 'mediaFolders', ImageIcon, 'media', 'emerald'),
-          tool(t, 'screenscraper', KeyRound, 'media', 'emerald'),
-        ],
-      },
-      {
-        id: 'names',
-        tools: [
-          tool(t, 'romCheck', ShieldCheck, 'names', 'violet'),
-          tool(t, 'dat', Database, 'names', 'violet'),
-          tool(t, 'onlineRename', Globe, 'names', 'violet'),
-          tool(t, 'xmlRename', FileCode2, 'names', 'violet'),
-          tool(t, 'nameBuilder', TextCursorInput, 'names', 'violet'),
-        ],
-      },
-      {
-        id: 'order',
-        tools: [
-          tool(t, 'g1r', Layers, 'order', 'amber'),
-          tool(t, 'multiDisc', Disc3, 'order', 'amber'),
-          tool(t, 'sortRules', FolderTree, 'order', 'amber'),
-          tool(t, 'cleanup', FolderSearch, 'order', 'amber'),
-        ],
-      },
-      { id: 'hacks', tools: [tool(t, 'patcher', Wand2, 'hacks', 'rose')] },
+      grp(t, 'base', [['scan', ScanSearch], ['gameData', FileSpreadsheet]]),
+      grp(t, 'media', [['scraper', Sparkles], ['mediaFolders', ImageIcon], ['screenscraper', KeyRound]]),
+      grp(t, 'names', [
+        ['romCheck', ShieldCheck],
+        ['dat', Database],
+        ['onlineRename', Globe],
+        ['xmlRename', FileCode2],
+        ['nameBuilder', TextCursorInput],
+      ]),
+      grp(t, 'order', [['g1r', Layers], ['multiDisc', Disc3], ['sortRules', FolderTree], ['cleanup', FolderSearch]]),
+      grp(t, 'hacks', [['patcher', Wand2]]),
     ];
   }
   if (mode === 'sd_folder') {
     return [
-      { id: 'card', tools: [tool(t, 'sdCard', Usb, 'card', 'cyan'), tool(t, 'sdRepair', Stethoscope, 'card', 'cyan')] },
-      {
-        id: 'service',
-        tools: [
-          tool(t, 'scraper', Sparkles, 'service', 'emerald'),
-          tool(t, 'g1r', Layers, 'service', 'amber'),
-          tool(t, 'onlineRename', Globe, 'service', 'violet'),
-          tool(t, 'xmlRename', FileCode2, 'service', 'violet'),
-          tool(t, 'cleanup', FolderSearch, 'service', 'amber'),
-        ],
-      },
+      grp(t, 'card', [['sdCard', Usb], ['sdRepair', Stethoscope]]),
+      grp(t, 'media', [['scraper', Sparkles]]),
+      grp(t, 'names', [['onlineRename', Globe], ['xmlRename', FileCode2]]),
+      grp(t, 'order', [['g1r', Layers], ['cleanup', FolderSearch]]),
     ];
   }
-  return [
-    { id: 'combine', tools: [tool(t, 'buffer', Inbox, 'combine', 'slate'), tool(t, 'mass', Boxes, 'combine', 'slate')] },
-  ];
+  return [grp(t, 'buffer', [['buffer', Inbox]]), grp(t, 'mass', [['mass', Boxes]])];
 }
 
 export const HUB_MODE_ICONS: Record<HubModeId, LucideIcon> = {

@@ -173,7 +173,7 @@ import {
   collapseMultiDiscUnifiedRows,
 } from '../utils/multiDiscEngine';
 import { WorkbenchContextPanel, type HoveredTool } from './WorkbenchContextPanel';
-import { HUB_MODE_ICONS, ToolGroups, ToolWindow, ToolsModeTabs, hubGroups, hubTool, hubToolCount, type HubMode, type HubModeId } from './ToolsHub';
+import { HUB_MODE_ICONS, HubNavContext, ToolSections, ToolWindow, hubGroups, hubTool, hubToolCount, type HubMode, type HubModeId, type HubSection } from './ToolsHub';
 import { QuickTestModal, type QuickTestRequest } from './QuickTestModal';
 import { DonateModal } from './DonateModal';
 import { RomSavesPanel } from './RomSavesPanel';
@@ -2371,6 +2371,23 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       })),
     [t]
   );
+  // Разделы друг под другом; клик по карточке группы открывает окно с её инструментами.
+  // Sections stacked; a click on a group card opens the window with its tools.
+  const hubSections = useMemo<HubSection<HubModeId>[]>(
+    () => hubModes.map((mode) => ({ mode, groups: hubGroups(t, mode.id) })),
+    [hubModes, t]
+  );
+  const openHubGroup = useCallback(
+    (mode: HubModeId, groupId: string) => {
+      const g = hubGroups(t, mode).find((x) => x.id === groupId);
+      const first = g?.tools.find((x) => !x.hidden);
+      if (!first) return;
+      setToolsMode(mode);
+      setOpenTool(first.id);
+    },
+    [t]
+  );
+  const hubNav = useMemo(() => ({ groups: hubGroupsNow, onSwitch: (id: string) => setOpenTool(id) }), [hubGroupsNow]);
   const handleToolHover = (e: React.SyntheticEvent) => {
     const el = (e.target as HTMLElement).closest?.('[data-tool]') as HTMLElement | null;
     if (!el) return;
@@ -3619,22 +3636,16 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     </button>
                   )}
                 </div>
-                <ToolsModeTabs
-                  modes={hubModes}
-                  value={toolsMode}
-                  onChange={(m) => {
-                    setOpenTool(null);
-                    setToolsMode(m);
-                  }}
-                />
               </div>
+
+              <ToolSections sections={hubSections} onOpen={openHubGroup} />
+              <HubNavContext.Provider value={hubNav}>
 
               {/* ======================================================== */}
               {/* SUB-TAB 1: БИБЛИОТЕКА                                    */}
               {/* ======================================================== */}
               {toolsMode === 'library' && (
                 <div className="space-y-4">
-<ToolGroups groups={hubGroupsNow} onOpen={setOpenTool} />
 <ToolWindow tool={hubTool(hubGroupsNow, 'scan')} open={openTool === 'scan'} onClose={closeTool}>
                   {/* Location & Scanning + Import/Export */}
                   <div className="bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl p-3.5 space-y-2.5 text-xs">
@@ -4071,7 +4082,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               {/* ======================================================== */}
               {toolsMode === 'sd_folder' && (
                 <div className="space-y-4 text-xs">
-<ToolGroups groups={hubGroupsNow} onOpen={setOpenTool} />
 <ToolWindow tool={hubTool(hubGroupsNow, 'sdCard')} open={openTool === 'sdCard'} onClose={closeTool}>
                   {/* SD Card / Folder Location + Scan + Diff Sync */}
                   <div className="bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl p-3.5 space-y-2.5">
@@ -4260,7 +4270,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               {/* ======================================================== */}
               {toolsMode === 'combine' && (
                 <div className="space-y-4">
-<ToolGroups groups={hubGroupsNow} onOpen={setOpenTool} />
 <ToolWindow tool={hubTool(hubGroupsNow, 'buffer')} open={openTool === 'buffer'} onClose={closeTool} wide>
                   {/* Clear human explanation */}
                   <div className="bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-xl p-3.5 text-xs space-y-1 aegis-ctx-inline">
@@ -4597,6 +4606,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 </ToolWindow>
                 </div>
               )}
+              </HubNavContext.Provider>
             </div>
           )}
 

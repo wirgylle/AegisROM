@@ -70,7 +70,7 @@ const EN: Dict = {
   'hub.mode.sd.desc': 'A flash drive or console folder: scan, compare, repair',
   'hub.mode.combine.desc': 'Sort new ROMs from a buffer, bulk operations',
   'hub.tools': '{n} tools',
-  'hub.group.base': 'Library',
+  'hub.group.base': 'Database',
   'hub.group.base.desc': 'Where the collection lives and what is in it',
   'hub.group.media': 'Media',
   'hub.group.media.desc': 'Covers, videos, manuals',
@@ -81,11 +81,17 @@ const EN: Dict = {
   'hub.group.hacks': 'Hacks & patches',
   'hub.group.hacks.desc': 'Patched ROMs and translations',
   'hub.group.card': 'Flash drive',
-  'hub.group.card.desc': 'Pick, scan and compare with the library',
+  'hub.group.card.desc': 'Pick, scan, compare with the library, repair',
   'hub.group.service': 'Maintenance',
   'hub.group.service.desc': 'The same tools as for the library, on the card',
   'hub.group.combine': 'Combine',
   'hub.group.combine.desc': 'Bulk work with many ROMs at once',
+  'hub.group.buffer': 'Buffer',
+  'hub.group.buffer.desc': 'New ROMs from a buffer folder into the library',
+  'hub.group.mass': 'Bulk',
+  'hub.group.mass.desc': 'Delete, move or split a group of ROMs',
+  'hub.badge.buffer': 'BUFFER',
+  'hub.badge.mass': 'BULK',
   'hub.badge.base': 'BASE',
   'hub.badge.media': 'MEDIA',
   'hub.badge.names': 'NAMES',
@@ -94,7 +100,7 @@ const EN: Dict = {
   'hub.badge.card': 'CARD',
   'hub.badge.service': 'CARD',
   'hub.badge.combine': 'BULK',
-  'hub.open': 'Click to open',
+  'hub.open': 'Click to open the window with these tools',
   'hub.close': 'Close',
   'hub.undo': 'Undo last operation',
 };
@@ -105,7 +111,7 @@ const RU: Dict = {
   'hub.mode.sd.desc': 'Флешка или папка консоли: скан, сверка, починка',
   'hub.mode.combine.desc': 'Разбор новых ромов из буфера, массовые операции',
   'hub.tools': 'инструментов: {n}',
-  'hub.group.base': 'Библиотека',
+  'hub.group.base': 'База',
   'hub.group.base.desc': 'Где лежит коллекция и что в ней',
   'hub.group.media': 'Медиа',
   'hub.group.media.desc': 'Обложки, видео, мануалы',
@@ -116,11 +122,17 @@ const RU: Dict = {
   'hub.group.hacks': 'Хаки и патчи',
   'hub.group.hacks.desc': 'Пропатченные ромы и переводы',
   'hub.group.card': 'Флешка',
-  'hub.group.card.desc': 'Выбор, скан и сверка с библиотекой',
+  'hub.group.card.desc': 'Выбор, скан, сверка с библиотекой, починка',
   'hub.group.service': 'Обслуживание',
   'hub.group.service.desc': 'Те же инструменты, что для библиотеки, но на флешке',
   'hub.group.combine': 'Комбайн',
   'hub.group.combine.desc': 'Работа сразу с большим числом ромов',
+  'hub.group.buffer': 'Буфер',
+  'hub.group.buffer.desc': 'Новые ромы из папки-буфера в библиотеку',
+  'hub.group.mass': 'Массово',
+  'hub.group.mass.desc': 'Удалить, перенести или разделить группу ромов',
+  'hub.badge.buffer': 'БУФЕР',
+  'hub.badge.mass': 'МАССОВО',
   'hub.badge.base': 'БАЗА',
   'hub.badge.media': 'МЕДИА',
   'hub.badge.names': 'ИМЕНА',
@@ -129,9 +141,17 @@ const RU: Dict = {
   'hub.badge.card': 'ФЛЕШКА',
   'hub.badge.service': 'ФЛЕШКА',
   'hub.badge.combine': 'МАССОВО',
-  'hub.open': 'Нажмите, чтобы открыть',
+  'hub.open': 'Нажмите, чтобы открыть окно с этими инструментами',
   'hub.close': 'Закрыть',
   'hub.undo': 'Отменить последнюю операцию',
 };
+
+// Правая колонка: описание группы по data-tool="hubg.<id>". / Right column: group text by data-tool="hubg.<id>".
+for (const d of [EN, RU]) {
+  for (const k of Object.keys(d)) {
+    const m = /^hub\.group\.([A-Za-z]+)\.desc$/.exec(k);
+    if (m) d[`ctx.tool.hubg.${m[1]}`] = d[k];
+  }
+}
 
 export const TOOLS_HUB_STRINGS: Record<string, Dict> = { en: EN, ru: RU };
