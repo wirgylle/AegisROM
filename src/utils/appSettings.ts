@@ -19,12 +19,14 @@ export const APP_SETTINGS_STORAGE_KEY = 'aegisrom_settings_v1';
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type StartSection = 'library' | 'tools' | 'builds' | 'env';
 export type LibraryViewMode = 'presentation' | 'compact' | 'editor';
-export type LibrarySortBy = 'title' | 'console' | 'bitness' | 'genre' | 'age' | 'size' | 'status' | 'studio';
-export type SidebarGroupBy = 'console' | 'bitness' | 'genre' | 'age' | 'studio';
+export type LibrarySortBy = 'title' | 'console' | 'bitness' | 'genre' | 'age' | 'size' | 'status';
+export type SidebarGroupBy = 'console' | 'bitness' | 'genre' | 'age';
 export type CatalogMode = 'gen_then_console' | 'r36s_gen_direct' | 'r36s_flat_console';
 export type PriorityPreset = 'rus_first' | 'usa_first' | 'eur_first' | 'jpn_first';
 export type CombineMoveMode = 'move' | 'copy';
 export type SdFirmwareId = SdRepairFirmwareId;
+/** Хранение: отдельные папки (как раньше) или единая папка (utils/storageLayout.ts). / Storage: separate folders or one root. */
+export type StorageModeSetting = 'separate' | 'unified';
 
 export interface AppSettings {
   // Общие / General
@@ -48,8 +50,12 @@ export interface AppSettings {
   combineSortFolders: boolean;
   combineDedup1G1R: boolean;
   combineAddToLibrary: boolean;
+  /** Ром из буфера уже есть в библиотеке. / A buffer ROM is already in the library. */
+  combineExistingPolicy: 'keep_old' | 'replace' | 'keep_both';
   // Флешка / SD card
   sdFirmwareId: SdFirmwareId;
+  // Хранение / Storage
+  storageMode: StorageModeSetting;
 }
 
 /** Заводские значения: ровно то, что было зашито до окна настроек. / Factory values: exactly what was hard-coded before. */
@@ -70,7 +76,9 @@ export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = Object.freeze({
   combineSortFolders: true,
   combineDedup1G1R: true,
   combineAddToLibrary: true,
+  combineExistingPolicy: 'keep_old',
   sdFirmwareId: 'r36s_arkos',
+  storageMode: 'separate',
 });
 
 /** Допустимые значения полей-списков. / Allowed values of the enum fields. */
@@ -78,12 +86,14 @@ export const APP_SETTINGS_CHOICES = {
   theme: ['system', 'light', 'dark'],
   startSection: ['library', 'tools', 'builds', 'env'],
   libraryView: ['presentation', 'compact', 'editor'],
-  librarySortBy: ['title', 'console', 'bitness', 'genre', 'age', 'size', 'status', 'studio'],
-  sidebarGroupBy: ['console', 'bitness', 'genre', 'age', 'studio'],
+  librarySortBy: ['title', 'console', 'bitness', 'genre', 'age', 'size', 'status'],
+  sidebarGroupBy: ['console', 'bitness', 'genre', 'age'],
   catalogMode: ['r36s_flat_console', 'gen_then_console', 'r36s_gen_direct'],
   priorityPreset: ['rus_first', 'usa_first', 'eur_first', 'jpn_first'],
   combineMoveMode: ['move', 'copy'],
+  combineExistingPolicy: ['keep_old', 'replace', 'keep_both'],
   sdFirmwareId: SD_REPAIR_FIRMWARE_IDS,
+  storageMode: ['separate', 'unified'],
 } as const satisfies { [K in keyof AppSettings]?: readonly AppSettings[K][] };
 
 /**

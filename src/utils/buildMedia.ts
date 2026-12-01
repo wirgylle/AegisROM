@@ -382,8 +382,13 @@ function relPathForXml(p: string): string {
  * gamelist.xml с играми сборки. Записи существующего файла для других ромов сохраняются.
  * gamelist.xml with the build's games. Entries of the existing file for other ROMs are kept.
  */
-export function buildGamelistXml(games: BuildGamelistGame[], existingXml?: string | null): string {
-  const ours = new Set(games.map((g) => normalizeGamelistPath(g.path)));
+export function buildGamelistXml(
+  games: BuildGamelistGame[],
+  existingXml?: string | null,
+  /** Пути старых записей, которые надо убрать (обновление сборки). / Old entry paths to drop (build update). */
+  dropPaths: string[] = []
+): string {
+  const ours = new Set([...games.map((g) => g.path), ...dropPaths].map((p) => normalizeGamelistPath(p)));
   const kept = existingXml
     ? parseGamelistEntries(existingXml).filter((e) => !ours.has(normalizeGamelistPath(e.path)))
     : [];

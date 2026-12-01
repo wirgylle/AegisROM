@@ -27,6 +27,10 @@ import { ADD_TO_GROUP_STRINGS } from './addToGroupStrings';
 import { MEDIA_VERSION_STRINGS } from './mediaVersionStrings';
 import { SD_REPAIR_STRINGS } from './sdRepairStrings';
 import { EXTRAS_STRINGS } from './extrasStrings';
+import { TOOLS_HUB_STRINGS } from './toolsHubStrings';
+import { STORAGE_STRINGS } from './storageStrings';
+import { BUILD_UPDATE_STRINGS } from './buildUpdateStrings';
+import { BUFFER_STRINGS } from './bufferStrings';
 
 export type SupportedLanguage =
   | 'en'
@@ -71,40 +75,66 @@ export const LOCALE_MAP: Record<SupportedLanguage, string> = {
 
 const LANG_STORAGE_KEY = 'aegisrom_lang';
 
+// Языки ОС от Go (своё окно WebView2, macOS WKWebView). Там navigator.language
+// может не совпадать с языком системы, поэтому эти подсказки идут первыми.
+// OS languages from Go (native WebView2 window, macOS WKWebView). navigator.language
+// there may differ from the OS language, so these hints come first.
+let systemLanguageHints: string[] = [];
+
+export function setSystemLanguageHints(tags: string[]): void {
+  systemLanguageHints = tags.filter((t) => typeof t === 'string' && t.trim() !== '');
+}
+
+/** Первый поддерживаемый язык из списка тегов BCP 47, иначе null. / First supported language among BCP 47 tags, else null. */
+export function pickSupportedLanguage(tags: readonly string[]): SupportedLanguage | null {
+  for (const raw of tags) {
+    const base = String(raw).toLowerCase().split(/[-_]/)[0];
+    if (SUPPORTED_LANGUAGES.some((l) => l.code === base)) {
+      return base as SupportedLanguage;
+    }
+  }
+  return null;
+}
+
+/**
+ * Язык при запуске: сохранённый выбор → язык ОС → язык окна → английский.
+ * Startup language: saved choice → OS language → window language → English.
+ */
 export function detectSystemLanguage(): SupportedLanguage {
   try {
     const saved = localStorage.getItem(LANG_STORAGE_KEY);
     if (saved && SUPPORTED_LANGUAGES.some((l) => l.code === saved)) {
       return saved as SupportedLanguage;
     }
-    const candidates = [
-      ...(Array.isArray(navigator.languages) ? navigator.languages : []),
-      navigator.language,
-    ].filter(Boolean);
-    for (const raw of candidates) {
-      const base = raw.toLowerCase().split(/[-_]/)[0];
-      if (SUPPORTED_LANGUAGES.some((l) => l.code === base)) {
-        return base as SupportedLanguage;
-      }
-    }
+  } catch {}
+  try {
+    const fromOs = pickSupportedLanguage(systemLanguageHints);
+    if (fromOs) return fromOs;
+    const fromWindow = pickSupportedLanguage(
+      [
+        ...(Array.isArray(navigator.languages) ? navigator.languages : []),
+        navigator.language,
+      ].filter(Boolean)
+    );
+    if (fromWindow) return fromWindow;
   } catch {}
   return 'en';
 }
 
 // Отдельные файлы строк (мастер настройки, BIOS) подмешиваются сюда.
 // Separate string files (setup wizard, BIOS) are merged here.
-const EN_ALL = { ...EN, ...SETUP_STRINGS.en, ...BIOS_STRINGS.en, ...COLLECTION_STRINGS.en, ...SAVE_STRINGS.en, ...BUILD_EXPORT_STRINGS.en, ...EDITOR_STRINGS.en, ...DONATE_STRINGS.en, ...LIBRARY_VIEW_STRINGS.en, ...SETTINGS_STRINGS.en, ...SCOPE_STRINGS.en, ...SCRAPE_STRINGS.en, ...GAME_DATA_STRINGS.en, ...GROUP_STRINGS.en, ...WIFI_STRINGS.en, ...ADD_TO_GROUP_STRINGS.en, ...MEDIA_VERSION_STRINGS.en, ...ROM_CHECK_STRINGS.en, ...SD_REPAIR_STRINGS.en, ...EXTRAS_STRINGS.en };
+const EN_ALL = { ...EN, ...SETUP_STRINGS.en, ...BIOS_STRINGS.en, ...COLLECTION_STRINGS.en, ...SAVE_STRINGS.en, ...BUILD_EXPORT_STRINGS.en, ...EDITOR_STRINGS.en, ...DONATE_STRINGS.en, ...LIBRARY_VIEW_STRINGS.en, ...SETTINGS_STRINGS.en, ...SCOPE_STRINGS.en, ...SCRAPE_STRINGS.en, ...GAME_DATA_STRINGS.en, ...GROUP_STRINGS.en, ...WIFI_STRINGS.en, ...ADD_TO_GROUP_STRINGS.en, ...MEDIA_VERSION_STRINGS.en, ...ROM_CHECK_STRINGS.en, ...SD_REPAIR_STRINGS.en, ...EXTRAS_STRINGS.en, ...TOOLS_HUB_STRINGS.en, ...STORAGE_STRINGS.en, ...BUILD_UPDATE_STRINGS.en, ...BUFFER_STRINGS.en };
 
 const DICTS: Record<SupportedLanguage, TranslationDict> = {
-  ru: { ...RU, ...SETUP_STRINGS.ru, ...BIOS_STRINGS.ru, ...COLLECTION_STRINGS.ru, ...SAVE_STRINGS.ru, ...BUILD_EXPORT_STRINGS.ru, ...EDITOR_STRINGS.ru, ...DONATE_STRINGS.ru, ...LIBRARY_VIEW_STRINGS.ru, ...SETTINGS_STRINGS.ru, ...SCOPE_STRINGS.ru, ...SCRAPE_STRINGS.ru, ...GAME_DATA_STRINGS.ru, ...GROUP_STRINGS.ru, ...WIFI_STRINGS.ru, ...ADD_TO_GROUP_STRINGS.ru, ...MEDIA_VERSION_STRINGS.ru, ...ROM_CHECK_STRINGS.ru, ...SD_REPAIR_STRINGS.ru, ...EXTRAS_STRINGS.ru },
+  ru: { ...RU, ...SETUP_STRINGS.ru, ...BIOS_STRINGS.ru, ...COLLECTION_STRINGS.ru, ...SAVE_STRINGS.ru, ...BUILD_EXPORT_STRINGS.ru, ...EDITOR_STRINGS.ru, ...DONATE_STRINGS.ru, ...LIBRARY_VIEW_STRINGS.ru, ...SETTINGS_STRINGS.ru, ...SCOPE_STRINGS.ru, ...SCRAPE_STRINGS.ru, ...GAME_DATA_STRINGS.ru, ...GROUP_STRINGS.ru, ...WIFI_STRINGS.ru, ...ADD_TO_GROUP_STRINGS.ru, ...MEDIA_VERSION_STRINGS.ru, ...ROM_CHECK_STRINGS.ru, ...SD_REPAIR_STRINGS.ru, ...EXTRAS_STRINGS.ru, ...TOOLS_HUB_STRINGS.ru, ...STORAGE_STRINGS.ru, ...BUILD_UPDATE_STRINGS.ru, ...BUFFER_STRINGS.ru },
   en: EN_ALL,
-  de: { ...DE, ...SETUP_STRINGS.de, ...BIOS_STRINGS.de, ...COLLECTION_STRINGS.de, ...EDITOR_STRINGS.de, ...DONATE_STRINGS.de, ...SCRAPE_STRINGS.en, ...SD_REPAIR_STRINGS.en, ...EXTRAS_STRINGS.en },
-  es: { ...ES, ...SETUP_STRINGS.es, ...BIOS_STRINGS.es, ...COLLECTION_STRINGS.es, ...EDITOR_STRINGS.es, ...DONATE_STRINGS.es, ...SCRAPE_STRINGS.en, ...SD_REPAIR_STRINGS.en, ...EXTRAS_STRINGS.en },
-  ja: { ...JA, ...SETUP_STRINGS.ja, ...BIOS_STRINGS.ja, ...COLLECTION_STRINGS.ja, ...EDITOR_STRINGS.ja, ...DONATE_STRINGS.ja, ...SCRAPE_STRINGS.en, ...SD_REPAIR_STRINGS.en, ...EXTRAS_STRINGS.en },
-  zh: { ...ZH, ...SETUP_STRINGS.zh, ...BIOS_STRINGS.zh, ...COLLECTION_STRINGS.zh, ...EDITOR_STRINGS.zh, ...DONATE_STRINGS.zh, ...SCRAPE_STRINGS.en, ...SD_REPAIR_STRINGS.en, ...EXTRAS_STRINGS.en },
-  sr: { ...SR, ...SETUP_STRINGS.sr, ...BIOS_STRINGS.sr, ...COLLECTION_STRINGS.sr, ...EDITOR_STRINGS.sr, ...DONATE_STRINGS.sr, ...SCRAPE_STRINGS.en, ...SD_REPAIR_STRINGS.en, ...EXTRAS_STRINGS.en },
-  fr: { ...FR, ...SETUP_STRINGS.fr, ...BIOS_STRINGS.fr, ...COLLECTION_STRINGS.fr, ...EDITOR_STRINGS.fr, ...DONATE_STRINGS.fr, ...SCRAPE_STRINGS.en, ...SD_REPAIR_STRINGS.en, ...EXTRAS_STRINGS.en },
-  it: { ...IT, ...SETUP_STRINGS.it, ...BIOS_STRINGS.it, ...COLLECTION_STRINGS.it, ...EDITOR_STRINGS.it, ...DONATE_STRINGS.it, ...SCRAPE_STRINGS.en, ...SD_REPAIR_STRINGS.en, ...EXTRAS_STRINGS.en },
+  de: { ...DE, ...SETUP_STRINGS.de, ...BIOS_STRINGS.de, ...COLLECTION_STRINGS.de, ...EDITOR_STRINGS.de, ...DONATE_STRINGS.de, ...SCRAPE_STRINGS.en, ...SD_REPAIR_STRINGS.en, ...EXTRAS_STRINGS.en, ...TOOLS_HUB_STRINGS.en, ...STORAGE_STRINGS.en, ...BUILD_UPDATE_STRINGS.en, ...BUFFER_STRINGS.en },
+  es: { ...ES, ...SETUP_STRINGS.es, ...BIOS_STRINGS.es, ...COLLECTION_STRINGS.es, ...EDITOR_STRINGS.es, ...DONATE_STRINGS.es, ...SCRAPE_STRINGS.en, ...SD_REPAIR_STRINGS.en, ...EXTRAS_STRINGS.en, ...TOOLS_HUB_STRINGS.en, ...STORAGE_STRINGS.en, ...BUILD_UPDATE_STRINGS.en, ...BUFFER_STRINGS.en },
+  ja: { ...JA, ...SETUP_STRINGS.ja, ...BIOS_STRINGS.ja, ...COLLECTION_STRINGS.ja, ...EDITOR_STRINGS.ja, ...DONATE_STRINGS.ja, ...SCRAPE_STRINGS.en, ...SD_REPAIR_STRINGS.en, ...EXTRAS_STRINGS.en, ...TOOLS_HUB_STRINGS.en, ...STORAGE_STRINGS.en, ...BUILD_UPDATE_STRINGS.en, ...BUFFER_STRINGS.en },
+  zh: { ...ZH, ...SETUP_STRINGS.zh, ...BIOS_STRINGS.zh, ...COLLECTION_STRINGS.zh, ...EDITOR_STRINGS.zh, ...DONATE_STRINGS.zh, ...SCRAPE_STRINGS.en, ...SD_REPAIR_STRINGS.en, ...EXTRAS_STRINGS.en, ...TOOLS_HUB_STRINGS.en, ...STORAGE_STRINGS.en, ...BUILD_UPDATE_STRINGS.en, ...BUFFER_STRINGS.en },
+  sr: { ...SR, ...SETUP_STRINGS.sr, ...BIOS_STRINGS.sr, ...COLLECTION_STRINGS.sr, ...EDITOR_STRINGS.sr, ...DONATE_STRINGS.sr, ...SCRAPE_STRINGS.en, ...SD_REPAIR_STRINGS.en, ...EXTRAS_STRINGS.en, ...TOOLS_HUB_STRINGS.en, ...STORAGE_STRINGS.en, ...BUILD_UPDATE_STRINGS.en, ...BUFFER_STRINGS.en },
+  fr: { ...FR, ...SETUP_STRINGS.fr, ...BIOS_STRINGS.fr, ...COLLECTION_STRINGS.fr, ...EDITOR_STRINGS.fr, ...DONATE_STRINGS.fr, ...SCRAPE_STRINGS.en, ...SD_REPAIR_STRINGS.en, ...EXTRAS_STRINGS.en, ...TOOLS_HUB_STRINGS.en, ...STORAGE_STRINGS.en, ...BUILD_UPDATE_STRINGS.en, ...BUFFER_STRINGS.en },
+  it: { ...IT, ...SETUP_STRINGS.it, ...BIOS_STRINGS.it, ...COLLECTION_STRINGS.it, ...EDITOR_STRINGS.it, ...DONATE_STRINGS.it, ...SCRAPE_STRINGS.en, ...SD_REPAIR_STRINGS.en, ...EXTRAS_STRINGS.en, ...TOOLS_HUB_STRINGS.en, ...STORAGE_STRINGS.en, ...BUILD_UPDATE_STRINGS.en, ...BUFFER_STRINGS.en },
 };
 
 let activeLangRuntime: SupportedLanguage = detectSystemLanguage();

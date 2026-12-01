@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, Download, ExternalLink, HardDriveUpload, Loader2, Palette, Plus, Trash2, Wrench, X } from 'lucide-react';
 import { useI18n } from '../i18n/translations';
 import { SD_REPAIR_FIRMWARE_IDS, getSdFirmwareProfile, type SdRepairFirmwareId } from '../utils/sdLayout';
+import { readThemeCache, writeThemeCache } from '../utils/storageLayout';
 import { EXTRAS_CATALOG, biList, biText, extraDestFor, extrasForFirmware, type ExtraItem } from '../utils/extrasCatalog';
 import {
   installExtraBytes,
@@ -199,7 +200,10 @@ export const ConsoleExtrasPanel: React.FC<Props> = ({ onAddLog }) => {
     for (let i = 0; i < fwKit.length; i++) {
       const e = fwKit[i];
       try {
-        const bytes = await kitFile(e.key);
+        // Темы: сначала из themes/ единой папки, скачанное кладётся туда же. / Themes: themes/ of the single folder first.
+        const cached = e.kind === 'theme' ? await readThemeCache(e.key) : null;
+        const bytes = cached || (await kitFile(e.key));
+        if (e.kind === 'theme' && !cached) await writeThemeCache(e.key, e.theme.name, bytes);
         if (e.kind === 'theme') rows[i] = { ...rows[i], res: await installKitTheme(root, e.firmware, e.theme, bytes) };
         else {
           const item = entryItem(e);

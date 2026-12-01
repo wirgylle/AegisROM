@@ -1,3 +1,4 @@
+import { pickerStartIn } from '../utils/storageLayout';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Sparkles,
@@ -29,6 +30,7 @@ import {
   OctagonX,
 } from 'lucide-react';
 import { BuildBiosStrip } from './BuildBiosStrip';
+import { findPreparedCopy } from '../utils/romActions';
 import { BuildContentsModal } from './BuildContentsModal';
 import { copyBiosIntoBuild, loadBuildCopyBiosPref, saveBuildCopyBiosPref } from '../utils/biosScan';
 import { UnifiedGameRow } from './FigmaConceptStudio';
@@ -61,7 +63,6 @@ import type {
   PortMasterSourceConfig,
   SavedBuildItem,
   SavedBuildRecord,
-  SyncDiffEntry,
 } from '../types/aegis';
 import {
   resolvePortMasterRootDirForProfile,
@@ -75,7 +76,6 @@ import {
   loadSavedBuildsLocal,
   syncSavedBuildsWithServer,
 } from '../utils/syncAndBuildsStorage';
-import { SyncDiffModal } from './SyncDiffModal';
 import { BuildExportOptionsModal } from './BuildExportOptionsModal';
 import { WifiTransferModal } from './WifiTransferModal';
 import { buildRomSubfolder, joinLocalPath, rememberLastBuildFolder } from '../utils/wifiTransfer';
@@ -112,7 +112,6 @@ import {
   MediaSourceIndex,
   resolveGameMedia,
   buildGamelistXml,
-  escapeXml,
   loadBuildExportOptions,
   planMediaTargets,
   profileMediaLayout,
@@ -121,8 +120,52 @@ import {
   type BuildGamelistGame,
   type BuildMediaKind,
 } from '../utils/buildMedia';
-import { GAMELIST_INFO_TAGS } from '../utils/gamelistXml';
+import type { GamelistEntry } from '../utils/gamelistXml';
+import {
+  CardFolderReader,
+  buildConsoles,
+  canApply,
+  classifyBuildItem,
+  collectNewRomCandidates,
+  companionFilesToRemove,
+  diffGamelistInfo,
+  indexLibrary,
+  knownIdsForBuild,
+  libraryGameInfo,
+  matchBuildItem,
+  mergeBuildItems,
+  mergeManifestItems,
+  mergeWithCardEntry,
+  newRomEntry,
+  oldBuildFilesToRemove,
+  pathInConsoleFolder,
+  stemOfPath,
+  type BuildItemFacts,
+  type BuildUpdateEntry,
+} from '../utils/buildUpdate';
+import { BuildUpdateModal, type BuildUpdateScanResult } from './BuildUpdateModal';
 import { isNativeFsEnabled, nativeCopyFile } from '../utils/nativeFs';
+
+/**
+ * Обновление записанной сборки: что передать конвейеру выгрузки.
+ * Updating a written build: what to hand to the export pipeline.
+ */
+interface BuildUpdateRun {
+  build: SavedBuildRecord;
+  root: any;
+  profile: (typeof TARGET_SYSTEM_PROFILES)[number];
+  rows: any[];
+  /** Номер строки → путь уже записанного рома (только медиа и описание). / Row → written ROM path (media and description only). */
+  refresh: Map<number, string>;
+  /** Номер строки → старая запись сборки, которую заменяет новая версия. / Row → the old build item replaced by the new edition. */
+  replaced: Map<number, SavedBuildItem>;
+  /** Номер строки → номер в build.items. / Row → index in build.items. */
+  itemIndex: Map<number, number>;
+  /** Номер строки → запись gamelist.xml на флешке. / Row → the card's gamelist.xml entry. */
+  cardEntries: Map<number, GamelistEntry>;
+  /** Номер строки → медиа, которые изменились. / Row → media that changed. */
+  forceMedia: Map<number, Set<BuildMediaKind>>;
+}
 
 function formatDuration(ms: number): string {
   const sec = Math.max(0, Math.round(ms / 1000));
@@ -226,7 +269,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
   const [savedBuilds, setSavedBuildsState] = useState<SavedBuildRecord[]>(() =>
     savedBuildsProp && savedBuildsProp.length > 0 ? savedBuildsProp : loadSavedBuildsLocal()
   );
-  const [syncModalBuild, setSyncModalBuild] = useState<SavedBuildRecord | null>(null);
+  const [updateModalBuild, setUpdateModalBuild] = useState<SavedBuildRecord | null>(null);
   // Сборка, открытая в окне «Посмотреть сборку». / Build shown in the "View build" window.
   const [viewBuildId, setViewBuildId] = useState<string | null>(null);
   const viewBuild = viewBuildId ? savedBuilds.find((b) => b.id === viewBuildId) || null : null;
@@ -678,43 +721,60 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
   const [wifiOpen, setWifiOpen] = useState(false);
   const [wifiBuildDir, setWifiBuildDir] = useState('');
 
-  const conversionPlanRows = useMemo(() => {
-    return queuedGames.map((g) => {
-      const cShort = g.consoleShort.toUpperCase();
-      const targetExt =
-        formatOverrides[cShort] || selectedProfile.defaultFormats[cShort] || g.sourceExt;
-      const rule = describeFormatConversion(cShort, g.sourceExt, targetExt);
-      const { folderPath, outputFileName, cueFileName, baseWithRegion } = resolveTargetFolderForGame(
-        selectedProfile,
-        g,
-        targetExt
-      );
-      const isMultiDisc = Boolean(g.isMultiDisc && g.discs && g.discs.length > 1);
-      const discCount = isMultiDisc ? g.discs!.length : undefined;
-      const m3uFileName = isMultiDisc ? `${baseWithRegion}.m3u` : undefined;
-      const estimatedOutputMB = Math.max(0.1, Math.round(g.sizeMB * rule.sizeRatio * 10) / 10);
-      const canConvertRightNow =
-        rule.conversionKind === 'copy' ||
-        rule.conversionKind === 'builtin_binary' ||
-        (rule.conversionKind === 'chdman_required' && chdmanStatus.available);
+  // Строка плана выгрузки для игры под профиль и форматы (то же для обновления сборки).
+  // An export plan row for a game under a profile and formats (also used by build updates).
+  const makePlanRow = (
+    g: EnrichedBuildGame,
+    profile: (typeof TARGET_SYSTEM_PROFILES)[number],
+    overrides: Record<string, string>
+  ) => {
+    const cShort = g.consoleShort.toUpperCase();
+    const targetExt =
+      overrides[cShort] || profile.defaultFormats[cShort] || g.sourceExt;
+    const rule = describeFormatConversion(cShort, g.sourceExt, targetExt);
+    const { folderPath, outputFileName, cueFileName, baseWithRegion } = resolveTargetFolderForGame(
+      profile,
+      g,
+      targetExt
+    );
+    const isMultiDisc = Boolean(g.isMultiDisc && g.discs && g.discs.length > 1);
+    const discCount = isMultiDisc ? g.discs!.length : undefined;
+    const m3uFileName = isMultiDisc ? `${baseWithRegion}.m3u` : undefined;
+    const estimatedOutputMB = Math.max(0.1, Math.round(g.sizeMB * rule.sizeRatio * 10) / 10);
+    const canConvertRightNow =
+      rule.conversionKind === 'copy' ||
+      rule.conversionKind === 'builtin_binary' ||
+      (rule.conversionKind === 'chdman_required' && chdmanStatus.available);
 
-      return {
-        game: g,
-        sourceExt: g.sourceExt,
-        targetExt,
-        rule,
-        folderPath,
-        outputFileName,
-        cueFileName,
-        baseWithRegion,
-        isMultiDisc,
-        discCount,
-        m3uFileName,
-        estimatedOutputMB,
-        canConvertRightNow,
-      };
-    });
-  }, [queuedGames, formatOverrides, selectedProfile, chdmanStatus.available]);
+    return {
+      game: g,
+      sourceExt: g.sourceExt,
+      targetExt,
+      rule,
+      folderPath,
+      outputFileName,
+      cueFileName,
+      baseWithRegion,
+      isMultiDisc,
+      discCount,
+      m3uFileName,
+      estimatedOutputMB,
+      canConvertRightNow,
+    };
+  };
+  type PlanRow = ReturnType<typeof makePlanRow>;
+
+  const conversionPlanRows = useMemo(
+    () => queuedGames.map((g) => makePlanRow(g, selectedProfile, formatOverrides)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [queuedGames, formatOverrides, selectedProfile, chdmanStatus.available]
+  );
+  // Те же значения под другими именами: выгрузка в режиме обновления подменяет их своими.
+  // The same values under other names: the export in update mode swaps in its own.
+  const builderPlanRows = conversionPlanRows;
+  const builderProfile = selectedProfile;
+  const builderBuildName = customBuildName;
+  const builderPortGames = queuedPortMasterGames;
 
   const totalSourceMB = useMemo(
     () => Math.round(conversionPlanRows.reduce((acc, r) => acc + r.game.sizeMB, 0) * 10) / 10,
@@ -786,6 +846,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
       lastSyncedAt: now,
       items: buildItems,
       portMasterSlugs: [...portMasterBuildSlugs],
+      knownLibraryIds: knownIdsForBuild(buildConsoles({ items: buildItems }), allEnrichedGames),
     };
 
     const nextList =
@@ -872,184 +933,202 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
     onAddLog?.(tf('builds.view.removedLog', { title: slug, name: build.name }));
   };
 
-  // Sync a saved build with updated ROMs from current Library and write updated files to the build directory by targetPath
-  const handleExecuteBuildSync = async (
+  // ==========================================================================
+  // ОБНОВЛЕНИЕ ЗАПИСАННОЙ СБОРКИ ИЗ БИБЛИОТЕКИ / UPDATING A WRITTEN BUILD FROM THE LIBRARY
+  // Сначала проверка флешки и план (ничего не пишет), потом запись только выбранного тем же
+  // конвейером, что и выгрузка. / First the card check and plan (writes nothing), then only the
+  // chosen part is written by the same pipeline as the export.
+  // ==========================================================================
+  const profileOfBuild = (b: SavedBuildRecord) =>
+    TARGET_SYSTEM_PROFILES.find((p) => p.id === b.targetProfileId) || TARGET_SYSTEM_PROFILES[0];
+  const libRowHasFile = (g: UnifiedGameRow) => Boolean(g.fileObj) || Boolean(g.discs?.some((d) => d.fileObj));
+  // Игра библиотеки и запись gamelist.xml на флешке для каждой строки плана.
+  // The library game and the card's gamelist.xml entry for each plan entry.
+  const updateCtxRef = useRef(new Map<string, { lib: EnrichedBuildGame; cardEntry?: GamelistEntry }>());
+
+  const scanBuildForUpdate = async (
     build: SavedBuildRecord,
-    entriesToSync: SyncDiffEntry[]
-  ) => {
-    const win = window as any;
-    let buildRootHandle: any = null;
-    if (typeof win.showDirectoryPicker === 'function') {
-      try {
-        buildRootHandle = await win.showDirectoryPicker({ mode: 'readwrite' });
-      } catch (err: any) {
-        if (err?.name === 'AbortError') return;
-      }
-    }
+    root: any,
+    onProgress: (done: number, total: number) => void
+  ): Promise<BuildUpdateScanResult> => {
+    const prof = profileOfBuild(build);
+    const opts = loadBuildExportOptions();
+    const layout = profileMediaLayout(prof.mediaFolders);
+    const wantMedia = opts.includeMedia && layout !== 'none';
+    const wantGamelist = opts.writeGamelist && prof.gamelistFormat === 'emulationstation_xml';
+    const card = new CardFolderReader(root);
+    const mediaIndex = new MediaSourceIndex();
+    const index = indexLibrary(allEnrichedGames);
+    const matched = new Set<string>();
+    const entries: BuildUpdateEntry[] = [];
+    const ctx = new Map<string, { lib: EnrichedBuildGame; cardEntry?: GamelistEntry }>();
+    let onCard = 0;
+    let done = 0;
+    let next = 0;
+    const items = build.items;
+    const overrides = build.formatOverrides || {};
 
-    const prof =
-      TARGET_SYSTEM_PROFILES.find((p) => p.id === build.targetProfileId) ||
-      TARGET_SYSTEM_PROFILES[0];
-
-    if (!buildRootHandle) {
-      // Honest .CMD updater script when browser FS picker is unavailable
-      const lines = [
-        '@echo off',
-        'chcp 65001 >nul',
-        `echo ${tf('builds.saved.syncCmdEchoStart', { name: build.name })}`,
-      ];
-      for (const ent of entriesToSync) {
-        if (!ent.libraryRow || !ent.buildFolderPath) continue;
-        const winDir = ent.buildFolderPath.replace(/\//g, '\\');
-        const newSrc = ent.libraryRow.oldFile || ent.libraryRow.cleanFile;
-        const targetExt =
-          ent.buildTargetExt ||
-          prof.defaultFormats[ent.consoleShort] ||
-          ent.libraryRow.sourceExt ||
-          '.chd';
-        const enrichedLibRow = enrichGameForBuild(ent.libraryRow);
-        const { outputFileName } = resolveTargetFolderForGame(prof, enrichedLibRow, targetExt);
-        if (ent.buildOldFileName && ent.buildOldFileName !== outputFileName) {
-          lines.push(`if exist "${winDir}\\${ent.buildOldFileName}" del /q "${winDir}\\${ent.buildOldFileName}"`);
+    const checkItem = async (i: number) => {
+      const item = items[i];
+      const lib = matchBuildItem(item, index);
+      if (lib) matched.add(lib.id);
+      const facts: BuildItemFacts = { itemIndex: i, item, lib, hasFile: lib ? libRowHasFile(lib) : false, onCard: false };
+      facts.onCard = ((await card.fileSize(item.targetPath)) ?? 0) > 0;
+      if (facts.onCard) onCard++;
+      let cardEntry: GamelistEntry | undefined;
+      if (lib) {
+        const row = makePlanRow(lib, prof, overrides);
+        facts.newFolderPath = row.folderPath;
+        facts.newStem = row.baseWithRegion;
+        if (facts.onCard && wantGamelist) {
+          cardEntry = await card.gamelistEntry(item.folderPath, pathInConsoleFolder(item.targetPath, item.folderPath));
+          if (!cardEntry) {
+            facts.noEntry = true;
+          } else {
+            const srcDir = lib.parentHandle || lib.discs?.[0]?.parentHandle;
+            const srcEntry = await mediaIndex.gamelistEntry(
+              srcDir,
+              row.isMultiDisc ? lib.m3uFileName || lib.discs?.[0]?.oldFile || '' : lib.oldFile
+            );
+            facts.infoTags = diffGamelistInfo(libraryGameInfo(srcEntry?.fields, lib), lib.title, cardEntry);
+          }
         }
-        lines.push(`if not exist "${winDir}" mkdir "${winDir}"`);
-        lines.push(`if exist "${newSrc}" copy /y "${newSrc}" "${winDir}\\${outputFileName}" >nul`);
+        if (facts.onCard && wantMedia) {
+          // Медиа ложатся под именем уже записанного рома. / Media go under the written ROM's name.
+          const found = await findGameMedia(mediaIndex, row);
+          const targets = planMediaTargets(layout, prof.mediaFolders, opts.mediaKinds, found, stemOfPath(item.targetPath));
+          const kinds: BuildMediaKind[] = [];
+          const changed: BuildMediaKind[] = [];
+          for (const tg of targets) {
+            const cardSize = await card.fileSize(`${item.folderPath}/${tg.folder}/${tg.name}`);
+            if (cardSize === null) {
+              kinds.push(tg.kind);
+              continue;
+            }
+            let srcSize = -1;
+            try {
+              srcSize = (await tg.source.getFile()).size;
+            } catch {}
+            if (srcSize >= 0 && srcSize !== cardSize) {
+              kinds.push(tg.kind);
+              changed.push(tg.kind);
+            } else if (wantGamelist && cardEntry && !cardEntry.fields[tg.kind]) {
+              kinds.push(tg.kind);
+            }
+          }
+          facts.mediaKinds = kinds;
+          facts.mediaChanged = changed;
+        }
       }
-      lines.push(`echo ${t('builds.saved.syncCmdEchoDone')}`);
-      const blob = new Blob([lines.join('\r\n')], { type: 'text/plain;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `Sync_Build_${build.id}.cmd`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 3000);
-      onAddLog?.(
-        tf('builds.saved.syncCmdDownloadedLog', {
-          file: a.download,
-          count: entriesToSync.length,
-        })
-      );
-      return;
-    }
+      const e = classifyBuildItem(facts);
+      if (e) {
+        entries.push(e);
+        if (lib) ctx.set(e.id, { lib, cardEntry });
+      }
+    };
 
-    onUpdateLiveProgress?.(
-      true,
-      5,
-      tf('builds.saved.syncProgressStart', {
+    const worker = async () => {
+      while (next < items.length) {
+        const i = next++;
+        try {
+          await checkItem(i);
+        } catch {}
+        done++;
+        if (done % 25 === 0 || done === items.length) onProgress(done, items.length);
+      }
+    };
+    onProgress(0, items.length);
+    await Promise.all(Array.from({ length: 8 }, worker));
+
+    const { fresh, older } = collectNewRomCandidates(build, allEnrichedGames, matched);
+    for (const r of fresh) {
+      const e = newRomEntry(r, true, libRowHasFile(r));
+      entries.push(e);
+      ctx.set(e.id, { lib: r });
+    }
+    for (const r of older) {
+      const e = newRomEntry(r, false, libRowHasFile(r));
+      entries.push(e);
+      ctx.set(e.id, { lib: r });
+    }
+    entries.sort(
+      (x, y) =>
+        x.consoleShort.localeCompare(y.consoleShort) || x.title.localeCompare(y.title, undefined, { sensitivity: 'base' })
+    );
+    updateCtxRef.current = ctx;
+    return {
+      entries,
+      onCard,
+      total: items.length,
+      wantMedia,
+      wantGamelist,
+      hasKnownIds: Array.isArray(build.knownLibraryIds),
+    };
+  };
+
+  const applyBuildUpdate = async (build: SavedBuildRecord, root: any, chosen: BuildUpdateEntry[]) => {
+    const prof = profileOfBuild(build);
+    const ctx = updateCtxRef.current;
+    const rows: PlanRow[] = [];
+    const refresh = new Map<number, string>();
+    const replaced = new Map<number, SavedBuildItem>();
+    const itemIndex = new Map<number, number>();
+    const cardEntries = new Map<number, GamelistEntry>();
+    const forceMedia = new Map<number, Set<BuildMediaKind>>();
+    for (const e of chosen) {
+      if (!e.selected || !canApply(e)) continue;
+      const c = ctx.get(e.id);
+      if (!c) continue;
+      const idx = rows.push(makePlanRow(c.lib, prof, build.formatOverrides || {})) - 1;
+      if (e.itemIndex !== undefined) {
+        itemIndex.set(idx, e.itemIndex);
+        const old = build.items[e.itemIndex];
+        if (e.apply === 'refresh') refresh.set(idx, old.targetPath);
+        else replaced.set(idx, old);
+      }
+      if (c.cardEntry) cardEntries.set(idx, c.cardEntry);
+      if (e.forceMedia) forceMedia.set(idx, new Set(e.forceMedia));
+    }
+    if (rows.length === 0) return;
+    onAddLog?.(
+      tf('bu.log.start', {
         name: build.name,
-        count: entriesToSync.length,
-        folder: buildRootHandle.name,
+        full: rows.length - refresh.size,
+        refresh: refresh.size,
+        folder: root?.name || '',
       })
     );
-
-    let updatedFilesCount = 0;
-    let updatedMetadataCount = 0;
-    const updatedBuildItems = [...build.items];
-
-    for (let i = 0; i < entriesToSync.length; i++) {
-      const ent = entriesToSync[i];
-      const libRow = ent.libraryRow;
-      if (!libRow) continue;
-
-      const pct = Math.round(((i + 1) / entriesToSync.length) * 95);
-      onUpdateLiveProgress?.(
-        true,
-        Math.max(8, pct),
-        tf('builds.saved.syncProgressItem', {
-          i: i + 1,
-          total: entriesToSync.length,
-          title: libRow.title,
-          path: ent.buildTargetPath || '',
-        })
-      );
-
-      const targetExt =
-        ent.buildTargetExt ||
-        build.formatOverrides[ent.consoleShort] ||
-        prof.defaultFormats[ent.consoleShort] ||
-        libRow.sourceExt ||
-        '.chd';
-      const enrichedLibRow = enrichGameForBuild(libRow);
-      const { folderPath, outputFileName, cueFileName } = resolveTargetFolderForGame(
-        prof,
-        enrichedLibRow,
-        targetExt
-      );
-
-      const segs = (ent.buildFolderPath || folderPath).split('/').filter(Boolean);
-      let currDir = buildRootHandle;
-      for (const seg of segs) {
-        currDir = await currDir.getDirectoryHandle(seg, { create: true });
-      }
-
-      const finalOutName = cueFileName || outputFileName;
-
-      // Remove old stale file if name/edition changed (e.g. Japan -> RUS)
-      if (ent.buildOldFileName && ent.buildOldFileName !== finalOutName) {
-        try {
-          await currDir.removeEntry(ent.buildOldFileName);
-        } catch {}
-      }
-
-      if (libRow.fileObj) {
-        try {
-          await copyFileToDir(libRow.fileObj, currDir, outputFileName, { diskCopy: nativeCopyFile });
-          updatedFilesCount++;
-          onAddLog?.(
-            tf('builds.saved.syncUpdatedFile', {
-              path: `${segs.join('/')}/${outputFileName}`,
-            })
-          );
-        } catch (err) {
-          onAddLog?.(
-            tf('builds.saved.syncWriteErr', {
-              file: outputFileName,
-              err: String(err),
-            })
-          );
-        }
-      }
-
-      // Update item inside saved build record
-      const idxInBuild = updatedBuildItems.findIndex(
-        (bi) => bi.targetPath === ent.buildTargetPath || bi.gameId === ent.libraryRow?.id
-      );
-      const newTargetPath = `${segs.join('/')}/${finalOutName}`;
-      if (idxInBuild >= 0) {
-        updatedBuildItems[idxInBuild] = {
-          ...updatedBuildItems[idxInBuild],
-          gameId: libRow.id,
-          cleanFile: libRow.cleanFile || libRow.oldFile,
-          oldFile: libRow.oldFile || libRow.cleanFile,
-          region: libRow.region || 'USA',
-          crc32: libRow.crc32 || 'A1B2C3D4',
-          targetPath: newTargetPath,
-        };
-        updatedMetadataCount++;
-      }
-    }
-
-    const updatedRecord: SavedBuildRecord = {
-      ...build,
-      exportFolderName: buildRootHandle.name,
-      updatedAt: new Date().toISOString(),
-      lastSyncedAt: new Date().toISOString(),
-      items: updatedBuildItems,
-    };
-    const nextList = savedBuilds.map((b) => (b.id === build.id ? updatedRecord : b));
-    const syncedList = await syncSavedBuildsWithServer(nextList);
-    setSavedBuilds(syncedList);
-
-    const doneMsg = tf('builds.saved.syncDoneLog', {
-      name: build.name,
-      files: updatedFilesCount,
-      meta: updatedMetadataCount,
+    // Ромы пишутся заново (размер мог совпасть при другом CRC). / ROMs are rewritten (same size, other CRC is possible).
+    const opts = { ...loadBuildExportOptions(), skipExisting: false };
+    await handleRunBuildExportAndConversion(opts, {
+      build,
+      root,
+      profile: prof,
+      rows,
+      refresh,
+      replaced,
+      itemIndex,
+      cardEntries,
+      forceMedia,
     });
-    onUpdateLiveProgress?.(false, 100, doneMsg);
-    onAddLog?.(doneMsg);
   };
+
+  // Подсказка на карточке сборки без чтения флешки: другие версии ромов и новые ромы.
+  // A hint on the build card without reading the card: other ROM editions and new ROMs.
+  const buildUpdateHints = useMemo(() => {
+    const out = new Map<string, number>();
+    const index = indexLibrary(allEnrichedGames);
+    for (const b of savedBuilds) {
+      const matched = new Set<string>();
+      for (const it of b.items) {
+        const lib = matchBuildItem(it, index);
+        if (lib) matched.add(lib.id);
+      }
+      const { fresh } = collectNewRomCandidates(b, allEnrichedGames, matched);
+      out.set(b.id, computeBuildSyncDiff(b, allEnrichedGames).length + fresh.length);
+    }
+    return out;
+  }, [savedBuilds, allEnrichedGames]);
 
   // Медиа игры: те же источники, что у Библиотеки (ссылка из базы, gamelist.xml, папки рядом с ромом).
   // A game's media: the same sources as the Library (database link, gamelist.xml, folders next to the ROM).
@@ -1086,15 +1165,21 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
   // ==========================================================================
   // EXECUTE REAL EXPORT + FOLDER HIERARCHY CREATION + GENUINE FORMAT CONVERSION + PORTMASTER
   // ==========================================================================
-  const handleRunBuildExportAndConversion = async (opts: BuildExportOptions) => {
+  const handleRunBuildExportAndConversion = async (opts: BuildExportOptions, update?: BuildUpdateRun) => {
+    // Обновление сборки идёт тем же конвейером, но со своим списком игр, профилем и папкой.
+    // A build update runs through the same pipeline with its own games, profile and folder.
+    const conversionPlanRows: PlanRow[] = update ? update.rows : builderPlanRows;
+    const selectedProfile = update ? update.profile : builderProfile;
+    const customBuildName = update ? update.build.name : builderBuildName;
+    const queuedPortMasterGames = update ? [] : builderPortGames;
     if ((conversionPlanRows.length === 0 && queuedPortMasterGames.length === 0) || activeRunning || exportRunning)
       return;
 
     const win = window as any;
-    let targetRootHandle: any = null;
-    if (typeof win.showDirectoryPicker === 'function') {
+    let targetRootHandle: any = update ? update.root : null;
+    if (!update && typeof win.showDirectoryPicker === 'function') {
       try {
-        targetRootHandle = await win.showDirectoryPicker({ mode: 'readwrite' });
+        targetRootHandle = await win.showDirectoryPicker(pickerStartIn('export', { mode: 'readwrite' }));
       } catch (err: any) {
         if (err?.name === 'AbortError') return;
       }
@@ -1145,8 +1230,18 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
 
     // Две линии: копирование (несколько потоков) и конвертация (один поток) идут одновременно.
     // Two lanes: copy (several at a time) and convert (one at a time) run side by side.
-    const lanes = planBuildLanes(conversionPlanRows, chdmanStatus.available);
-    const plan = summarizeBuildPlan(conversionPlanRows, chdmanStatus.available);
+    // При обновлении игры «только медиа и описание» не копируют ром заново.
+    // In an update, "media and description only" games do not copy the ROM again.
+    const refreshIdx = update ? update.refresh : new Map<number, string>();
+    const allLanes = planBuildLanes(conversionPlanRows, chdmanStatus.available);
+    const lanes = {
+      copy: allLanes.copy.filter((i) => !refreshIdx.has(i)),
+      convert: allLanes.convert.filter((i) => !refreshIdx.has(i)),
+    };
+    const plan = summarizeBuildPlan(
+      conversionPlanRows.filter((_, i) => !refreshIdx.has(i)),
+      chdmanStatus.available
+    );
     const laneOf = new Map<number, BuildLane>();
     lanes.copy.forEach((i) => laneOf.set(i, 'copy'));
     lanes.convert.forEach((i) => laneOf.set(i, 'convert'));
@@ -1165,7 +1260,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
 
     // Состояние линий для строки прогресса. / Lane state for the progress line.
     const laneState = {
-      copy: { done: 0, total: lanes.copy.length, detail: '' },
+      copy: { done: 0, total: lanes.copy.length + refreshIdx.size, detail: '' },
       convert: { done: 0, total: lanes.convert.length, detail: '', title: '', startedAt: 0 },
     };
     const overallPct = () => Math.max(3, Math.round((doneCount / Math.max(1, totalItems)) * 95));
@@ -1239,11 +1334,20 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
       })
     );
 
+    // Имя медиа = имя рома в сборке; у «только медиа» — имя уже записанного рома.
+    // Media name = the ROM's name in the build; for "media only" games, the written ROM's name.
+    let refreshedCount = 0;
+    const stemForMedia = (idx: number, item: (typeof conversionPlanRows)[number]) => {
+      const rel = refreshIdx.get(idx);
+      return rel !== undefined ? stemOfPath(rel) : item.baseWithRegion;
+    };
+
     // Медиа рома: найти рядом с исходником и положить в папки устройства.
     // A ROM's media: find it next to the source and put it into the device's folders.
     const copyGameMedia = async (
       item: (typeof conversionPlanRows)[number],
-      destStem: string
+      destStem: string,
+      idx: number
     ): Promise<Partial<Record<BuildMediaKind, string>>> => {
       const rel: Partial<Record<BuildMediaKind, string>> = {};
       const found = await findGameMedia(mediaIndex, item);
@@ -1252,11 +1356,15 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
         mediaMissingCount++;
         return rel;
       }
+      const force = update?.forceMedia.get(idx);
       for (const tg of targets) {
         try {
           const dir = await dirCache.get(`${item.folderPath}/${tg.folder}`);
           const file = await tg.source.getFile();
-          const outcome = await copyFileToDir(file, dir, tg.name, copyOpts);
+          // Обновление: одинаковые по размеру медиа не переписываем, кроме изменившихся.
+          // Update: same-size media are not rewritten, except the ones that changed.
+          const mediaOpts = update ? { ...copyOpts, skipSame: !force?.has(tg.kind) } : copyOpts;
+          const outcome = await copyFileToDir(file, dir, tg.name, mediaOpts);
           if (outcome === 'copied') mediaFilesCount++;
           rel[tg.kind] = `${tg.folder}/${tg.name}`;
         } catch {}
@@ -1284,22 +1392,20 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
         srcDir,
         item.isMultiDisc ? g.m3uFileName || g.discs?.[0]?.oldFile || '' : g.oldFile
       );
-      const info: Record<string, string> = {};
-      for (const tag of GAMELIST_INFO_TAGS) {
-        if (srcEntry?.fields[tag]) info[tag] = srcEntry.fields[tag];
-      }
       // Ручные правки редактора важнее. / Manual editor edits win.
-      if (g.desc) info.desc = escapeXml(g.desc);
-      if (g.developer) info.developer = escapeXml(g.developer);
-      if (g.publisher) info.publisher = escapeXml(g.publisher);
-      if (g.players) info.players = escapeXml(g.players);
-      if (g.rating) info.rating = escapeXml(g.rating);
-      const prefix = `${item.folderPath}/`;
-      const relInConsole = writtenRelativePath.startsWith(prefix)
-        ? writtenRelativePath.slice(prefix.length)
-        : writtenRelativePath;
+      let info = libraryGameInfo(srcEntry?.fields, g);
+      let gameMedia = media;
+      const relInConsole = pathInConsoleFolder(writtenRelativePath, item.folderPath);
+      // Обновление: чего нет в библиотеке, остаётся как было на флешке.
+      // Update: whatever the library lacks stays as it was on the card.
+      const cardEntry = update?.cardEntries.get(idx);
+      if (cardEntry) {
+        const merged = mergeWithCardEntry(info, media, cardEntry);
+        info = merged.info;
+        gameMedia = merged.media;
+      }
       const list = gamelistByFolder.get(item.folderPath) || [];
-      list.push({ path: relInConsole, name: g.title, media, info });
+      list.push({ path: relInConsole, name: g.title, media: gameMedia, info });
       gamelistByFolder.set(item.folderPath, list);
     };
 
@@ -1309,13 +1415,25 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
     // Медиа конвертируемой игры (задача линии копирования). / A converted game's media (copy-lane task).
     const processMediaOnly = async (idx: number) => {
       const item = conversionPlanRows[idx];
-      if (!itemHasFile(item)) return;
+      const existingRel = refreshIdx.get(idx);
+      if (existingRel === undefined && !itemHasFile(item)) return;
       try {
+        if (existingRel !== undefined) {
+          romDoneByIdx.set(idx, existingRel);
+          laneState.copy.detail = item.game.title;
+        }
         await dirCache.get(item.folderPath);
-        mediaByIdx.set(idx, wantMedia ? await copyGameMedia(item, item.baseWithRegion) : {});
+        mediaByIdx.set(idx, wantMedia ? await copyGameMedia(item, stemForMedia(idx, item), idx) : {});
         await addGamelistIfReady(idx);
+        if (existingRel !== undefined) refreshedCount++;
       } catch (err: any) {
         report.add('error', item.game.title, `media: ${String(err?.message || err)}`);
+      } finally {
+        if (existingRel !== undefined) {
+          doneCount++;
+          laneState.copy.done++;
+          progressLog();
+        }
       }
     };
 
@@ -1386,7 +1504,9 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
           srcFile: File,
           companionTracks: File[],
           cueText: string | undefined,
-          unitSourceExt: string
+          unitSourceExt: string,
+          // Папка исходного рома: там может лежать готовая копия (.aegis-copies). / The source ROM folder: a prepared copy may be there.
+          srcDir?: any
         ): Promise<{ writtenRelPath: string; entryFileName: string; resultStatus: string }> => {
           const writeBytesToDest = async (fileName: string, data: BufferSource | string) => {
             const fh = await destDirHandle.getFileHandle(fileName, { create: true });
@@ -1495,6 +1615,28 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
             item.targetExt === '.bin+.cue'
               ? `${stemWithRegion}.cue`
               : `${stemWithRegion}${item.targetExt}`;
+
+          // 0. Готовая копия из полного вида игры: копируем её вместо конвертации.
+          // 0. A prepared copy made in the full game view: copy it instead of converting.
+          if (item.rule.conversionKind !== 'copy' && item.targetExt !== '.bin+.cue' && srcDir) {
+            const prepared = await findPreparedCopy(srcDir, srcFile.name, item.targetExt);
+            if (prepared) {
+              const outcome = await copyFileToDir(prepared, destDirHandle, singleOutName, {
+                ...copyOpts,
+                onProgress: (p) =>
+                  progressText(
+                    tf('builds.conv.copyingOrig', { i: idx + 1, total: totalItems, file: singleOutName, pct: p })
+                  ),
+              });
+              countCopy([outcome]);
+              onAddLog?.(tf('builds.conv.preparedCopy', { name: singleOutName }));
+              return {
+                writtenRelPath: `${destFolderRelPath}/${singleOutName}`,
+                entryFileName: singleOutName,
+                resultStatus: 'prepared_copy',
+              };
+            }
+          }
 
           // 1. REAL .bin+.cue / .img+.cue / .ccd+.img / .mdf+.mds / .gdi -> .iso
           if (item.rule.actionType === 'optical_bin_cue_to_iso') {
@@ -1821,7 +1963,8 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
                     discFile,
                     disc.companionFiles || [],
                     disc.cueText,
-                    disc.sourceExt || item.sourceExt
+                    disc.sourceExt || item.sourceExt,
+                    disc.parentHandle || item.game.parentHandle
                   );
                 const res = await guarded(runDisc, (discFile.size || 0) / (1024 * 1024));
                 m3uEntries.push(res.entryFileName);
@@ -1875,7 +2018,8 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
                 fileObj,
                 item.game.companionFiles || [],
                 item.game.cueText,
-                item.sourceExt
+                item.sourceExt,
+                item.game.parentHandle
               );
             const res = await guarded(runRom, item.game.sizeMB || (fileObj.size || 0) / (1024 * 1024));
             writtenRelativePath = res.writtenRelPath;
@@ -1917,7 +2061,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
         if (romWritten) {
           romDoneByIdx.set(idx, writtenRelativePath);
           if (lane === 'copy' && (wantMedia || wantGamelist)) {
-            mediaByIdx.set(idx, wantMedia ? await copyGameMedia(item, item.baseWithRegion) : {});
+            mediaByIdx.set(idx, wantMedia ? await copyGameMedia(item, item.baseWithRegion, idx) : {});
           }
           await addGamelistIfReady(idx);
         }
@@ -1965,6 +2109,9 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
     // gamelist.xml per console folder. Written after the copy lane and again at the end (and on stop);
     // other games' entries in the file are kept, ours are replaced.
     let gamelistWrites = 0;
+    // Обновление: записи старых версий ромов убираются из gamelist.xml.
+    // Update: entries of old ROM editions are dropped from gamelist.xml.
+    const dropGamelistPaths = new Map<string, string[]>();
     const flushGamelists = async (final: boolean) => {
       for (const [folder, games] of gamelistByFolder) {
         try {
@@ -1975,7 +2122,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
           } catch {}
           const fh = await dir.getFileHandle('gamelist.xml', { create: true });
           const w = await fh.createWritable();
-          await w.write(buildGamelistXml(games, existing));
+          await w.write(buildGamelistXml(games, existing, dropGamelistPaths.get(folder) || []));
           await w.close();
           gamelistWrites++;
           if (final) onAddLog?.(tf('bx.log.gamelist', { path: `${folder}/gamelist.xml`, count: games.length }));
@@ -1992,7 +2139,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
     const copyBiosStep = async () => {
       if (biosDone) return;
       biosDone = true;
-      if (!copyBiosToBuild || conversionPlanRows.length === 0) return;
+      if (!copyBiosToBuild || update || conversionPlanRows.length === 0) return;
       try {
         const bios = await copyBiosIntoBuild(
           targetRootHandle,
@@ -2017,6 +2164,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
       const copyQueue: CopyTask[] = [
         ...lanes.copy.map((idx) => ({ idx, kind: 'rom' as const })),
         ...(wantMedia || wantGamelist ? lanes.convert.map((idx) => ({ idx, kind: 'media' as const })) : []),
+        ...[...refreshIdx.keys()].map((idx) => ({ idx, kind: 'media' as const })),
       ];
       const copyLane = runPool(
         copyQueue,
@@ -2050,6 +2198,45 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
       await Promise.all([copyLane, convertLane]);
       progressLog.flush();
       const cancelled = isCancelled();
+
+      // Обновление: старая версия рома убирается, только когда новая уже записана.
+      // Update: an old ROM edition is removed only once the new one is written.
+      const removedOldPaths: string[] = [];
+      if (update) {
+        for (const [idx, old] of update.replaced) {
+          const written = romDoneByIdx.get(idx);
+          if (!written || written.toLowerCase() === old.targetPath.toLowerCase()) continue;
+          const target = oldBuildFilesToRemove(old);
+          const segs = target.path.split('/').filter(Boolean);
+          const name = segs.pop();
+          if (!name) continue;
+          // Не удаляем папку, в которую только что записали новую версию.
+          // Do not remove a folder the new edition was just written into.
+          if (target.kind === 'dir' && written.toLowerCase().startsWith(`${target.path.toLowerCase()}/`)) continue;
+          try {
+            const parent = await dirCache.get(segs.join('/'));
+            // Дорожки старого .cue/.gdi тоже убираем. / The old .cue/.gdi tracks go too.
+            if (target.kind === 'file') {
+              const names: string[] = [];
+              for await (const e of parent.values()) if (e.kind === 'file') names.push(String(e.name));
+              for (const extra of companionFilesToRemove(name, names)) {
+                if (written.toLowerCase().endsWith(`/${extra.toLowerCase()}`)) continue;
+                try {
+                  await parent.removeEntry(extra);
+                } catch {}
+              }
+            }
+            await parent.removeEntry(name, target.kind === 'dir' ? { recursive: true } : undefined);
+            removedOldPaths.push(old.targetPath);
+            const list = dropGamelistPaths.get(old.folderPath) || [];
+            list.push(pathInConsoleFolder(old.targetPath, old.folderPath));
+            dropGamelistPaths.set(old.folderPath, list);
+            onAddLog?.(tf('bu.log.removedOld', { path: target.path }));
+          } catch (err) {
+            onAddLog?.(tf('bu.log.removeOldErr', { path: target.path, err: String(err) }));
+          }
+        }
+      }
 
       await flushGamelists(true);
       if (wantMedia) {
@@ -2113,7 +2300,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
 
         const pmReadmeLines: string[] = [
           '==================================================================',
-          `AegisROM v0.6.4 (Beta) — PortMaster (${selectedProfile.shortName})`,
+          `AegisROM v0.7.1 (Beta) — PortMaster (${selectedProfile.shortName})`,
           '==================================================================',
           consoleLaunchNote,
           '',
@@ -2231,7 +2418,44 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
         discCount: m.discCount,
         m3uFileName: m.m3uFileName,
       }));
-      await persistCurrentBuildRecord(targetRootHandle.name, savedItems);
+      if (update) {
+        // Обновлённые игры встают на свои места, новые добавляются в конец.
+        // Updated games take their old places, new ones are appended.
+        const replacedItems = new Map<number, SavedBuildItem>();
+        const addedItems: SavedBuildItem[] = [];
+        manifestItems.forEach((m, k) => {
+          const idx = exportedManifestItems.indexOf(m);
+          const saved = savedItems[k];
+          const old = update.replaced.get(idx);
+          const oldIndex = update.itemIndex.get(idx);
+          if (oldIndex !== undefined && old && romDoneByIdx.has(idx)) replacedItems.set(oldIndex, saved);
+          else if (oldIndex === undefined && romDoneByIdx.has(idx)) addedItems.push(saved);
+        });
+        const items = mergeBuildItems(update.build.items, replacedItems, addedItems);
+        const now = new Date().toISOString();
+        const record: SavedBuildRecord = {
+          ...update.build,
+          exportFolderName: targetRootHandle.name,
+          updatedAt: now,
+          lastSyncedAt: now,
+          items,
+          knownLibraryIds: knownIdsForBuild(buildConsoles({ items }), allEnrichedGames),
+        };
+        const nextList = savedBuilds.map((b) => (b.id === record.id ? record : b));
+        setSavedBuilds(nextList);
+        setSavedBuilds(await syncSavedBuildsWithServer(nextList));
+        onAddLog?.(
+          tf('bu.log.done', {
+            name: record.name,
+            added: addedItems.length,
+            replaced: replacedItems.size,
+            refreshed: refreshedCount,
+            removed: removedOldPaths.length,
+          })
+        );
+      } else {
+        await persistCurrentBuildRecord(targetRootHandle.name, savedItems);
+      }
 
       if (!cancelled) await copyBiosStep();
 
@@ -2259,13 +2483,28 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
         if (report.lines.length > 0) onAddLog?.(tf('bq.log.report', { file: BUILD_REPORT_FILE, count: report.lines.length }));
       } catch {}
 
+      // Обновление: в манифесте остаются все игры сборки, а не только обновлённые.
+      // Update: the manifest keeps all of the build's games, not only the updated ones.
+      let allManifestItems: any[] = manifestItems;
+      if (update) {
+        let existing: any[] = [];
+        try {
+          const prev = JSON.parse(
+            await (await (await targetRootHandle.getFileHandle('aegisrom_build_manifest.json')).getFile()).text()
+          );
+          if (Array.isArray(prev?.items)) existing = prev.items;
+        } catch {}
+        allManifestItems = mergeManifestItems(existing, manifestItems, removedOldPaths);
+      }
+
       // Write build manifest into root of chosen export folder
       const manifestJson = JSON.stringify(
         {
           buildName: customBuildName,
           targetSystem: selectedProfile.name,
           exportedAt: new Date().toISOString(),
-          totalGames: totalItems,
+          totalGames: update ? allManifestItems.length : totalItems,
+          updatedFromLibrary: update ? true : undefined,
           realConvertedCount,
           realCopiedCount,
           portMasterDeployedCount,
@@ -2275,7 +2514,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
           errorCount,
           timeoutCount,
           stoppedByUser: cancelled,
-          items: manifestItems,
+          items: allManifestItems,
         },
         null,
         2
@@ -2344,7 +2583,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
       '@echo off',
       'chcp 65001 >nul',
       'echo ============================================================================',
-      'echo  AegisROM v0.6.4 (Beta) - Real Build Converter & Folder Hierarchy Export',
+      'echo  AegisROM v0.7.1 (Beta) - Real Build Converter & Folder Hierarchy Export',
       `echo  Build: ${customBuildName} (${conversionPlanRows.length})`,
       `echo  Target: ${selectedProfile.name}`,
       'echo  NOTE: Never performs fake extension renaming!',
@@ -3597,7 +3836,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
           ) : (
             <div className="space-y-3">
               {savedBuilds.map((build) => {
-                const pendingDiffs = computeBuildSyncDiff(build, allEnrichedGames);
+                const pendingCount = buildUpdateHints.get(build.id) || 0;
                 return (
                   <div
                     key={build.id}
@@ -3612,9 +3851,9 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
                           <span className="px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 font-bold text-[10px]">
                             {t(`profile.${build.targetProfileId}.short`, build.targetProfileName)}
                           </span>
-                          {pendingDiffs.length > 0 ? (
+                          {pendingCount > 0 ? (
                             <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-900 dark:text-amber-300 font-bold text-[10px]">
-                              {tf('builds.saved.updatesBadge', { count: pendingDiffs.length })}
+                              {tf('builds.saved.updatesBadge', { count: pendingCount })}
                             </span>
                           ) : (
                             <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 font-bold text-[10px]">
@@ -3656,17 +3895,19 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
 
                         <button
                           type="button"
-                          onClick={() => setSyncModalBuild(build)}
+                          onClick={() => setUpdateModalBuild(build)}
+                          disabled={exportRunning}
+                          title={t('bu.openTip')}
                           className={`px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer ${
-                            pendingDiffs.length > 0
+                            pendingCount > 0
                               ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 shadow-2xs'
                               : 'bg-emerald-600 text-white'
                           }`}
                         >
                           <GitCompare className="w-3.5 h-3.5" />
                           <span>
-                            {t('builds.saved.syncWithLibBtn')}
-                            {pendingDiffs.length > 0 ? ` (${pendingDiffs.length})` : ''}
+                            {t('bu.openBtn')}
+                            {pendingCount > 0 ? ` (${pendingCount})` : ''}
                           </span>
                         </button>
 
@@ -3715,16 +3956,20 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
         onClose={() => setViewBuildId(null)}
       />
 
-      {/* Build Sync Discrepancy Modal */}
-      <SyncDiffModal
-        isOpen={Boolean(syncModalBuild)}
-        mode="build_sync"
-        onClose={() => setSyncModalBuild(null)}
-        currentLibraryRows={allEnrichedGames}
-        targetBuild={syncModalBuild}
-        onExecuteBuildSync={handleExecuteBuildSync}
-        onAddLog={onAddLog}
-      />
+      {/* Обновление записанной сборки из библиотеки / Updating a written build from the library */}
+      {updateModalBuild && (
+        <BuildUpdateModal
+          build={updateModalBuild}
+          profileName={t(`profile.${updateModalBuild.targetProfileId}.short`, updateModalBuild.targetProfileName)}
+          onScan={(root, onProgress) => scanBuildForUpdate(updateModalBuild, root, onProgress)}
+          onApply={(root, entries) => {
+            const b = updateModalBuild;
+            setUpdateModalBuild(null);
+            void applyBuildUpdate(b, root, entries);
+          }}
+          onClose={() => setUpdateModalBuild(null)}
+        />
+      )}
 
       <WifiTransferModal
         isOpen={wifiOpen}

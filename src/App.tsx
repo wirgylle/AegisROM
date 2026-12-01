@@ -7,7 +7,31 @@ import {
   type AppSettings,
   type LibraryViewMode,
 } from './utils/appSettings';
+import {
+  bufferActionKind,
+  countLibraryMatches,
+  indexLibraryMatches,
+  isSameRomContent,
+  libraryMatchKey,
+  resolveExistingPolicy,
+  summarizeBufferActions,
+  uniqueSiblingName,
+  type BufferExistingPolicy,
+} from './utils/bufferConflicts';
 import { mergeSessionRowIntoDbRow } from './utils/sessionRowMerge';
+import {
+  AEGIS_ROOT_HANDLE_KEY,
+  getActiveStorageLayout,
+  isLayoutServiceDirName,
+  layoutDir,
+  libraryDbDirFor,
+  mediaHomeFor,
+  openStorageLayout,
+  pickerStartIn,
+  scanRootFor,
+  setActiveStorageLayout,
+  subscribeStorageLayout,
+} from './utils/storageLayout';
 import {
   FolderOpen,
   Download,
@@ -55,6 +79,17 @@ import {
   type ScrapeReport,
 } from './utils/scrapeReport';
 import { computeCRC32Hex } from './utils/crc32';
+import { isBiosDirName, isInBiosDir, isKnownBiosFile } from './utils/biosFilter';
+import {
+  applyServiceCarry,
+  carryRomMedia,
+  fileAlreadyPlaced,
+  planServiceCarry,
+  SERVICE_KINDS,
+  type ServiceKind,
+  type ServicePlanItem,
+} from './utils/setupCarry';
+import { groupByDirHandle } from './utils/dirGroups';
 import { romanToArabicInKey } from './utils/titleAliases';
 import {
   LEADING_NUM_REGEX,
@@ -75,6 +110,7 @@ import {
   fetchLibretroDats,
   lookupTitlesByHash,
   systemsWithoutDat,
+  syncDatsWithLayout,
   type DatMatch,
 } from './utils/datHashLookup';
 import {
@@ -115,7 +151,7 @@ import {
   MEDIA_CONTAINER_DIRS,
   renameRomMediaInContainers,
 } from './utils/skraperMedia';
-import { isNonCoverMediaFile, listGameMediaInDir } from './utils/gameMediaKinds';
+import { isNonCoverMediaFile, listGameMediaInDir, type GameMediaKind } from './utils/gameMediaKinds';
 import type { GameMediaItem } from './components/GameMediaGallery';
 import {
   findGamelistEntry,
@@ -223,10 +259,32 @@ import {
 import { computeRomCrc } from './utils/patchRunner';
 import { isPatchFileName, readPatchInfo } from './utils/romPatcher';
 import { runRomCheck, type ChdVerifyAnswer, type NamedBlob, type RomCheckAction, type RomCheckReport, type RomCheckTarget } from './utils/romCheck';
-import { nativePathOf, isNativeFsEnabled } from './utils/nativeFs';
+import { nativePathOf, nativeReadUrl, isNativeFsEnabled } from './utils/nativeFs';
+import {
+  COPIES_DIR,
+  companionNewName,
+  extOf,
+  listPreparedCopies,
+  mediaTargetFor,
+  removePreparedCopy,
+  removeRelFile,
+  renamePreparedCopies,
+  renameRomInDir,
+  sanitizeFileStem,
+  stemOf,
+  writeMediaFile,
+  type PreparedCopy,
+  type RomActionResult,
+  type RomActionsApi,
+  type RomMediaAddResult,
+  type RomMediaFile,
+  type RomRowActionResult,
+} from './utils/romActions';
+import { describeFormatConversion } from './utils/buildsAndConverterEngine';
+import { makeCartridgeCopy } from './utils/romCopyTargets';
 import { filesToDelete, planFixes, runFix, type FixOutcome } from './utils/romCheckActions';
 import { locateRomFile, nativeDirPath, type LocatedRom } from './utils/romLocate';
-import { loadBiosScanCache } from './utils/biosScan';
+import { BIOS_HANDLE_KEY, loadBiosScanCache } from './utils/biosScan';
 import { buildBiosReport } from './utils/biosCheck';
 import { BIOS_GUIDE } from './data/bios/biosGuide';
 import { carryRomSaves, countSavesForRom, looksLikeSaveFile, romStem } from './utils/saveFiles';
@@ -1408,12 +1466,21 @@ function tokenizeNormalized(title: string): string[] {
     .filter((w) => w.length > 1 && !NOISE_WORDS.has(w));
 }
 
-function areTitlesSameGame(titleA: string, titleB: string, keyA: string, keyB: string): boolean {
+// Одна и та же игра: тот же ключ, то же название или ≥ 85 % общих слов (слова посчитаны заранее).
+// Same game: same key, same title or ≥ 85 % shared words (words precomputed).
+function areTitleSetsSameGame(
+  lowA: string,
+  lowB: string,
+  keyA: string,
+  keyB: string,
+  toksA: Set<string>,
+  toksB: Set<string>
+): boolean {
   if (keyA === keyB) return true;
-  if (titleA.trim().toLowerCase() === titleB.trim().toLowerCase()) return true;
-  const toksA = new Set(tokenizeNormalized(titleA));
-  const toksB = new Set(tokenizeNormalized(titleB));
+  if (lowA === lowB) return true;
   if (toksA.size < 2 || toksB.size < 2) return false;
+  // Доля общих слов ≥ 0.85 невозможна, если размеры сильно разные. / Jaccard ≥ 0.85 needs similar sizes.
+  if (Math.min(toksA.size, toksB.size) < 0.85 * Math.max(toksA.size, toksB.size)) return false;
   let common = 0;
   for (const t of toksA) {
     if (toksB.has(t)) common++;
@@ -1595,6 +1662,10 @@ function deduplicateAcrossSubfolders(
   }
 
   for (const list of winnersByConsole.values()) {
+    // Слова названий считаем один раз на ром, а не на каждую пару (на 13 тыс. ромов это минуты).
+    // Title words are computed once per ROM, not per pair (minutes on 13k ROMs).
+    const lowTitles = list.map((x) => x.cleanTitle.trim().toLowerCase());
+    const tokenSets = list.map((x) => new Set(tokenizeNormalized(x.cleanTitle)));
     for (let a = 0; a < list.length; a++) {
       const itemA = list[a];
       if (itemA.status !== 'verified') continue;
@@ -1604,11 +1675,13 @@ function deduplicateAcrossSubfolders(
         // Different discs of the same multi-disc game (e.g. Disc 1 vs Disc 2) must NEVER be deduplicated against each other
         if ((itemA.discNumber || 0) !== (itemB.discNumber || 0)) continue;
         if (
-          areTitlesSameGame(
-            itemA.cleanTitle,
-            itemB.cleanTitle,
+          areTitleSetsSameGame(
+            lowTitles[a],
+            lowTitles[b],
             itemA.comparisonKey,
-            itemB.comparisonKey
+            itemB.comparisonKey,
+            tokenSets[a],
+            tokenSets[b]
           )
         ) {
           if (scoreRomCandidate(itemB, priorityList) > scoreRomCandidate(itemA, priorityList)) {
@@ -1858,8 +1931,16 @@ export function App() {
   const [combineAddToLibrary, setCombineAddToLibrary] = useState<boolean>(
     () => loadAppSettings().combineAddToLibrary
   );
+  // Ром из буфера уже есть в библиотеке: общее решение и решения по строкам.
+  // A buffer ROM is already in the library: the global choice and per-row choices.
+  const [combineExistingPolicy, setCombineExistingPolicy] = useState<BufferExistingPolicy>(
+    () => loadAppSettings().combineExistingPolicy
+  );
+  const [bufferPolicyOverrides, setBufferPolicyOverrides] = useState<Record<string, BufferExistingPolicy>>({});
 
   const stopRequestedRef = useRef<boolean>(false);
+  // Сколько файлов BIOS сканер пропустил (не игры). / How many BIOS files the scan skipped (not games).
+  const biosSkippedRef = useRef(0);
   // Системы, для которых в libretro-database нет DAT (не спрашиваем повторно в этой сессии).
   // Systems without a DAT in libretro-database (not asked again this session).
   const libretroDatUnsupportedRef = useRef<Set<string>>(new Set());
@@ -1954,6 +2035,7 @@ export function App() {
         setCombineSortFolders(s.combineSortFolders);
         setCombineDedup1G1R(s.combineDedup1G1R);
         setCombineAddToLibrary(s.combineAddToLibrary);
+        setCombineExistingPolicy(s.combineExistingPolicy);
         setSdFirmwareId(s.sdFirmwareId);
       }),
     []
@@ -2077,6 +2159,23 @@ export function App() {
   const restoreInFlightRef = useRef(false);
 
   const applyGrantedHandle = (rec: StoredDirHandleRecord) => {
+    if (rec.key === AEGIS_ROOT_HANDLE_KEY) {
+      // Единая папка: включается, только если выбрана в настройках. / Single folder: only when chosen in Settings.
+      if (loadAppSettings().storageMode === 'unified' && getActiveStorageLayout()?.root !== rec.handle) {
+        void openStorageLayout(rec.handle).then((layout) => {
+          if (!layout) return;
+          // Восстановление при запуске: выбранные вручную папки не перезаписываем.
+          // Restore on start: folders picked by hand are not overwritten.
+          layoutRestoringRef.current = true;
+          try {
+            setActiveStorageLayout(layout);
+          } finally {
+            layoutRestoringRef.current = false;
+          }
+        });
+      }
+      return;
+    }
     if (rec.key === 'library_root') {
       setLibraryDirHandle(rec.handle);
       setRootDirHandle((prev: any) => prev || rec.handle);
@@ -2100,7 +2199,7 @@ export function App() {
   };
 
   // Library first: it is the folder covers and videos are read from.
-  const HANDLE_PRIORITY = ['library_root', 'scan_root', 'sort_target', 'combine_target', 'sd_target', 'buffer_source'];
+  const HANDLE_PRIORITY = [AEGIS_ROOT_HANDLE_KEY, 'library_root', 'scan_root', 'sort_target', 'combine_target', 'sd_target', 'buffer_source'];
   const sortHandleRecords = (records: StoredDirHandleRecord[]) =>
     [...records].sort((a, b) => {
       const ia = HANDLE_PRIORITY.indexOf(a.key);
@@ -2143,7 +2242,7 @@ export function App() {
         applyGrantedHandle(rec);
         grantedHandles.push(rec.handle);
         grantedNames.push(rec.folderName);
-        if (rec.key === 'library_root' || rec.key === 'scan_root') mediaRootGranted = true;
+        if (rec.key === 'library_root' || rec.key === 'scan_root' || rec.key === AEGIS_ROOT_HANDLE_KEY) mediaRootGranted = true;
       } else if (perm === 'prompt') {
         stillPrompt.push({ key: rec.key, folderName: rec.folderName });
       }
@@ -2168,6 +2267,52 @@ export function App() {
       mounted = false;
     };
   }, []);
+
+  // ==========================================================================
+  // Единая папка (utils/storageLayout.ts) / single-folder storage mode
+  // ==========================================================================
+  const layoutRestoringRef = useRef(false);
+  useEffect(
+    () =>
+      subscribeStorageLayout(() => {
+        const layout = getActiveStorageLayout();
+        if (!layout) {
+          addLog(t('storage.offLog'));
+          return;
+        }
+        const restoring = layoutRestoringRef.current;
+        const roms = layout.dirs.roms;
+        const rootName = layout.root.name;
+        addLog(tf('storage.activatedLog', { name: rootName }));
+        void (async () => {
+          // Ромы, библиотека, сортировка и комбайн смотрят в roms/. При восстановлении — только если пусто.
+          // ROMs, library, sorting and combine point at roms/. On restore only where nothing is saved.
+          const keys = ['library_root', 'scan_root', 'sort_target', 'combine_target'];
+          for (const key of keys) {
+            if (restoring && (await loadDirectoryHandleRecord(key))) continue;
+            await saveDirectoryHandle(key, roms, roms.name);
+            applyGrantedHandle({ key, folderName: roms.name, handle: roms, updatedAt: new Date().toISOString() });
+          }
+          setPendingRestoreHandles((prev) => prev.filter((h) => !keys.includes(h.key)));
+          if (!restoring) {
+            setLibraryDirHandle(roms);
+            setRootDirHandle(roms);
+            setSelectedFolderName(roms.name);
+          }
+          // BIOS: папка bios/, если своя ещё не выбрана. / BIOS: bios/ unless one is already chosen.
+          if (layout.dirs.bios && !(await loadDirectoryHandleRecord(BIOS_HANDLE_KEY))) {
+            await saveDirectoryHandle(BIOS_HANDLE_KEY, layout.dirs.bios, layout.dirs.bios.name);
+          }
+          setMediaAccessVersion((v) => v + 1);
+          // Хеши: data/ ↔ папка DAT приложения. / Hashes: data/ ↔ the app DAT folder.
+          try {
+            const res = await syncDatsWithLayout();
+            if (res.imported > 0) addLog(tf('storage.datSyncLog', { count: res.imported }));
+          } catch {}
+        })();
+      }),
+    []
+  );
 
   const handleRestoreSavedFolderPermissions = async () => {
     if (restoreInFlightRef.current) return;
@@ -2384,7 +2529,7 @@ export function App() {
 
     if (activeHandle) {
       try {
-        const mediaIdx = await collectLocalMediaFromHandle(activeHandle);
+        const mediaIdx = await collectLocalMediaFromHandle(activeHandle, 5, [layoutDir('media')]);
         const CHUNK_SIZE = 350;
         for (let i = 0; i < afterNative.length; i++) {
           const r = afterNative[i];
@@ -3048,6 +3193,17 @@ export function App() {
     }
     const headerlessCrc32 = skip > 0 ? computeCRC32Hex(bytes, skip) : crc32;
 
+    // Файл BIOS (по базе хешей libretro или в папке BIOS) — не игра, в базу не пишем.
+    // A BIOS file (libretro hash database or a BIOS folder) is not a game: not added to the database.
+    if (
+      !isPairedOpticalSet &&
+      (isInBiosDir(relativePath) ||
+        (payloadFile.size <= hashLimit && isKnownBiosFile(file.name, file.size, crc32)))
+    ) {
+      biosSkippedRef.current += 1;
+      return null;
+    }
+
     const consoleCode = detectConsoleFromPathAndExt(relativePath, payloadExt);
     const meta = CONSOLE_CATALOG[consoleCode] || CONSOLE_CATALOG.nes;
     const localizedGenShort =
@@ -3470,7 +3626,10 @@ export function App() {
     const win = window as any;
     if (typeof win.showDirectoryPicker === 'function') {
       try {
-        const dirHandle = await win.showDirectoryPicker({ mode: 'readwrite' });
+        const pickedHandle = await win.showDirectoryPicker({ mode: 'readwrite' });
+        // Корень единой папки → её roms/. / The single-folder root → its roms/.
+        const dirHandle = await scanRootFor(pickedHandle);
+        if (dirHandle !== pickedHandle) addLog(tf('storage.redirectLog', { name: pickedHandle.name }));
         await saveDirectoryHandle('library_root', dirHandle, dirHandle.name);
         await saveDirectoryHandle('scan_root', dirHandle, dirHandle.name);
         setPendingRestoreHandles((prev) =>
@@ -3484,12 +3643,15 @@ export function App() {
         setMediaAccessVersion((v) => v + 1);
 
         // Создаем стандартную структуру папок Библиотеки AegisROM v0.5 (roms, images, marquees, videos, xml)
-        try {
-          await dirHandle.getDirectoryHandle('roms', { create: true });
-          await dirHandle.getDirectoryHandle('images', { create: true });
-          await dirHandle.getDirectoryHandle('marquees', { create: true });
-          await dirHandle.getDirectoryHandle('videos', { create: true });
-        } catch {}
+        // В единой папке структура уже есть (roms, media…). / The single folder already has its structure.
+        if (!getActiveStorageLayout()) {
+          try {
+            await dirHandle.getDirectoryHandle('roms', { create: true });
+            await dirHandle.getDirectoryHandle('images', { create: true });
+            await dirHandle.getDirectoryHandle('marquees', { create: true });
+            await dirHandle.getDirectoryHandle('videos', { create: true });
+          } catch {}
+        }
 
         const newLibPath = tf('app.lib.pathBadge', { name: dirHandle.name });
         const nextDb: PersistentDbState = {
@@ -3500,7 +3662,7 @@ export function App() {
         };
 
         try {
-          const dbFh = await dirHandle.getFileHandle('aegisrom_db.json');
+          const dbFh = await libraryDbDirFor(dirHandle).getFileHandle('aegisrom_db.json');
           const dbFile = await dbFh.getFile();
           const parsed = JSON.parse(await dbFile.text());
           if (parsed && Array.isArray(parsed.records) && parsed.records.length > 0) {
@@ -3514,7 +3676,7 @@ export function App() {
           }
         } catch {
           try {
-            const dbFh = await dirHandle.getFileHandle('aegisrom_db.json', { create: true });
+            const dbFh = await libraryDbDirFor(dirHandle).getFileHandle('aegisrom_db.json', { create: true });
             const w = await dbFh.createWritable();
             await w.write(JSON.stringify(nextDb, null, 2));
             await w.close();
@@ -3718,7 +3880,7 @@ export function App() {
 
     if (activeHandle) {
       try {
-        const dbFh = await activeHandle.getFileHandle('aegisrom_db.json', { create: true });
+        const dbFh = await libraryDbDirFor(activeHandle).getFileHandle('aegisrom_db.json', { create: true });
         const dbW = await dbFh.createWritable();
         await dbW.write(jsonContent);
         await dbW.close();
@@ -3800,7 +3962,7 @@ export function App() {
     const win = window as any;
     if (typeof win.showDirectoryPicker === 'function') {
       try {
-        const dirHandle = await win.showDirectoryPicker({ mode: 'readwrite' });
+        const dirHandle = await scanRootFor(await win.showDirectoryPicker({ mode: 'readwrite' }));
         await saveDirectoryHandle('scan_root', dirHandle, dirHandle.name);
         setPendingRestoreHandles((prev) => prev.filter((h) => h.key !== 'scan_root'));
         if (mode === 'replace' || !rootDirHandle) {
@@ -3852,6 +4014,7 @@ export function App() {
             if (entry.name.startsWith('.')) continue;
             const lower = entry.name.toLowerCase();
             if (entry.kind === 'directory') {
+              if (isBiosDirName(entry.name)) continue;
               if (
                 [
                   'images',
@@ -3945,10 +4108,13 @@ export function App() {
   };
 
   const scanDirectoryHandleRecursively = async (
-    rootHandle: any,
+    pickedRootHandle: any,
     mode: 'append' | 'replace' = scanModeRef.current
   ) => {
     stopRequestedRef.current = false;
+    // Единая папка: скан идёт по roms/, медиа читается из media/. / Single folder: scan roms/, read media from media/.
+    const rootHandle = await scanRootFor(pickedRootHandle);
+    const scanLayout = getActiveStorageLayout();
     if (mode === 'replace') {
       // Полный скан заменяет ромы, взятые из базы. / A full scan replaces ROMs taken from the database.
       sessionSourceRef.current = null;
@@ -3981,6 +4147,9 @@ export function App() {
 
     const rootFolderTitle = rootHandle.name.toLowerCase();
     const prefixStart = CONSOLE_CATALOG[rootFolderTitle] ? rootHandle.name : '';
+    // Пропущенные папки BIOS (для журнала). / Skipped BIOS folders (for the log).
+    const biosDirsSkipped: string[] = [];
+    biosSkippedRef.current = 0;
 
     // relPath — путь папки медиа от папки скана (для мануалов). / relPath: the media folder path from the scan folder.
     async function walkMediaFolderHandle(mediaDirHandle: any, relPath: string) {
@@ -4014,6 +4183,15 @@ export function App() {
         if (entry.name.startsWith('.')) continue;
         const lowerName = entry.name.toLowerCase();
         if (entry.kind === 'directory') {
+          // Папка BIOS (в том числе bios/ рядом с roms/) — не игры, не заходим.
+          // A BIOS folder (including bios/ next to roms/) holds no games: not walked.
+          if (isBiosDirName(entry.name)) {
+            biosDirsSkipped.push(prefix ? `${prefix}/${entry.name}` : entry.name);
+            continue;
+          }
+          // Единая папка: bios, media, base и другие служебные папки как игры не сканируются.
+          // Single folder: bios, media, base and other service folders are not scanned as games.
+          if (scanLayout && !prefix && isLayoutServiceDirName(lowerName)) continue;
           const mediaRel = prefix ? `${prefix}/${entry.name}` : entry.name;
           // Skraper: <консоль>/media/images, media/videos, media/manuals… — обходим каждую подпапку.
           // Skraper: <console>/media/images, media/videos, media/manuals… — walk every subfolder.
@@ -4097,11 +4275,36 @@ export function App() {
       }
     }
 
+    // media/ единой папки повторяет дерево roms/: обходим всё. / media/ mirrors roms/: walk all of it.
+    async function walkLayoutMedia(dirHandle: any, relPath: string, depth: number) {
+      if (stopRequestedRef.current || depth > 6) return;
+      await walkMediaFolderHandle(dirHandle, relPath);
+      try {
+        for await (const sub of dirHandle.values()) {
+          if (stopRequestedRef.current) break;
+          if (sub.kind === 'directory' && !sub.name.startsWith('.')) {
+            await walkLayoutMedia(sub, relPath ? `${relPath}/${sub.name}` : sub.name, depth + 1);
+          }
+        }
+      } catch {}
+    }
+
     try {
       await walkHandle(rootHandle, prefixStart);
+      if (scanLayout?.dirs.media && (await isSameDirHandle(rootHandle, scanLayout.dirs.roms))) {
+        await walkLayoutMedia(scanLayout.dirs.media, '', 0);
+      }
       if (stopRequestedRef.current) {
         addLog(t('app.scan.stoppedLog'));
         return;
+      }
+      if (biosDirsSkipped.length > 0) {
+        addLog(
+          tf('app.scan.biosDirsSkippedLog', {
+            count: biosDirsSkipped.length,
+            dirs: biosDirsSkipped.slice(0, 5).join(', ') + (biosDirsSkipped.length > 5 ? ', …' : ''),
+          })
+        );
       }
 
       const pairedDiscovered = await pairDiscCueAndTrackFiles(discovered);
@@ -4154,6 +4357,9 @@ export function App() {
       }
 
       await linkScannedPatches(inspected, discoveredPatches, payloadFilesByRel(pairedDiscovered));
+      if (biosSkippedRef.current > 0) {
+        addLog(tf('app.scan.biosFilesSkippedLog', { count: biosSkippedRef.current }));
+      }
 
       // Сохранения рядом с ромами: число видов у каждой игры и итог в журнал.
       // Saves next to ROMs: how many kinds each game has, plus a log summary.
@@ -4323,6 +4529,7 @@ export function App() {
 
     const rawDiscovered: DiscoveredScanEntry[] = [];
     const fallbackPatches: Array<{ file: File; relPath: string }> = [];
+    biosSkippedRef.current = 0;
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       const dot = f.name.lastIndexOf('.');
@@ -4335,6 +4542,7 @@ export function App() {
       }
       if (!EXT_TO_DEFAULT_CONSOLE[ext] && !isPortScript) continue;
       const lowerRel = rel.toLowerCase();
+      if (isInBiosDir(rel)) continue;
       if (
         lowerRel.includes('/_duplicates_1g1r/') ||
         lowerRel.includes('/_baddumps_junk/') ||
@@ -4387,6 +4595,9 @@ export function App() {
     }
 
     await linkScannedPatches(inspected, fallbackPatches, payloadFilesByRel(pairedDiscovered));
+    if (biosSkippedRef.current > 0) {
+      addLog(tf('app.scan.biosFilesSkippedLog', { count: biosSkippedRef.current }));
+    }
 
     const deduplicatedIncoming = deduplicateAcrossSubfolders(
       inspected,
@@ -4573,8 +4784,10 @@ export function App() {
             // Сохранения (.srm, .sav, .state…) и их история едут за ромом (utils/saveFiles.ts).
             // Saves (.srm, .sav, .state…) and their history follow the ROM (utils/saveFiles.ts).
             await carryRomSaves(r.parentHandle, r.parentHandle, oldBaseNoExt, safeBase);
+            // Единая папка: медиа лежит в media/<путь папки рома>. / Single folder: media lives in media/<ROM folder path>.
+            const romMediaHome = await mediaHomeFor(r.parentHandle);
             // Версии медиа (.aegis-media) тоже. / Media versions (.aegis-media) too.
-            await carryMediaVersions(r.parentHandle, r.parentHandle, oldBaseNoExt, safeBase).catch(() => false);
+            await carryMediaVersions(romMediaHome, romMediaHome, oldBaseNoExt, safeBase).catch(() => false);
 
             // В заводском XML R36S обложки, -marquee.png и -thumb.png лежат внутри папки images/!
             const mediaPairs: Array<{ folder: string; suffixes: string[] }> = [
@@ -4596,7 +4809,7 @@ export function App() {
 
             for (const mp of mediaPairs) {
               try {
-                const mDir = await r.parentHandle.getDirectoryHandle(mp.folder);
+                const mDir = await romMediaHome.getDirectoryHandle(mp.folder);
                 for (const sfx of mp.suffixes) {
                   try {
                     const oldMediaHandle = await mDir.getFileHandle(`${oldBaseNoExt}${sfx}`);
@@ -4614,7 +4827,7 @@ export function App() {
               } catch {}
             }
             // Медиа и мануалы Skraper в media/* тоже едут за ромом. / Skraper media and manuals in media/* follow the ROM.
-            await renameRomMediaInContainers(r.parentHandle, oldBaseNoExt, safeBase);
+            await renameRomMediaInContainers(romMediaHome, oldBaseNoExt, safeBase);
           } catch {}
         }
 
@@ -4642,16 +4855,12 @@ export function App() {
       setRoms(reDeduplicated);
 
       if (rootDirHandle && renamedCount > 0 && !stopRequestedRef.current) {
-        const byConsoleHandle = new Map<any, ScannedRomFile[]>();
-        for (const r of reDeduplicated) {
-          if (r.status !== 'verified') continue;
-          const h = r.targetDirHandle || r.parentHandle;
-          if (!h) continue;
-          const arr = byConsoleHandle.get(h) || [];
-          arr.push(r);
-          byConsoleHandle.set(h, arr);
-        }
-        for (const [cHandle, cRoms] of byConsoleHandle.entries()) {
+        // Группы по папке на диске (utils/dirGroups.ts). / Groups per folder on disk.
+        const consoleGroups = await groupByDirHandle(
+          reDeduplicated.filter((r) => r.status === 'verified'),
+          (r) => r.targetDirHandle || r.parentHandle
+        );
+        for (const [cHandle, cRoms] of consoleGroups) {
           await writeGamelistXmlToHandle(cHandle, cRoms);
         }
       }
@@ -5666,11 +5875,19 @@ export function App() {
     return false;
   };
 
+  // Повторный запуск мастера: файл с тем же именем и размером уже на месте — не копируем заново.
+  // Setup wizard re-run: a file with the same name and size is already in place, no second copy.
+  const resumeSkipPlacedRef = useRef(false);
+  const resumeSkippedRef = useRef(0);
   const streamWriteFileToDir = async (
     file: File,
     destDirHandle: any,
     newFileName: string
   ) => {
+    if (resumeSkipPlacedRef.current && (await fileAlreadyPlaced(destDirHandle, newFileName, file.size))) {
+      resumeSkippedRef.current++;
+      return;
+    }
     const newFh = await destDirHandle.getFileHandle(newFileName, { create: true });
     const writable = await newFh.createWritable();
     if (typeof file.stream === 'function') {
@@ -5972,7 +6189,12 @@ export function App() {
     // Сохранения и их история: копия в историю, при конфликте остаётся более новое.
     // Saves and their history: copied into history first; on conflict the newer one stays current.
     try {
-      await carryMediaVersions(srcConsoleDir, destConsoleDir, oldBaseNoExt, newBaseNoExt).catch(() => false);
+      await carryMediaVersions(
+        await mediaHomeFor(srcConsoleDir),
+        await mediaHomeFor(destConsoleDir, { create: true }),
+        oldBaseNoExt,
+        newBaseNoExt
+      ).catch(() => false);
       const moved = await carryRomSaves(srcConsoleDir, destConsoleDir, oldBaseNoExt, newBaseNoExt);
       if (moved.moved > 0) {
         addLog(
@@ -5994,13 +6216,16 @@ export function App() {
       { folder: 'videos', suffixes: ['-video.mp4', '.mp4'] },
     ];
 
+    // Единая папка: медиа переезжает внутри media/, ромы — внутри roms/. / Single folder: media moves inside media/.
+    const srcMediaHome = await mediaHomeFor(srcConsoleDir);
+    const destMediaHome = await mediaHomeFor(destConsoleDir, { create: true });
     for (const mp of mediaPairs) {
       try {
-        const srcMedia = await srcConsoleDir.getDirectoryHandle(mp.folder);
+        const srcMedia = await srcMediaHome.getDirectoryHandle(mp.folder);
         const destMedia =
-          (await isSameDirHandle(srcConsoleDir, destConsoleDir))
+          (await isSameDirHandle(srcMediaHome, destMediaHome))
             ? srcMedia
-            : await destConsoleDir.getDirectoryHandle(mp.folder, { create: true });
+            : await destMediaHome.getDirectoryHandle(mp.folder, { create: true });
         for (const sfx of mp.suffixes) {
           const oldName = `${oldBaseNoExt}${sfx}`;
           const newName = `${newBaseNoExt}${sfx}`;
@@ -6072,9 +6297,11 @@ export function App() {
         if (hit) return hit;
         const resolved = await resolveConsoleTargetDirHandle(activeRoot, r);
         try {
-          await resolved.dirHandle.getDirectoryHandle('images', { create: true });
-          await resolved.dirHandle.getDirectoryHandle('marquees', { create: true });
-          await resolved.dirHandle.getDirectoryHandle('videos', { create: true });
+          // Папки медиа: рядом с ромами или в media/ единой папки. / Media folders: next to ROMs or in media/.
+          const mediaHome = await mediaHomeFor(resolved.dirHandle, { create: true });
+          await mediaHome.getDirectoryHandle('images', { create: true });
+          await mediaHome.getDirectoryHandle('marquees', { create: true });
+          await mediaHome.getDirectoryHandle('videos', { create: true });
         } catch {}
         consoleDirCache.set(cacheKey, resolved);
         return resolved;
@@ -6245,16 +6472,12 @@ export function App() {
         );
 
         // Write updated gamelist.xml for each target console folder
-        const byConsoleHandle = new Map<any, ScannedRomFile[]>();
-        for (const r of cleanedRoms) {
-          if (r.status !== 'verified') continue;
-          const h = r.targetDirHandle || r.parentHandle;
-          if (!h) continue;
-          const arr = byConsoleHandle.get(h) || [];
-          arr.push(r);
-          byConsoleHandle.set(h, arr);
-        }
-        for (const [cHandle, cRoms] of byConsoleHandle.entries()) {
+        // Группы по папке на диске (utils/dirGroups.ts). / Groups per folder on disk.
+        const consoleGroups = await groupByDirHandle(
+          cleanedRoms.filter((r) => r.status === 'verified'),
+          (r) => r.targetDirHandle || r.parentHandle
+        );
+        for (const [cHandle, cRoms] of consoleGroups) {
           await writeGamelistXmlToHandle(cHandle, cRoms);
         }
 
@@ -6601,6 +6824,7 @@ export function App() {
         if (entry.kind === 'directory') {
           const low = entry.name.toLowerCase();
           if (['_duplicates_1g1r', '_baddumps_junk', 'images', 'videos', 'marquees'].includes(low)) continue;
+          if (isBiosDirName(entry.name)) continue;
           await walkBuf(entry, prefix ? `${prefix}/${entry.name}` : entry.name);
         } else if (entry.kind === 'file') {
           const dot = entry.name.lastIndexOf('.');
@@ -6635,6 +6859,7 @@ export function App() {
       setBufferDirHandle(dirHandle);
       setBufferFolderName(folderTitle);
       setBufferScannedRoms(deduped);
+      setBufferPolicyOverrides({});
       addLog(
         tf('app.buf.scannedLog', {
           name: folderTitle,
@@ -6709,9 +6934,8 @@ export function App() {
 
   const bufferPreviewItems: BufferRomPreviewItem[] = useMemo(() => {
     const sourceList = bufferScannedRoms.length > 0 ? bufferScannedRoms : roms;
-    const existingKeys = new Set(
-      roms.filter((r) => r.status === 'verified').map((r) => `${r.consoleCode}::${r.comparisonKey}`)
-    );
+    const isFromBuffer = bufferScannedRoms.length > 0;
+    const libraryIndex = indexLibraryMatches(roms);
 
     return sourceList.map((r) => {
       const meta = CONSOLE_CATALOG[r.consoleCode] || CONSOLE_CATALOG.psx;
@@ -6721,22 +6945,19 @@ export function App() {
         ? resolveFolderPathForCatalogMode(r.consoleCode, meta.generationFolder, catalogMode)
         : t('cat.rootFolder');
 
-      const isFromBuffer = bufferScannedRoms.length > 0;
-      const matchesExisting =
-        isFromBuffer && existingKeys.has(`${r.consoleCode}::${r.comparisonKey}`);
-
-      let actionLabel = t('app.buf.actRenameSort');
-      if (r.status === 'junk_bad_dump') {
-        actionLabel = deleteJunkPermanently ? t('app.buf.actDelJunk') : t('app.buf.actToJunk');
-      } else if (r.status === 'duplicate_clone') {
-        actionLabel = combineDedup1G1R
-          ? t('app.buf.actQuarantine')
-          : t('app.buf.actCopyRename');
-      } else if (matchesExisting) {
-        actionLabel = tf('app.buf.actUpdateReplace', {
-          reg: normalizeRegionTag(r.region, r.isRussian),
-        });
-      }
+      const libMatch = isFromBuffer ? libraryIndex.get(libraryMatchKey(r)) : undefined;
+      const existingPolicy = libMatch
+        ? resolveExistingPolicy(r.id, bufferPolicyOverrides, combineExistingPolicy)
+        : undefined;
+      const actionKind = bufferActionKind({
+        status: r.status,
+        dedup1G1R: combineDedup1G1R,
+        deleteJunkPermanently,
+        matchesLibrary: !!libMatch,
+        policy: existingPolicy || combineExistingPolicy,
+      });
+      // Клон без 1G1R пишется как обычный ром. / A clone without 1G1R is written like a normal ROM.
+      const actionLabel = t(`buf.kind.${actionKind}`);
 
       return {
         id: r.id,
@@ -6752,12 +6973,17 @@ export function App() {
         proposedFileName: proposedName,
         targetFolderRelPath: targetFolder,
         actionLabel,
-        isDuplicateOrJunk: r.status !== 'verified',
+        actionKind,
+        isDuplicateOrJunk: r.status !== 'verified' || actionKind === 'keep_old',
         fileSize: r.fileSize,
         crc32: r.headerlessCrc32,
+        existingPath: libMatch ? libMatch.relativePath || libMatch.fileName : undefined,
+        existingPolicy,
       };
     });
-  }, [bufferScannedRoms, roms, filenameConfig, catalogMode, combineSortFolders, combineDedup1G1R, deleteJunkPermanently, lang]);
+  }, [bufferScannedRoms, roms, filenameConfig, catalogMode, combineSortFolders, combineDedup1G1R, deleteJunkPermanently, combineExistingPolicy, bufferPolicyOverrides, lang]);
+
+  const bufferActionTotals = useMemo(() => summarizeBufferActions(bufferPreviewItems), [bufferPreviewItems]);
 
   const handleDownloadBufferCmdScript = () => {
     const sourceList = bufferScannedRoms.length > 0 ? bufferScannedRoms : roms;
@@ -6775,7 +7001,15 @@ export function App() {
       '',
     ];
 
+    // «Оставить старый» в скрипте тоже пропускается. / "Keep the old one" is skipped in the script too.
+    const cmdLibIndex = bufferScannedRoms.length > 0 ? indexLibraryMatches(roms) : new Map<string, ScannedRomFile>();
     for (const r of sourceList) {
+      if (
+        r.status === 'verified' &&
+        cmdLibIndex.has(libraryMatchKey(r)) &&
+        resolveExistingPolicy(r.id, bufferPolicyOverrides, combineExistingPolicy) === 'keep_old'
+      )
+        continue;
       const meta = CONSOLE_CATALOG[r.consoleCode] || CONSOLE_CATALOG.psx;
       const winRel = r.relativePath.replace(/\//g, '\\');
       if (r.status !== 'verified' && combineDedup1G1R) {
@@ -6867,7 +7101,14 @@ export function App() {
     moveMode: 'move' | 'copy';
     filenameConfig?: FilenameConstructorConfig;
     sourceName?: string;
-  }): Promise<{ moved: number; dups: number } | void> => {
+    /** Переносить медиа рома из исходной папки. / Carry the ROM's media from the source folder. */
+    carryMedia?: boolean;
+    /** Не копировать заново то, что уже на месте. / Skip files already in place. */
+    resume?: boolean;
+    /** Ром уже есть в хранилище и отличается: что делать (мастер спрашивает один раз). Одинаковые пропускаются. /
+     *  A ROM already in the storage that differs: what to do (the wizard asks once). Identical ones are skipped. */
+    existingPolicy?: BufferExistingPolicy;
+  }): Promise<{ moved: number; dups: number; media: number; resumed: number } | void> => {
     if (isAnyProcessRunning && !override) return;
     const sourceList =
       override?.sourceList ??
@@ -6913,6 +7154,111 @@ export function App() {
     let movedOrCopied = 0;
     let quarantinedDups = 0;
     let removedFromBuffer = 0;
+    // Совпадения с библиотекой: только при разборе буфера (не для мастера настройки).
+    // Library matches: only when sorting the buffer (not for the setup wizard).
+    // Мастер: сверка с тем, что уже лежит в хранилище (скан хранилища перед этим). / Wizard: match against the storage scan.
+    const checkLibrary = override ? Boolean(override.existingPolicy) : bufferScannedRoms.length > 0;
+    let alreadySame = 0;
+    const libraryIndex = checkLibrary ? indexLibraryMatches(romsRef.current) : new Map<string, ScannedRomFile>();
+    const keptInBuffer: ScannedRomFile[] = [];
+    const replacedOldIds = new Set<string>();
+    let keptOld = 0;
+    let replacedCount = 0;
+    let keptBoth = 0;
+    // Имена в папке назначения, чтобы «оставить оба» не затёр файл. / Names in a folder, so "keep both" never overwrites.
+    const dirNamesCache = new Map<any, Set<string>>();
+    const dirNames = async (dir: any): Promise<Set<string>> => {
+      let set = dirNamesCache.get(dir);
+      if (!set) {
+        set = new Set<string>();
+        try {
+          for await (const entry of dir.values()) set.add(String(entry.name).toLowerCase());
+        } catch {}
+        dirNamesCache.set(dir, set);
+      }
+      return set;
+    };
+    // Где лежат файлы старой копии в библиотеке. / Where the old library copy's files are.
+    const locateOldFiles = async (old: ScannedRomFile): Promise<{ dir: any; names: string[] }[]> => {
+      const parts = old.isMultiDisc && Array.isArray(old.discs) && old.discs.length > 0 ? old.discs : [old];
+      const out: { dir: any; names: string[] }[] = [];
+      for (const part of parts) {
+        const hit = await resolveRomForLaunch({
+          relativePath: part.relativePath,
+          parentHandle: part.parentHandle,
+          altNames: [part.fileName],
+        });
+        if (!hit) continue;
+        const names = [hit.file.name, ...(hit.companionFiles || []).map((f) => f.name)];
+        if (part === parts[0] && old.isMultiDisc && old.m3uFileName) names.push(old.m3uFileName);
+        out.push({ dir: hit.dir, names });
+      }
+      return out;
+    };
+    // Удаляет старые файлы, кроме только что записанных поверх них. / Deletes old files except those just written over.
+    const removeOldFiles = async (
+      old: { dir: any; names: string[] }[],
+      newDir: any,
+      newNames: string[]
+    ): Promise<string | null> => {
+      const fresh = new Set(newNames.map((n) => n.toLowerCase()));
+      let firstErr: string | null = null;
+      for (const part of old) {
+        const sameDir = await isSameDirHandle(part.dir, newDir);
+        for (const name of part.names) {
+          if (sameDir && fresh.has(name.toLowerCase())) continue;
+          try {
+            await part.dir.removeEntry(name);
+          } catch (err) {
+            if (!firstErr) firstErr = String(err);
+          }
+        }
+      }
+      return firstErr;
+    };
+    // Имена файлов, которые writeRomWithCompanionsToDir пишет для рома. / File names the writer produces.
+    const writtenNamesFor = (r: ScannedRomFile, name: string): string[] => {
+      const out = [name];
+      const comps = r.companionFiles || [];
+      if (comps.length > 0 && r.cueText && name.toLowerCase().endsWith('.cue')) {
+        const stem = name.replace(/\.[^/.]+$/, '');
+        comps.forEach((c, idx) => {
+          const ext = c.name.slice(c.name.lastIndexOf('.')).toLowerCase() || '.bin';
+          out.push(comps.length === 1 ? `${stem}${ext}` : `${stem} (Track ${String(idx + 1).padStart(2, '0')})${ext}`);
+        });
+      }
+      return out;
+    };
+
+    // Медиа из исходной папки (мастер): индекс папки строится один раз. / Source media (wizard): one index per folder.
+    const carryMedia = Boolean(override?.carryMedia);
+    const mediaNorm = (n: string) => buildComparisonKey(extractCleanTitle(n));
+    const srcMediaIdx = new Map<any, LocalConsoleIndex | null>();
+    let mediaCopied = 0;
+    let mediaGames = 0;
+    let mediaSkipped = 0;
+    const carryMediaFor = async (srcDir: any, srcStem: string, title: string, destHome: any, newStem: string) => {
+      if (!carryMedia || !srcDir || !destHome) return;
+      try {
+        let idx = srcMediaIdx.get(srcDir);
+        if (idx === undefined) {
+          idx = await buildLocalConsoleIndex(srcDir, mediaNorm).catch(() => null);
+          if (idx && idx.mediaFiles === 0 && idx.fromGamelist === 0) idx = null;
+          srcMediaIdx.set(srcDir, idx);
+        }
+        if (!idx) return;
+        const res = await carryRomMedia(idx, srcStem, title, mediaNorm, destHome, newStem, override?.existingPolicy || 'keep_old');
+        mediaSkipped += res.skipped;
+        if (res.copied > 0) {
+          mediaCopied += res.copied;
+          mediaGames++;
+        }
+      } catch {}
+    };
+    resumeSkippedRef.current = 0;
+    resumeSkipPlacedRef.current = Boolean(override?.resume);
+    const destDirCache = new Map<string, any>();
+    const destMediaCache = new Map<string, any>();
 
     try {
       for (let i = 0; i < sourceList.length; i++) {
@@ -6962,26 +7308,90 @@ export function App() {
           continue;
         }
 
+        const libMatch = checkLibrary ? libraryIndex.get(libraryMatchKey(r)) : undefined;
+        const sameInStorage = Boolean(libMatch && override && isSameRomContent(r, libMatch));
+        const policy: BufferExistingPolicy | null = libMatch
+          ? override?.existingPolicy || resolveExistingPolicy(r.id, bufferPolicyOverrides, combineExistingPolicy)
+          : null;
+        const oldPath = libMatch ? libMatch.relativePath || libMatch.fileName : '';
+
+        if (policy === 'keep_old' && !sameInStorage) {
+          keptOld++;
+          keptInBuffer.push(r);
+          addLog(tf('buf.log.keptOld', { file: r.fileName, old: oldPath }));
+          continue;
+        }
+
+        // Старые файлы ищем до записи нового. / Find the old files before writing the new one.
+        const oldFiles = policy === 'replace' && libMatch && !sameInStorage ? await locateOldFiles(libMatch) : [];
+
         const meta = CONSOLE_CATALOG[r.consoleCode] || CONSOLE_CATALOG.psx;
         const relFolder = combineSortFolders
           ? resolveFolderPathForCatalogMode(r.consoleCode, meta.generationFolder, catalogMode)
           : '';
-        let destDirHandle = activeTargetHandle;
-        for (const seg of relFolder.split('/').filter(Boolean)) {
-          destDirHandle = await destDirHandle.getDirectoryHandle(seg, { create: true });
+        // Одна и та же папка консоли — один и тот же объект: по нему ниже группируется gamelist.xml.
+        // Раньше на каждый ром получался новый объект папки, и gamelist.xml переписывался по разу
+        // на каждый ром с проверкой всех прошлых записей — на 13 тыс. ромов это часы на 90 %.
+        // The same console folder is the same object: gamelist.xml is grouped by it below. Before,
+        // every ROM got a new folder object and gamelist.xml was rewritten once per ROM, checking
+        // every earlier entry each time: hours at 90 % on 13k ROMs.
+        let destDirHandle = destDirCache.get(relFolder);
+        let destMediaHome = destMediaCache.get(relFolder);
+        if (!destDirHandle || !destMediaHome) {
+          destDirHandle = activeTargetHandle;
+          for (const seg of relFolder.split('/').filter(Boolean)) {
+            destDirHandle = await destDirHandle.getDirectoryHandle(seg, { create: true });
+          }
+          destMediaHome = await mediaHomeFor(destDirHandle, { create: true });
+          await destMediaHome.getDirectoryHandle('images', { create: true });
+          await destMediaHome.getDirectoryHandle('marquees', { create: true });
+          await destMediaHome.getDirectoryHandle('videos', { create: true });
+          destDirCache.set(relFolder, destDirHandle);
+          destMediaCache.set(relFolder, destMediaHome);
         }
 
-        await destDirHandle.getDirectoryHandle('images', { create: true });
-        await destDirHandle.getDirectoryHandle('marquees', { create: true });
-        await destDirHandle.getDirectoryHandle('videos', { create: true });
+        // Тот же файл уже в хранилище — не копируем, только докладываем недостающее медиа.
+        // The same file is already in the storage: no copy, only missing media is added.
+        if (sameInStorage && libMatch) {
+          alreadySame++;
+          const multi = Boolean(libMatch.isMultiDisc && libMatch.multiDiscFolderName);
+          await carryMediaFor(
+            (r.isMultiDisc && r.discs?.[0]?.parentHandle) || r.parentHandle,
+            romStem((r.isMultiDisc && r.discs?.[0]?.fileName) || r.fileName),
+            r.cleanTitle,
+            destMediaHome,
+            multi ? libMatch.multiDiscFolderName! : romStem(libMatch.fileName)
+          );
+          continue;
+        }
 
         if (r.isMultiDisc && Array.isArray(r.discs) && r.discs.length > 1) {
+          let setToWrite = r;
+          if (policy === 'keep_both') {
+            const baseFolder = (
+              r.multiDiscFolderName ||
+              buildMultiDiscFolderName(r.cleanTitle, normalizeRegionTag(r.region, r.isRussian), r.isRussian)
+            )
+              .replace(/[<>:"/\\|?*]/g, '_')
+              .trim();
+            const taken = await dirNames(destDirHandle);
+            const freeFolder = uniqueSiblingName(baseFolder, (n) => taken.has(n));
+            taken.add(freeFolder.toLowerCase());
+            setToWrite = { ...r, multiDiscFolderName: freeFolder };
+          }
           const grouped = await writeMultiDiscSetToConsoleDir(
-            r,
+            setToWrite,
             destDirHandle,
             relFolder || t('cat.rootFolder'),
             combineMoveMode === 'move',
             true
+          );
+          await carryMediaFor(
+            r.discs[0]?.parentHandle || r.parentHandle,
+            romStem(r.discs[0]?.fileName || r.fileName),
+            r.cleanTitle,
+            destMediaHome,
+            grouped.multiDiscFolderName || romStem(grouped.m3uFileName || grouped.fileName)
           );
           movedOrCopied += grouped.discs?.length || r.discs.length;
           if (combineMoveMode === 'move') {
@@ -6994,12 +7404,42 @@ export function App() {
               path: grouped.relativePath,
             })
           );
+          if (policy === 'replace' && libMatch) {
+            const gameDir = grouped.discs?.[0]?.parentHandle || destDirHandle;
+            const fresh = [
+              ...(grouped.discs || []).flatMap((d) => writtenNamesFor(d, d.fileName)),
+              grouped.m3uFileName || '',
+            ].filter(Boolean);
+            if (oldFiles.length === 0) {
+              addLog(tf('buf.log.replaceOldMissing', { dst: grouped.relativePath, old: oldPath }));
+            } else {
+              const err = await removeOldFiles(oldFiles, gameDir, fresh);
+              addLog(
+                err
+                  ? tf('buf.log.replaceOldFailed', { dst: grouped.relativePath, old: oldPath, err })
+                  : tf('buf.log.replaced', { old: oldPath, dst: grouped.relativePath })
+              );
+            }
+            replacedOldIds.add(libMatch.id);
+            replacedCount++;
+          } else if (policy === 'keep_both') {
+            keptBoth++;
+            addLog(tf('buf.log.keptBoth', { dst: grouped.relativePath }));
+          }
           processedWinners.push(grouped);
           continue;
         }
 
-        const newFileName = computeCanonicalNameForRom(r, filenameConfig);
+        let newFileName = computeCanonicalNameForRom(r, filenameConfig);
+        if (policy === 'keep_both') {
+          const taken = await dirNames(destDirHandle);
+          newFileName = uniqueSiblingName(newFileName, (n) => taken.has(n));
+          for (const n of writtenNamesFor(r, newFileName)) taken.add(n.toLowerCase());
+        }
+        // Новый файл пишется первым; старый удаляется только после успешной записи.
+        // The new file is written first; the old one is deleted only after a successful write.
         await writeRomWithCompanionsToDir(r, destDirHandle, newFileName);
+        await carryMediaFor(r.parentHandle, romStem(r.fileName), r.cleanTitle, destMediaHome, romStem(newFileName));
         // Сохранения из буфера едут в библиотеку вместе с ромом (копией или переносом, как сам ром).
         // Saves from the buffer go to the library with the ROM (copied or moved, like the ROM).
         try {
@@ -7028,6 +7468,37 @@ export function App() {
         const nextPath = relFolder ? `${relFolder}/${newFileName}` : newFileName;
         addLog(tf('app.buf.logToLib', { src: r.fileName, dst: nextPath }));
 
+        if (policy === 'replace' && libMatch) {
+          if (oldFiles.length === 0) {
+            addLog(tf('buf.log.replaceOldMissing', { dst: nextPath, old: oldPath }));
+          } else {
+            // Сохранения старой копии переезжают к новой. / The old copy's saves move to the new one.
+            for (const part of oldFiles) {
+              if (
+                (await isSameDirHandle(part.dir, destDirHandle)) &&
+                romStem(part.names[0]).toLowerCase() === romStem(newFileName).toLowerCase()
+              )
+                continue;
+              try {
+                await carryRomSaves(part.dir, destDirHandle, romStem(part.names[0]), romStem(newFileName), {
+                  mode: 'move',
+                });
+              } catch {}
+            }
+            const err = await removeOldFiles(oldFiles, destDirHandle, writtenNamesFor(r, newFileName));
+            addLog(
+              err
+                ? tf('buf.log.replaceOldFailed', { dst: nextPath, old: oldPath, err })
+                : tf('buf.log.replaced', { old: oldPath, dst: nextPath })
+            );
+          }
+          replacedOldIds.add(libMatch.id);
+          replacedCount++;
+        } else if (policy === 'keep_both') {
+          keptBoth++;
+          addLog(tf('buf.log.keptBoth', { dst: nextPath }));
+        }
+
         processedWinners.push({
           ...r,
           fileName: newFileName,
@@ -7040,33 +7511,85 @@ export function App() {
         });
       }
 
+      // После последнего файла шаги идут с прогрессом 90→99 % и записью в журнал, у каждого свой
+      // предел времени: если шаг не ответил, он пропускается с предупреждением, а не висит молча.
+      // After the last file the steps run with 90→99 % progress and a log line each, every one with
+      // its own time limit: a step that does not answer is skipped with a warning instead of hanging.
+      const phase = async <T,>(label: string, pct: number, limitMs: number, fn: () => Promise<T>): Promise<T | undefined> => {
+        setProgressPct(pct);
+        setCurrentActionText(tf('buf.phase.running', { step: label }));
+        const started = Date.now();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timedOut = Symbol('timeout');
+        try {
+          const res = await Promise.race([
+            fn(),
+            new Promise<typeof timedOut>((resolve) => {
+              timer = setTimeout(() => resolve(timedOut), limitMs);
+            }),
+          ]);
+          if (res === timedOut) {
+            addLog(tf('buf.phase.timeout', { step: label, min: Math.round(limitMs / 60000) }));
+            return undefined;
+          }
+          addLog(tf('buf.phase.done', { step: label, sec: Math.round((Date.now() - started) / 100) / 10 }));
+          return res as T;
+        } catch (err) {
+          addLog(tf('buf.phase.failed', { step: label, err: String(err) }));
+          return undefined;
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      };
+      // Отдаём ход интерфейсу, чтобы прогресс перерисовался. / Let the UI repaint the progress.
+      const yieldUi = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
       // Write updated gamelist.xml per target console folder
-      const byConsoleHandle = new Map<any, ScannedRomFile[]>();
-      for (const pw of processedWinners) {
-        const h = pw.targetDirHandle || pw.parentHandle;
-        if (!h) continue;
-        const arr = byConsoleHandle.get(h) || [];
-        arr.push(pw);
-        byConsoleHandle.set(h, arr);
+      // Группы по папке на диске (utils/dirGroups.ts). / Groups per folder on disk.
+      const consoleFolders = await groupByDirHandle(processedWinners, (pw) => pw.targetDirHandle || pw.parentHandle);
+      let gamelistIdx = 0;
+      for (const [cHandle, cRoms] of consoleFolders) {
+        if (stopRequestedRef.current) break;
+        gamelistIdx++;
+        await phase(
+          tf('buf.phase.gamelist', { i: gamelistIdx, total: consoleFolders.length, folder: cHandle?.name || '' }),
+          90 + Math.round((gamelistIdx / Math.max(1, consoleFolders.length)) * 5),
+          // Минута на папку плюс секунда на каждые 20 ромов. / A minute per folder plus a second per 20 ROMs.
+          60000 + cRoms.length * 50,
+          () => writeGamelistXmlToHandle(cHandle, cRoms)
+        );
       }
-      for (const [cHandle, cRoms] of byConsoleHandle.entries()) {
-        await writeGamelistXmlToHandle(cHandle, cRoms);
+
+      // Заменённые старые копии убираем из списка библиотеки. / Drop replaced old copies from the library list.
+      if (replacedOldIds.size > 0) {
+        const kept = romsRef.current.filter((x) => !replacedOldIds.has(x.id));
+        romsRef.current = kept;
+        if (!(combineAddToLibrary && processedWinners.length > 0)) {
+          setRoms(kept);
+          setScanRevision((n) => n + 1);
+          syncScannedRomsIntoDb(kept, activeTargetHandle.name, false);
+        }
       }
 
       if (combineAddToLibrary && processedWinners.length > 0) {
-        const merged =
-          romsRef.current.length > 0
-            ? mergeRomsIncremental(romsRef.current, processedWinners)
-            : processedWinners;
-        romsRef.current = merged;
-        setRoms(merged);
-        setLastScanMode('append');
-        setScanRevision((n) => n + 1);
-        syncScannedRomsIntoDb(merged, activeTargetHandle.name, false);
+        await phase(t('buf.phase.library'), 96, 10 * 60000, async () => {
+          await yieldUi();
+          const merged =
+            romsRef.current.length > 0
+              ? mergeRomsIncremental(romsRef.current, processedWinners)
+              : processedWinners;
+          romsRef.current = merged;
+          setRoms(merged);
+          setLastScanMode('append');
+          setScanRevision((n) => n + 1);
+          syncScannedRomsIntoDb(merged, activeTargetHandle.name, false);
+        });
       }
 
+      // В режиме «переместить» в списке остаются только пропущенные (они лежат в буфере).
+      // In move mode only the skipped ones stay listed (they are still in the buffer).
       if (!override && combineMoveMode === 'move' && bufferScannedRoms.length > 0) {
-        setBufferScannedRoms([]);
+        setBufferScannedRoms(keptInBuffer);
       }
 
       addLog(
@@ -7076,17 +7599,28 @@ export function App() {
           cleaned: removedFromBuffer,
         })
       );
+      if (keptOld + replacedCount + keptBoth > 0) {
+        addLog(tf('buf.doneExtra', { kept: keptOld, replaced: replacedCount, both: keptBoth }));
+      }
+      if (alreadySame > 0) addLog(tf('buf.alreadySame', { count: alreadySame }));
+      if (carryMedia) addLog(tf('buf.mediaCarried', { files: mediaCopied, games: mediaGames, skipped: mediaSkipped }));
+      if (override?.resume && resumeSkippedRef.current > 0) {
+        addLog(tf('buf.resumeSkipped', { count: resumeSkippedRef.current }));
+      }
 
-      if (autoScrapeAfterSort && processedWinners.length > 0) {
-        await autoEnrichMediaFromBatchScraper(processedWinners, activeTargetHandle.name);
+      if (autoScrapeAfterSort && processedWinners.length > 0 && !stopRequestedRef.current) {
+        await phase(t('buf.phase.enrich'), 98, 3 * 60000, () =>
+          autoEnrichMediaFromBatchScraper(processedWinners, activeTargetHandle.name)
+        );
       }
     } catch (err) {
       addLog(tf('app.buf.errLog', { err: String(err) }));
     } finally {
+      resumeSkipPlacedRef.current = false;
       setIsProcessingBuffer(false);
       setProgressPct(100);
     }
-    return { moved: movedOrCopied, dups: quarantinedDups };
+    return { moved: movedOrCopied, dups: quarantinedDups, media: mediaCopied, resumed: resumeSkippedRef.current };
   };
 
   // ==========================================================================
@@ -7112,6 +7646,8 @@ export function App() {
     nonce: number;
   } | null>(null);
   const setupRunningRef = useRef(false);
+  // Ответ на вопрос «ром уже в хранилище». / Answer to the "ROM already in the storage" question.
+  const setupAskResolveRef = useRef<((p: BufferExistingPolicy | null) => void) | null>(null);
   const setupFsSupported =
     typeof window !== 'undefined' && typeof (window as any).showDirectoryPicker === 'function';
 
@@ -7214,6 +7750,7 @@ export function App() {
 
   const handleSetupStop = () => {
     handleEmergencyStop();
+    setupAskResolveRef.current?.(null);
     setSetupRun((prev) =>
       prev
         ? {
@@ -7240,8 +7777,20 @@ export function App() {
    */
   const runInitialSetupPipeline = async (result: SetupWizardResult) => {
     if (setupRunningRef.current) return;
-    const { library, storage } = setupHandlesRef.current;
-    const own = setupOwnConflict ? null : setupHandlesRef.current.own;
+    let { library, storage } = setupHandlesRef.current;
+    let own = setupOwnConflict ? null : setupHandlesRef.current.own;
+    if (result.storageMode === 'unified' && result.layout) {
+      // Единая папка: ромы и библиотека в roms/, файл библиотеки в base/. / Single folder: roms/ and base/.
+      const layout = result.layout;
+      library = storage = layout.dirs.roms;
+      if (own && (await areDirHandlesOverlapping(layout.dirs.roms, own))) own = null;
+      await saveDirectoryHandle(AEGIS_ROOT_HANDLE_KEY, layout.root, layout.root.name);
+      updateAppSettings({ storageMode: 'unified', catalogMode: result.catalogMode });
+      if (getActiveStorageLayout()?.root !== layout.root) setActiveStorageLayout(layout);
+    } else if (result.storageMode === 'separate' && loadAppSettings().storageMode !== 'separate') {
+      updateAppSettings({ storageMode: 'separate' });
+      setActiveStorageLayout(null);
+    }
     if (!library || !storage) return;
     setupRunningRef.current = true;
     setSetupWizardOpen(false);
@@ -7293,7 +7842,7 @@ export function App() {
           sdCardMountPath: storage.name,
           lastSyncedAt: new Date().toISOString(),
         });
-        const dbFh = await library.getFileHandle('aegisrom_db.json', { create: true });
+        const dbFh = await libraryDbDirFor(library).getFileHandle('aegisrom_db.json', { create: true });
         if ((await dbFh.getFile()).size === 0) {
           const w = await dbFh.createWritable();
           await w.write(JSON.stringify(dbStateRef.current, null, 2));
@@ -7354,6 +7903,43 @@ export function App() {
           });
         }
 
+        // Ромы, которые уже есть в хранилище: одинаковые пропускаются молча, про отличающиеся
+        // спрашиваем один раз до копирования. / ROMs already in the storage: identical ones are
+        // skipped silently, for differing ones we ask once before copying.
+        let existingPolicy: BufferExistingPolicy = 'keep_old';
+        // Служебные папки (единая папка): BIOS → bios/, темы → themes/, эмуляторы → emuls/.
+        // Service folders (single folder): BIOS, themes, emulators.
+        const serviceDests: Partial<Record<ServiceKind, any>> =
+          result.storageMode === 'unified' && result.layout
+            ? { bios: result.layout.dirs.bios, themes: result.layout.dirs.themes, emuls: result.layout.dirs.emuls }
+            : {};
+        let servicePlan: ServicePlanItem[] = [];
+        if (Object.keys(serviceDests).length > 0 && !stopped()) {
+          setCurrentActionText(t('buf.serviceScan'));
+          servicePlan = await planServiceCarry(own, serviceDests, stopped).catch(() => []);
+        }
+        {
+          const m = found.length > 0 ? countLibraryMatches(found, romsRef.current) : { same: 0, differ: 0, examples: [] as string[] };
+          const svcSame = servicePlan.filter((x) => x.state === 'same').length;
+          const svcDiffer = servicePlan.filter((x) => x.state === 'differ');
+          if (m.same + svcSame > 0) addLog(tf('buf.ask.sameLog', { count: m.same + svcSame }));
+          m.same += svcSame;
+          m.differ += svcDiffer.length;
+          for (const x of svcDiffer) if (m.examples.length < 3) m.examples.push(`${x.kind}/${[...x.segs, x.name].join('/')}`);
+          if (m.differ > 0) {
+            setCurrentActionText(tf('buf.ask.title', { count: m.differ }));
+            const answer = await new Promise<BufferExistingPolicy | null>((resolve) => {
+              setupAskResolveRef.current = resolve;
+              setSetupRun((prev) => (prev ? { ...prev, ask: m } : prev));
+            });
+            setupAskResolveRef.current = null;
+            setSetupRun((prev) => (prev ? { ...prev, ask: undefined } : prev));
+            if (!answer || stopped()) return;
+            existingPolicy = answer;
+            addLog(tf('buf.ask.chosenLog', { count: m.differ, choice: t(`buf.ask.${answer}`) }));
+          }
+        }
+
         if (found.length > 0) {
           updateSetupStage('transfer', { status: 'running' });
           try {
@@ -7363,11 +7949,17 @@ export function App() {
               moveMode: result.ownMode,
               filenameConfig: cfg,
               sourceName: own.name,
+              carryMedia: true,
+              resume: true,
+              existingPolicy,
             });
             if (stopped()) return;
             updateSetupStage('transfer', {
               status: 'done',
-              detail: res ? tf('setup.stage.placed', { count: res.moved, dups: res.dups }) : '',
+              detail: res
+                ? tf('setup.stage.placed', { count: res.moved, dups: res.dups }) +
+                  (res.media > 0 ? tf('buf.stageMedia', { count: res.media }) : '')
+                : '',
             });
           } catch (e) {
             updateSetupStage('transfer', { status: 'error', detail: errText(e) });
@@ -7375,13 +7967,38 @@ export function App() {
         } else {
           updateSetupStage('transfer', { status: 'skipped' });
         }
+
+        // BIOS, темы, эмуляторы из своей папки по плану выше. / BIOS, themes, emulators per the plan above.
+        if (servicePlan.length > 0 && !stopped()) {
+          setCurrentActionText(t('buf.serviceRunning'));
+          try {
+            const res = await applyServiceCarry(servicePlan, serviceDests, existingPolicy, stopped);
+            let lastMsg = '';
+            for (const kind of SERVICE_KINDS) {
+              const r = res[kind];
+              if (r.copied + r.same + r.replaced + r.keptOld + r.keptBoth === 0) continue;
+              lastMsg = tf('buf.serviceCarried', {
+                dir: `${kind}/`,
+                copied: r.copied,
+                same: r.same,
+                replaced: r.replaced,
+                kept: r.keptOld,
+                both: r.keptBoth,
+              });
+              addLog(lastMsg);
+            }
+            if (lastMsg) setCurrentActionText(lastMsg);
+          } catch (e) {
+            addLog(tf('buf.phase.failed', { step: 'BIOS / themes / emuls', err: errText(e) }));
+          }
+        }
       }
       if (stopped()) return;
 
       // 5. Save the library file next to the chosen folder
       updateSetupStage('save', { status: 'running' });
       try {
-        const dbFh = await library.getFileHandle('aegisrom_db.json', { create: true });
+        const dbFh = await libraryDbDirFor(library).getFileHandle('aegisrom_db.json', { create: true });
         const w = await dbFh.createWritable();
         await w.write(
           JSON.stringify(
@@ -8281,7 +8898,7 @@ export function App() {
               : w.fileName.replace(/\.[^/.]+$/, '')
           ).trim();
           const audit = await auditRomMediaOnDisk(
-            consoleDirHandle,
+            await mediaHomeFor(consoleDirHandle),
             romBaseNoExt,
             w.cleanTitle,
             wantVideo,
@@ -8596,7 +9213,7 @@ export function App() {
           ).trim();
           const dirFor = async (name: string) => {
             try {
-              return await consoleDirHandle.getDirectoryHandle(name, { create: true });
+              return await (await mediaHomeFor(consoleDirHandle, { create: true })).getDirectoryHandle(name, { create: true });
             } catch {
               return null;
             }
@@ -8661,9 +9278,10 @@ export function App() {
               const primaryValid =
                 (slot === 'marquee' ? slotAudit?.marquee.status : slotAudit?.image.status) === 'valid';
               try {
-                const mf = await manifestFor(consoleDirHandle);
+                const mediaDirHandle = await mediaHomeFor(consoleDirHandle, { create: true });
+                const mf = await manifestFor(mediaDirHandle);
                 const res = await offerMediaVersion(
-                  consoleDirHandle,
+                  mediaDirHandle,
                   mf,
                   romBaseNoExt,
                   vslot,
@@ -9494,6 +10112,435 @@ export function App() {
       setIsOrganizing(false);
       setProgressPct(100);
     }
+  };
+
+  // ---------- Действия над одним ромом (полный вид игры) / Single-ROM actions (full game view) ----------
+  // Ром сеанса или, без скана, найденный по записи базы (только эта запись, сеанс не меняется).
+  // The session ROM or, without a scan, the one found by the database record (only this record; the session is untouched).
+  const resolveRomForRow = async (row: UnifiedGameRow): Promise<{ rom: ScannedRomFile; inSession: boolean } | null> => {
+    const session = romsRef.current.find((r) => r.id === row.id);
+    if (session && (session.fileObj || session.discs?.length)) return { rom: session, inSession: true };
+    const root = await resolveLibraryRootWithPermission();
+    if (!root) return null;
+    try {
+      const { roms: found } = await hydrateRomsFromDbRows(root, [row]);
+      const rom = found.find((r) => r.id === row.id) || found[0];
+      return rom ? { rom, inSession: false } : null;
+    } finally {
+      setCurrentActionText('');
+      setProgressPct(100);
+    }
+  };
+
+  // Файлы рома по дискам (у многодисковой игры — каждый диск). / The ROM's files per disc (each disc for multi-disc).
+  const romUnits = (r: ScannedRomFile): ScannedRomFile[] =>
+    r.isMultiDisc && r.discs && r.discs.length > 1 ? r.discs : [r];
+
+  const replaceSessionRom = (id: string, next: ScannedRomFile | null) => {
+    if (!romsRef.current.some((r) => r.id === id)) return;
+    const updated = next
+      ? romsRef.current.map((r) => (r.id === id ? next : r))
+      : romsRef.current.filter((r) => r.id !== id);
+    romsRef.current = updated;
+    setRoms(updated);
+  };
+
+  const handleRomRenameFile = async (row: UnifiedGameRow, rawStem: string): Promise<RomRowActionResult> => {
+    if (isAnyProcessRunning) return { ok: false, code: 'busy' };
+    const newStem = sanitizeFileStem(rawStem);
+    if (!newStem) return { ok: false, code: 'renameEmpty' };
+    const found = await resolveRomForRow(row);
+    if (!found) return { ok: false, code: 'noFile' };
+    const r = found.rom;
+    if (r.isMultiDisc && r.discs && r.discs.length > 1) return { ok: false, code: 'renameMulti' };
+    const dir = r.parentHandle;
+    if (!dir || !r.fileName) return { ok: false, code: 'noFolder' };
+    const oldStem = stemOf(r.fileName);
+    const companions = (r.companionFiles || []).map((f) => f.name);
+    setIsOrganizing(true);
+    try {
+      const res = await renameRomInDir(dir, r.fileName, companions, newStem);
+      if (!res.ok || !res.newName) return res;
+      const newName = res.newName;
+      await renameMediaAndSavesForRom(dir, dir, oldStem, newStem);
+      await renamePreparedCopies(dir, oldStem, newStem);
+      let fileObj = r.fileObj;
+      try {
+        fileObj = await (await dir.getFileHandle(newName)).getFile();
+      } catch {}
+      const companionFiles: File[] = [];
+      for (const c of companions) {
+        try {
+          companionFiles.push(await (await dir.getFileHandle(companionNewName(c, oldStem, newStem))).getFile());
+        } catch {}
+      }
+      let cueText = r.cueText;
+      if (extOf(newName) === '.cue' && fileObj) {
+        try {
+          cueText = await fileObj.text();
+        } catch {}
+      }
+      const cut = Math.max(r.relativePath.lastIndexOf('/'), r.relativePath.lastIndexOf('\\'));
+      const relativePath = (cut >= 0 ? r.relativePath.slice(0, cut + 1) : '') + newName;
+      replaceSessionRom(r.id, {
+        ...r,
+        fileName: newName,
+        canonicalName: newName,
+        relativePath,
+        fileObj,
+        companionFiles: companions.length ? companionFiles : r.companionFiles,
+        cueText,
+      });
+      addLog(`✏ ${r.fileName} → ${newName}`);
+      return { ...res, rowPatch: { oldFile: newName, cleanFile: newName, relativePath } };
+    } catch (e: any) {
+      return { ok: false, code: 'error', params: { msg: String(e?.message || e) } };
+    } finally {
+      setIsOrganizing(false);
+    }
+  };
+
+  // Перенос в выбранную папку: ром, дорожки, медиа, сохранения и готовые копии.
+  // Move into a chosen folder: the ROM, its tracks, media, saves and prepared copies.
+  const handleRomMove = async (row: UnifiedGameRow): Promise<RomRowActionResult> => {
+    if (isAnyProcessRunning) return { ok: false, code: 'busy' };
+    const win = window as any;
+    if (typeof win.showDirectoryPicker !== 'function') return { ok: false, code: 'noPicker' };
+    let dest: any;
+    try {
+      dest = await win.showDirectoryPicker({ mode: 'readwrite' });
+    } catch {
+      return { ok: false, code: 'cancelled' };
+    }
+    const found = await resolveRomForRow(row);
+    if (!found) return { ok: false, code: 'noFile' };
+    const r = found.rom;
+    setIsOrganizing(true);
+    try {
+      let next: ScannedRomFile;
+      if (r.isMultiDisc && r.discs && r.discs.length > 1) {
+        next = await writeMultiDiscSetToConsoleDir(r, dest, dest.name, true, false);
+      } else {
+        if (!r.fileObj || !r.parentHandle) return { ok: false, code: 'noFile' };
+        if (await isSameDirHandle(r.parentHandle, dest)) return { ok: false, code: 'moveSame' };
+        const stem = stemOf(r.fileName);
+        await writeRomWithCompanionsToDir(r, dest, r.fileName, true);
+        await renameMediaAndSavesForRom(r.parentHandle, dest, stem, stem);
+        for (const c of await listPreparedCopies(r.parentHandle, [stem])) {
+          try {
+            const src = await r.parentHandle.getDirectoryHandle(COPIES_DIR);
+            const f: File = await (await src.getFileHandle(c.name)).getFile();
+            await streamWriteFileToDir(f, await dest.getDirectoryHandle(COPIES_DIR, { create: true }), c.name);
+            await src.removeEntry(c.name);
+          } catch {}
+        }
+        let fileObj = r.fileObj;
+        try {
+          fileObj = await (await dest.getFileHandle(r.fileName)).getFile();
+        } catch {}
+        next = {
+          ...r,
+          fileObj,
+          sourceSubfolder: dest.name,
+          relativePath: `${dest.name}/${r.fileName}`,
+          parentHandle: dest,
+          targetDirHandle: dest,
+        };
+      }
+      replaceSessionRom(r.id, next);
+      addLog(tf('app.mass.moveDone', { folder: dest.name, count: 1 }));
+      return {
+        ok: true,
+        code: 'moved',
+        params: { folder: dest.name },
+        rowPatch: { relativePath: next.relativePath, oldFile: next.fileName || r.fileName },
+      };
+    } catch (e: any) {
+      return { ok: false, code: 'error', params: { msg: String(e?.message || e) } };
+    } finally {
+      setIsOrganizing(false);
+    }
+  };
+
+  // Удаление с диска: в своём окне — в корзину, иначе через папку. Затем ром уходит из базы.
+  // Delete from disk: to the Recycle Bin in the own window, otherwise through the folder. Then the ROM leaves the database.
+  const handleRomDelete = async (row: UnifiedGameRow): Promise<RomRowActionResult> => {
+    if (isAnyProcessRunning) return { ok: false, code: 'busy' };
+    const found = await resolveRomForRow(row);
+    if (!found) return { ok: false, code: 'noFile' };
+    const r = found.rom;
+    const toTarget = (x: ScannedRomFile): RomCheckTarget => ({
+      id: x.id,
+      title: x.cleanTitle || x.fileName,
+      console: String(x.consoleCode || '').toLowerCase(),
+      relativePath: x.relativePath,
+      file: (x.fileObj as unknown as NamedBlob) || null,
+      companions: x.companionFiles as unknown as NamedBlob[] | undefined,
+      cueText: x.cueText,
+      parentHandle: x.parentHandle,
+      discs: x.isMultiDisc && x.discs && x.discs.length > 1 ? x.discs.map(toTarget) : undefined,
+    });
+    const files = await filesToDelete(toTarget(r));
+    if (files.length === 0) return { ok: false, code: 'noFile' };
+    setIsOrganizing(true);
+    try {
+      const paths = files.map((f) => (f.file ? nativePathOf(f.file) : null));
+      let done = false;
+      let trash = false;
+      if (paths.every(Boolean)) {
+        try {
+          const resp = await fetch('/api/native/romcheck/trash', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ paths }),
+          });
+          done = resp.ok;
+          trash = resp.ok;
+        } catch {}
+      }
+      if (!done) {
+        for (const f of files) {
+          if (!f.dir) continue;
+          try {
+            await f.dir.removeEntry(f.name);
+          } catch (e: any) {
+            if (e?.name !== 'NotFoundError') throw e;
+          }
+        }
+        done = true;
+      }
+      replaceSessionRom(r.id, null);
+      addLog(`🗑 ${r.cleanTitle || r.fileName}: ${files.length}`);
+      return { ok: true, code: trash ? 'deletedTrash' : 'deleted', params: { n: files.length }, removed: true };
+    } catch (e: any) {
+      return { ok: false, code: 'error', params: { msg: String(e?.message || e) } };
+    } finally {
+      setIsOrganizing(false);
+    }
+  };
+
+  const handleRomReveal = async (row: UnifiedGameRow): Promise<RomActionResult> => {
+    const found = await resolveRomForRow(row);
+    const unit = found ? romUnits(found.rom)[0] : null;
+    const path = unit?.fileObj ? nativePathOf(unit.fileObj) : null;
+    if (!path) return { ok: false, code: 'revealNoPath' };
+    try {
+      const resp = await fetch('/api/native/romcheck/reveal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path }),
+      });
+      return resp.ok ? { ok: true, code: 'revealed' } : { ok: false, code: 'revealNoPath' };
+    } catch {
+      return { ok: false, code: 'revealNoPath' };
+    }
+  };
+
+  // Готовые копии: без поиска файла рома, только папка по записи базы. / Prepared copies: no ROM lookup, just the folder by the record.
+  const handleRomListCopies = async (row: UnifiedGameRow): Promise<PreparedCopy[] | null> => {
+    const session = romsRef.current.find((r) => r.id === row.id);
+    const places: Array<{ dir: any; stems: string[] }> = [];
+    if (session) {
+      for (const u of romUnits(session)) if (u.parentHandle && u.fileName) places.push({ dir: u.parentHandle, stems: [stemOf(u.fileName)] });
+    } else {
+      const loc = await resolveRowMediaDir(row).catch(() => null);
+      if (!loc) return null;
+      const multi = Boolean(row.discs && row.discs.length > 1);
+      if (multi) {
+        const parts = String(row.relativePath || '').split(/[\\/]/).filter(Boolean);
+        const stems = (row.discs || []).map((d) => stemOf(d.oldFile || '')).filter(Boolean);
+        try {
+          places.push({ dir: await loc.dir.getDirectoryHandle(parts[parts.length - 2]), stems });
+        } catch {
+          places.push({ dir: loc.dir, stems });
+        }
+      } else {
+        const fileStem = stemOf(String(row.relativePath || row.oldFile || '').split(/[\\/]/).pop() || '');
+        places.push({ dir: loc.dir, stems: Array.from(new Set([fileStem, ...loc.stems].filter(Boolean))) });
+      }
+    }
+    const out: PreparedCopy[] = [];
+    for (const p of places) out.push(...(await listPreparedCopies(p.dir, p.stems)));
+    return out;
+  };
+
+  const handleRomDeleteCopy = async (row: UnifiedGameRow, name: string): Promise<RomActionResult> => {
+    const found = await resolveRomForRow(row);
+    if (!found) return { ok: false, code: 'noFile' };
+    for (const u of romUnits(found.rom)) {
+      if (u.parentHandle && (await removePreparedCopy(u.parentHandle, name))) {
+        addLog(`🗑 ${COPIES_DIR}/${name}`);
+        return { ok: true, code: 'copyDeleted', params: { name } };
+      }
+    }
+    return { ok: false, code: 'noFile' };
+  };
+
+  // Копия рома в формате устройства: chdman (CD → .chd) или встроенная правка картриджа.
+  // A device-format copy of the ROM: chdman (CD → .chd) or the built-in cartridge fix.
+  const handleRomCreateCopy = async (row: UnifiedGameRow, targetExt: string): Promise<RomActionResult> => {
+    if (isAnyProcessRunning) return { ok: false, code: 'busy' };
+    const ext = targetExt.toLowerCase();
+    if (ext === '.chd') {
+      if (!isNativeDesktopHost) return { ok: false, code: 'copyNeedsApp' };
+      try {
+        const st = await (await fetch('/api/native/converter/status', { cache: 'no-store' })).json();
+        if (!st?.chdmanAvailable) return { ok: false, code: 'copyNoChdman' };
+      } catch {
+        return { ok: false, code: 'copyNeedsApp' };
+      }
+    }
+    const found = await resolveRomForRow(row);
+    if (!found) return { ok: false, code: 'noFile' };
+    const r = found.rom;
+    const units = romUnits(r);
+    setIsOrganizing(true);
+    setProgressPct(2);
+    try {
+      let made = 0;
+      let bytes = 0;
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        const file = u.fileObj;
+        const dir = u.parentHandle;
+        if (!file || !dir) continue;
+        const stem = stemOf(file.name);
+        setCurrentActionText(`${stem}${ext} (${i + 1}/${units.length})`);
+        setProgressPct(Math.round(((i + 0.5) / units.length) * 100));
+        if (ext === '.chd') {
+          const copiesDir = await dir.getDirectoryHandle(COPIES_DIR, { create: true });
+          const form = new FormData();
+          form.append('targetExt', '.chd');
+          form.append('baseName', stem);
+          form.append('console', String(r.consoleCode || '').toLowerCase());
+          form.append('entryFile', file, file.name);
+          for (const cf of u.companionFiles || []) form.append('companionFiles', cf, cf.name);
+          // Своё окно: Go кладёт CHD сразу в папку копий. / Own window: Go puts the CHD straight into the copies folder.
+          const diskOut = copiesDir?.__aegisNativeFs && typeof copiesDir.path === 'string' ? copiesDir.path : '';
+          if (diskOut) form.append('outDir', diskOut);
+          const resp = await fetch('/api/native/converter/chd', { method: 'POST', body: form });
+          if (!resp.ok) {
+            const txt = (await resp.text().catch(() => '')).slice(0, 400);
+            return { ok: false, code: 'error', params: { msg: txt || String(resp.status) } };
+          }
+          const notes = resp.headers.get('X-Converter-Notes');
+          if (notes) {
+            try {
+              addLog(`${stem}: ${decodeURIComponent(notes)}`);
+            } catch {}
+          }
+          if (resp.headers.get('X-Output-Mode') === 'disk') {
+            await resp.json().catch(() => null);
+          } else {
+            const blob = await resp.blob();
+            const fh = await copiesDir.getFileHandle(`${stem}.chd`, { create: true });
+            const w = await fh.createWritable();
+            await blob.stream().pipeTo(w);
+          }
+          try {
+            bytes += (await (await copiesDir.getFileHandle(`${stem}.chd`)).getFile()).size || 0;
+          } catch {}
+          made++;
+        } else {
+          const rule = describeFormatConversion(r.consoleCode.toUpperCase(), extOf(file.name), ext);
+          if (!(rule.conversionKind === 'builtin_binary' && rule.actionType === 'cart_header_fix')) {
+            return { ok: false, code: 'copyAtBuild' };
+          }
+          bytes += await makeCartridgeCopy(dir, file, ext);
+          made++;
+        }
+      }
+      if (made === 0) return { ok: false, code: 'noFile' };
+      const mb = (bytes / (1024 * 1024)).toFixed(1);
+      addLog(`📦 ${r.cleanTitle || r.fileName}: ${COPIES_DIR}/*${ext} × ${made} (${mb} MB)`);
+      return { ok: true, code: 'copyMade', params: { ext, n: made, mb } };
+    } catch (e: any) {
+      return { ok: false, code: 'error', params: { msg: String(e?.message || e) } };
+    } finally {
+      setIsOrganizing(false);
+      setCurrentActionText('');
+      setProgressPct(100);
+    }
+  };
+
+  // Медиа рома: папка рома и, при отдельной папке медиа, она тоже. / The ROM's media: its folder and the separate media home, if any.
+  const romMediaBases = async (row: UnifiedGameRow): Promise<{ bases: any[]; stems: string[] } | null> => {
+    const loc = await resolveRowMediaDir(row).catch(() => null);
+    if (!loc) return null;
+    const bases = [loc.dir];
+    try {
+      const home = await mediaHomeFor(loc.dir);
+      if (home && home !== loc.dir) bases.push(home);
+    } catch {}
+    return { bases, stems: Array.from(new Set([...loc.stems, row.title].filter(Boolean))) };
+  };
+
+  const romMediaUrlsRef = useRef<string[]>([]);
+  const handleRomListMedia = async (row: UnifiedGameRow): Promise<RomMediaFile[] | null> => {
+    for (const u of romMediaUrlsRef.current) URL.revokeObjectURL(u);
+    romMediaUrlsRef.current = [];
+    const loc = await romMediaBases(row);
+    if (!loc) return null;
+    const out: RomMediaFile[] = [];
+    for (let b = 0; b < loc.bases.length; b++) {
+      const items = await listGameMediaInDir<any>(loc.bases[b], loc.stems);
+      for (const it of items) {
+        let url = '';
+        if (it.file instanceof Blob) {
+          url = URL.createObjectURL(it.file);
+          romMediaUrlsRef.current.push(url);
+        } else {
+          const p = nativePathOf(it.file);
+          if (p) url = nativeReadUrl(p);
+        }
+        out.push({ key: `${b}:${it.rel}`, kind: it.kind, name: it.name, rel: it.rel, size: Number(it.file?.size || 0), url });
+      }
+    }
+    return out;
+  };
+
+  const handleRomDeleteMedia = async (row: UnifiedGameRow, key: string): Promise<RomActionResult> => {
+    const loc = await romMediaBases(row);
+    const i = key.indexOf(':');
+    const base = loc?.bases[Number(key.slice(0, i))];
+    const rel = key.slice(i + 1);
+    if (!base || !(await removeRelFile(base, rel))) return { ok: false, code: 'noFile' };
+    addLog(`🗑 ${rel}`);
+    return { ok: true, code: 'mediaDeleted', params: { name: rel } };
+  };
+
+  const handleRomAddMedia = async (row: UnifiedGameRow, kind: GameMediaKind, file: File): Promise<RomMediaAddResult> => {
+    const loc = await resolveRowMediaDir(row).catch(() => null);
+    if (!loc) return { ok: false, code: 'noFolder' };
+    const stem = loc.stems[0] || stemOf(row.oldFile || row.title);
+    const target = mediaTargetFor(kind, stem, file.name);
+    try {
+      const home = await mediaHomeFor(loc.dir, { create: true });
+      await writeMediaFile(home, target, file);
+      addLog(`🖼 ${target.dir}/${target.name}`);
+      return {
+        ok: true,
+        code: 'mediaAdded',
+        params: { name: `${target.dir}/${target.name}` },
+        field: target.field,
+        path: `./${target.dir}/${target.name}`,
+      };
+    } catch (e: any) {
+      return { ok: false, code: 'error', params: { msg: String(e?.message || e) } };
+    }
+  };
+
+  const romActionsApi: RomActionsApi = {
+    renameFile: handleRomRenameFile,
+    move: handleRomMove,
+    remove: handleRomDelete,
+    reveal: handleRomReveal,
+    listCopies: handleRomListCopies,
+    createCopy: handleRomCreateCopy,
+    deleteCopy: handleRomDeleteCopy,
+    listMedia: handleRomListMedia,
+    deleteMedia: handleRomDeleteMedia,
+    addMedia: handleRomAddMedia,
   };
 
   const handleMassSplitRoms = async (
@@ -10329,6 +11376,7 @@ export function App() {
         onChangeSdFirmwareId={(fw) => setSdFirmwareId(fw as any)}
         onMassDeleteRoms={(ids: string[]) => void runWithSessionRoms('handleMassDeleteRoms', ids)}
         onMassMoveRoms={(ids: string[]) => void runWithSessionRoms('handleMassMoveRoms', ids)}
+        romActions={romActionsApi}
         onEditorWriteGamelist={(ids) => void runWithSessionRoms('handleEditorWriteGamelist', ids)}
         onEditorScrapeMedia={(ids) => void runWithSessionRoms('handleEditorScrapeMedia', ids)}
         onMassSplitRoms={(mode) => void runWithSessionRoms('handleMassSplitRoms', mode)}
@@ -10364,6 +11412,12 @@ export function App() {
         combineAddToLibrary={combineAddToLibrary}
         onChangeCombineAddToLibrary={setCombineAddToLibrary}
         bufferPreviewItems={bufferPreviewItems}
+        bufferActionTotals={bufferActionTotals}
+        combineExistingPolicy={combineExistingPolicy}
+        onChangeCombineExistingPolicy={setCombineExistingPolicy}
+        onChangeBufferItemPolicy={(id: string, policy: BufferExistingPolicy) =>
+          setBufferPolicyOverrides((prev) => ({ ...prev, [id]: policy }))
+        }
         onRunBufferAutoProcess={handleRunBufferAutoProcess}
         onDownloadBufferCmdScript={handleDownloadBufferCmdScript}
         isNativeDesktopHost={isNativeDesktopHost}
@@ -10567,6 +11621,7 @@ export function App() {
         onDismissRun={() => setSetupRun(null)}
         onStop={handleSetupStop}
         onNavigate={handleTourNavigate}
+        onAnswerExisting={(p) => setupAskResolveRef.current?.(p)}
       />
 
       {/* R36S (ArkOS / DarkOS) Media Preview Modal */}

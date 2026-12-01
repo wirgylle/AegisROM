@@ -96,6 +96,13 @@ export interface SavedBuildRecord {
   lastSyncedAt?: string;
   items: SavedBuildItem[];
   portMasterSlugs: string[];
+  /**
+   * id игр библиотеки по консолям сборки на момент записи: по ним «Обновить из библиотеки»
+   * отличает новые ромы от старых, не вошедших в сборку (utils/buildUpdate.ts).
+   * Library game ids for the build's consoles at write time: "Update from library" uses them to
+   * tell new ROMs from old ones that were left out (utils/buildUpdate.ts).
+   */
+  knownLibraryIds?: string[];
 }
 
 export type FilenameTokenId = 'name' | 'year' | 'region' | 'bitness' | 'console' | 'status';
@@ -129,9 +136,15 @@ export interface BufferRomPreviewItem {
   proposedFileName: string;
   targetFolderRelPath: string;
   actionLabel: string;
+  /** Вид действия при запуске (см. utils/bufferConflicts). / Action kind on run. */
+  actionKind: import('../utils/bufferConflicts').BufferActionKind;
   isDuplicateOrJunk: boolean;
   fileSize: number;
   crc32: string;
+  /** Путь такой же игры в библиотеке, если есть. / Path of the same game in the library, if any. */
+  existingPath?: string;
+  /** Решение для совпадения с библиотекой. / Choice for a library match. */
+  existingPolicy?: import('../utils/bufferConflicts').BufferExistingPolicy;
 }
 
 export interface PortMasterPcRuntimeInfo {

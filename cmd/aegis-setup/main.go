@@ -62,7 +62,13 @@ func main() {
 	targetDir := flag.String("target", winsetup.DefaultProgramFilesDir(), "")
 	cleanupOld := flag.Bool("cleanup", true, "")
 	createShortcuts := flag.Bool("shortcuts", true, "")
+	langFlag := flag.String("lang", "", "")
 	flag.Parse()
+	if *langFlag != "" {
+		winsetup.SetLang(*langFlag)
+	} else {
+		winsetup.InitLang()
+	}
 
 	if *elevUninstall {
 		if err := winsetup.PerformUninstallAll(); err != nil {
@@ -79,7 +85,7 @@ func main() {
 			LaunchAfter:      false,
 		}
 		if _, err := winsetup.PerformInstall(opts, writeEmbeddedAegisExe, embeddedIco); err != nil {
-			winsetup.MessageBox(0, "Ошибка установки:\n"+err.Error(), "AegisROM Setup", winsetup.MB_OK|winsetup.MB_ICONERROR)
+			winsetup.MessageBox(0, winsetup.Tf("err.install.body", err.Error()), winsetup.T("err.install.title"), winsetup.MB_OK|winsetup.MB_ICONERROR)
 			os.Exit(1)
 		}
 		os.Exit(0)

@@ -77,6 +77,10 @@ for s in 16 32 128 256 512; do
   sips -z "$d" "$d" public/aegisrom-icon.png --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AegisROM.icns"
+
+# CFBundleLocalizations: без него WKWebView может отдавать navigator.language = en; язык ОС
+# интерфейс берёт ещё и из /api/native/system-langs. / Without it WKWebView may report
+# navigator.language = en; the UI also reads the OS language from /api/native/system-langs.
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -87,6 +91,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>io.github.wirgylle.aegisrom</string>
   <key>CFBundleExecutable</key><string>AegisROM</string>
   <key>CFBundleIconFile</key><string>AegisROM</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key>
+  <array><string>en</string><string>ru</string><string>de</string><string>es</string><string>ja</string><string>zh-Hans</string><string>sr-Latn</string><string>fr</string><string>it</string></array>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${SHORT_VERSION}</string>
   <key>CFBundleVersion</key><string>${VERSION}</string>

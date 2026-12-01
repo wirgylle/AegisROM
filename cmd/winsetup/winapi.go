@@ -237,7 +237,7 @@ func RunElevatedAndWait(exePath, args, workDir string) (uint32, error) {
 	sei.CbSize = uint32(unsafe.Sizeof(sei))
 	ok, _, err := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&sei)))
 	if ok == 0 {
-		return 1, fmt.Errorf("запрос прав администратора (UAC) отменён или недоступен: %v", err)
+		return 1, fmt.Errorf("%s: %v", T("err.uac"), err)
 	}
 	if sei.HProcess != 0 {
 		defer procCloseHandle.Call(sei.HProcess)

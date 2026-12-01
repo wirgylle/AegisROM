@@ -9,11 +9,20 @@ import {
   type AppSettings,
 } from '../utils/appSettings';
 import { WindowModeSetting } from './WindowModeSetting';
+import { StorageModeSetting } from './StorageModeSetting';
+import { saveDirectoryHandle } from '../utils/persistentHandles';
+import {
+  AEGIS_ROOT_HANDLE_KEY,
+  ensureStorageLayout,
+  getActiveStorageLayout,
+  setActiveStorageLayout,
+  type ActiveStorageLayout,
+} from '../utils/storageLayout';
 
 // Окно «Настройки»: значения по умолчанию, с которыми приложение открывается каждый раз.
 // Settings window: the defaults the app opens with every time.
 
-type TabId = 'general' | 'rename' | 'scraper' | 'delete' | 'combine';
+type TabId = 'general' | 'storage' | 'rename' | 'scraper' | 'delete' | 'combine';
 
 interface SettingsModalProps {
   onClose: () => void;
@@ -28,6 +37,8 @@ export function SettingsModal({ onClose, onSaved }: SettingsModalProps) {
   const [draft, setDraft] = useState<AppSettings>(() => ({ ...loadAppSettings() }));
   const [langDraft, setLangDraft] = useState<SupportedLanguage>(lang);
   const [tab, setTab] = useState<TabId>('general');
+  // Корень единой папки: выбранный в окне, применяется по «Сохранить». / Single-folder root, applied on Save.
+  const [layoutDraft, setLayoutDraft] = useState<ActiveStorageLayout | null>(() => getActiveStorageLayout());
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -40,8 +51,21 @@ export function SettingsModal({ onClose, onSaved }: SettingsModalProps) {
   const set = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) =>
     setDraft((d) => ({ ...d, [key]: value }));
 
-  const handleSave = () => {
-    const saved = saveAppSettings(draft);
+  const handleSave = async () => {
+    // Единая папка без корня не включается. / Single folder is not switched on without a root.
+    const next: AppSettings =
+      draft.storageMode === 'unified' && !layoutDraft ? { ...draft, storageMode: 'separate' } : draft;
+    if (next.storageMode === 'unified' && layoutDraft) {
+      let layout = layoutDraft;
+      try {
+        layout = (await ensureStorageLayout(layoutDraft.root, next.catalogMode)).layout;
+      } catch {}
+      await saveDirectoryHandle(AEGIS_ROOT_HANDLE_KEY, layout.root, layout.root.name);
+      if (getActiveStorageLayout()?.root !== layout.root) setActiveStorageLayout(layout);
+    } else if (next.storageMode === 'separate' && getActiveStorageLayout()) {
+      setActiveStorageLayout(null);
+    }
+    const saved = saveAppSettings(next);
     if (langDraft !== lang) setLang(langDraft);
     onSaved?.(saved);
     onClose();
@@ -49,6 +73,7 @@ export function SettingsModal({ onClose, onSaved }: SettingsModalProps) {
 
   const tabs: { id: TabId; label: string }[] = [
     { id: 'general', label: t('settings.tab.general') },
+    { id: 'storage', label: t('settings.tab.storage') },
     { id: 'rename', label: t('settings.tab.rename') },
     { id: 'scraper', label: t('settings.tab.scraper') },
     { id: 'delete', label: t('settings.tab.delete') },
@@ -98,7 +123,6 @@ export function SettingsModal({ onClose, onSaved }: SettingsModalProps) {
     bitness: t('cat.byBitness'),
     genre: t('cat.byGenre'),
     age: t('cat.byAge'),
-    studio: t('studio.by'),
   };
   const catalogLabel: Record<AppSettings['catalogMode'], string> = {
     r36s_flat_console: t('tools.lib.catalogMode.flat'),
@@ -268,6 +292,17 @@ export function SettingsModal({ onClose, onSaved }: SettingsModalProps) {
               </>
             )}
 
+            {tab === 'storage' && (
+              <StorageModeSetting
+                mode={draft.storageMode}
+                onModeChange={(v) => set('storageMode', v)}
+                catalogMode={draft.catalogMode}
+                onCatalogModeChange={(v) => set('catalogMode', v)}
+                layout={layoutDraft}
+                onLayoutChange={setLayoutDraft}
+              />
+            )}
+
             {tab === 'rename' && (
               <>
                 <div className="grid grid-cols-1 gap-3">
@@ -343,6 +378,22 @@ export function SettingsModal({ onClose, onSaved }: SettingsModalProps) {
                   {check('combineSortFolders', t('tools.comb.sortFolders'))}
                   {check('combineDedup1G1R', t('tools.comb.dedup1G1R'))}
                   {check('combineAddToLibrary', t('tools.comb.addToLibrary'))}
+                  {field(
+                    t('buf.existingLabel'),
+                    <select
+                      value={draft.combineExistingPolicy}
+                      onChange={(e) =>
+                        set('combineExistingPolicy', e.target.value as AppSettings['combineExistingPolicy'])
+                      }
+                      className={selectCls}
+                    >
+                      {APP_SETTINGS_CHOICES.combineExistingPolicy.map((v) => (
+                        <option key={v} value={v}>
+                          {t(`buf.policy.${v}`)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
                 <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                   <div className="text-xs font-bold text-slate-900 dark:text-slate-100">{t('settings.sdTitle')}</div>
@@ -369,7 +420,7 @@ export function SettingsModal({ onClose, onSaved }: SettingsModalProps) {
         <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => setDraft({ ...DEFAULT_APP_SETTINGS })}
+            onClick={() => setDraft((d) => ({ ...DEFAULT_APP_SETTINGS, storageMode: d.storageMode }))}
             className="h-8 px-3 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
           >
             {t('settings.reset')}
