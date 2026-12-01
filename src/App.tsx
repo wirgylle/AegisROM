@@ -7,6 +7,15 @@ import {
   type AppSettings,
   type LibraryViewMode,
 } from './utils/appSettings';
+import {
+  bufferActionKind,
+  indexLibraryMatches,
+  libraryMatchKey,
+  resolveExistingPolicy,
+  summarizeBufferActions,
+  uniqueSiblingName,
+  type BufferExistingPolicy,
+} from './utils/bufferConflicts';
 import { mergeSessionRowIntoDbRow } from './utils/sessionRowMerge';
 import {
   AEGIS_ROOT_HANDLE_KEY,
@@ -1895,6 +1904,12 @@ export function App() {
   const [combineAddToLibrary, setCombineAddToLibrary] = useState<boolean>(
     () => loadAppSettings().combineAddToLibrary
   );
+  // Ром из буфера уже есть в библиотеке: общее решение и решения по строкам.
+  // A buffer ROM is already in the library: the global choice and per-row choices.
+  const [combineExistingPolicy, setCombineExistingPolicy] = useState<BufferExistingPolicy>(
+    () => loadAppSettings().combineExistingPolicy
+  );
+  const [bufferPolicyOverrides, setBufferPolicyOverrides] = useState<Record<string, BufferExistingPolicy>>({});
 
   const stopRequestedRef = useRef<boolean>(false);
   // Сколько файлов BIOS сканер пропустил (не игры). / How many BIOS files the scan skipped (not games).
@@ -1993,6 +2008,7 @@ export function App() {
         setCombineSortFolders(s.combineSortFolders);
         setCombineDedup1G1R(s.combineDedup1G1R);
         setCombineAddToLibrary(s.combineAddToLibrary);
+        setCombineExistingPolicy(s.combineExistingPolicy);
         setSdFirmwareId(s.sdFirmwareId);
       }),
     []
@@ -6816,6 +6832,7 @@ export function App() {
       setBufferDirHandle(dirHandle);
       setBufferFolderName(folderTitle);
       setBufferScannedRoms(deduped);
+      setBufferPolicyOverrides({});
       addLog(
         tf('app.buf.scannedLog', {
           name: folderTitle,
@@ -6890,9 +6907,8 @@ export function App() {
 
   const bufferPreviewItems: BufferRomPreviewItem[] = useMemo(() => {
     const sourceList = bufferScannedRoms.length > 0 ? bufferScannedRoms : roms;
-    const existingKeys = new Set(
-      roms.filter((r) => r.status === 'verified').map((r) => `${r.consoleCode}::${r.comparisonKey}`)
-    );
+    const isFromBuffer = bufferScannedRoms.length > 0;
+    const libraryIndex = indexLibraryMatches(roms);
 
     return sourceList.map((r) => {
       const meta = CONSOLE_CATALOG[r.consoleCode] || CONSOLE_CATALOG.psx;
@@ -6902,22 +6918,19 @@ export function App() {
         ? resolveFolderPathForCatalogMode(r.consoleCode, meta.generationFolder, catalogMode)
         : t('cat.rootFolder');
 
-      const isFromBuffer = bufferScannedRoms.length > 0;
-      const matchesExisting =
-        isFromBuffer && existingKeys.has(`${r.consoleCode}::${r.comparisonKey}`);
-
-      let actionLabel = t('app.buf.actRenameSort');
-      if (r.status === 'junk_bad_dump') {
-        actionLabel = deleteJunkPermanently ? t('app.buf.actDelJunk') : t('app.buf.actToJunk');
-      } else if (r.status === 'duplicate_clone') {
-        actionLabel = combineDedup1G1R
-          ? t('app.buf.actQuarantine')
-          : t('app.buf.actCopyRename');
-      } else if (matchesExisting) {
-        actionLabel = tf('app.buf.actUpdateReplace', {
-          reg: normalizeRegionTag(r.region, r.isRussian),
-        });
-      }
+      const libMatch = isFromBuffer ? libraryIndex.get(libraryMatchKey(r)) : undefined;
+      const existingPolicy = libMatch
+        ? resolveExistingPolicy(r.id, bufferPolicyOverrides, combineExistingPolicy)
+        : undefined;
+      const actionKind = bufferActionKind({
+        status: r.status,
+        dedup1G1R: combineDedup1G1R,
+        deleteJunkPermanently,
+        matchesLibrary: !!libMatch,
+        policy: existingPolicy || combineExistingPolicy,
+      });
+      // Клон без 1G1R пишется как обычный ром. / A clone without 1G1R is written like a normal ROM.
+      const actionLabel = t(`buf.kind.${actionKind}`);
 
       return {
         id: r.id,
@@ -6933,12 +6946,17 @@ export function App() {
         proposedFileName: proposedName,
         targetFolderRelPath: targetFolder,
         actionLabel,
-        isDuplicateOrJunk: r.status !== 'verified',
+        actionKind,
+        isDuplicateOrJunk: r.status !== 'verified' || actionKind === 'keep_old',
         fileSize: r.fileSize,
         crc32: r.headerlessCrc32,
+        existingPath: libMatch ? libMatch.relativePath || libMatch.fileName : undefined,
+        existingPolicy,
       };
     });
-  }, [bufferScannedRoms, roms, filenameConfig, catalogMode, combineSortFolders, combineDedup1G1R, deleteJunkPermanently, lang]);
+  }, [bufferScannedRoms, roms, filenameConfig, catalogMode, combineSortFolders, combineDedup1G1R, deleteJunkPermanently, combineExistingPolicy, bufferPolicyOverrides, lang]);
+
+  const bufferActionTotals = useMemo(() => summarizeBufferActions(bufferPreviewItems), [bufferPreviewItems]);
 
   const handleDownloadBufferCmdScript = () => {
     const sourceList = bufferScannedRoms.length > 0 ? bufferScannedRoms : roms;
@@ -6956,7 +6974,15 @@ export function App() {
       '',
     ];
 
+    // «Оставить старый» в скрипте тоже пропускается. / "Keep the old one" is skipped in the script too.
+    const cmdLibIndex = bufferScannedRoms.length > 0 ? indexLibraryMatches(roms) : new Map<string, ScannedRomFile>();
     for (const r of sourceList) {
+      if (
+        r.status === 'verified' &&
+        cmdLibIndex.has(libraryMatchKey(r)) &&
+        resolveExistingPolicy(r.id, bufferPolicyOverrides, combineExistingPolicy) === 'keep_old'
+      )
+        continue;
       const meta = CONSOLE_CATALOG[r.consoleCode] || CONSOLE_CATALOG.psx;
       const winRel = r.relativePath.replace(/\//g, '\\');
       if (r.status !== 'verified' && combineDedup1G1R) {
@@ -7094,6 +7120,79 @@ export function App() {
     let movedOrCopied = 0;
     let quarantinedDups = 0;
     let removedFromBuffer = 0;
+    // Совпадения с библиотекой: только при разборе буфера (не для мастера настройки).
+    // Library matches: only when sorting the buffer (not for the setup wizard).
+    const checkLibrary = !override && bufferScannedRoms.length > 0;
+    const libraryIndex = checkLibrary ? indexLibraryMatches(romsRef.current) : new Map<string, ScannedRomFile>();
+    const keptInBuffer: ScannedRomFile[] = [];
+    const replacedOldIds = new Set<string>();
+    let keptOld = 0;
+    let replacedCount = 0;
+    let keptBoth = 0;
+    // Имена в папке назначения, чтобы «оставить оба» не затёр файл. / Names in a folder, so "keep both" never overwrites.
+    const dirNamesCache = new Map<any, Set<string>>();
+    const dirNames = async (dir: any): Promise<Set<string>> => {
+      let set = dirNamesCache.get(dir);
+      if (!set) {
+        set = new Set<string>();
+        try {
+          for await (const entry of dir.values()) set.add(String(entry.name).toLowerCase());
+        } catch {}
+        dirNamesCache.set(dir, set);
+      }
+      return set;
+    };
+    // Где лежат файлы старой копии в библиотеке. / Where the old library copy's files are.
+    const locateOldFiles = async (old: ScannedRomFile): Promise<{ dir: any; names: string[] }[]> => {
+      const parts = old.isMultiDisc && Array.isArray(old.discs) && old.discs.length > 0 ? old.discs : [old];
+      const out: { dir: any; names: string[] }[] = [];
+      for (const part of parts) {
+        const hit = await resolveRomForLaunch({
+          relativePath: part.relativePath,
+          parentHandle: part.parentHandle,
+          altNames: [part.fileName],
+        });
+        if (!hit) continue;
+        const names = [hit.file.name, ...(hit.companionFiles || []).map((f) => f.name)];
+        if (part === parts[0] && old.isMultiDisc && old.m3uFileName) names.push(old.m3uFileName);
+        out.push({ dir: hit.dir, names });
+      }
+      return out;
+    };
+    // Удаляет старые файлы, кроме только что записанных поверх них. / Deletes old files except those just written over.
+    const removeOldFiles = async (
+      old: { dir: any; names: string[] }[],
+      newDir: any,
+      newNames: string[]
+    ): Promise<string | null> => {
+      const fresh = new Set(newNames.map((n) => n.toLowerCase()));
+      let firstErr: string | null = null;
+      for (const part of old) {
+        const sameDir = await isSameDirHandle(part.dir, newDir);
+        for (const name of part.names) {
+          if (sameDir && fresh.has(name.toLowerCase())) continue;
+          try {
+            await part.dir.removeEntry(name);
+          } catch (err) {
+            if (!firstErr) firstErr = String(err);
+          }
+        }
+      }
+      return firstErr;
+    };
+    // Имена файлов, которые writeRomWithCompanionsToDir пишет для рома. / File names the writer produces.
+    const writtenNamesFor = (r: ScannedRomFile, name: string): string[] => {
+      const out = [name];
+      const comps = r.companionFiles || [];
+      if (comps.length > 0 && r.cueText && name.toLowerCase().endsWith('.cue')) {
+        const stem = name.replace(/\.[^/.]+$/, '');
+        comps.forEach((c, idx) => {
+          const ext = c.name.slice(c.name.lastIndexOf('.')).toLowerCase() || '.bin';
+          out.push(comps.length === 1 ? `${stem}${ext}` : `${stem} (Track ${String(idx + 1).padStart(2, '0')})${ext}`);
+        });
+      }
+      return out;
+    };
 
     try {
       for (let i = 0; i < sourceList.length; i++) {
@@ -7143,6 +7242,22 @@ export function App() {
           continue;
         }
 
+        const libMatch = checkLibrary ? libraryIndex.get(libraryMatchKey(r)) : undefined;
+        const policy: BufferExistingPolicy | null = libMatch
+          ? resolveExistingPolicy(r.id, bufferPolicyOverrides, combineExistingPolicy)
+          : null;
+        const oldPath = libMatch ? libMatch.relativePath || libMatch.fileName : '';
+
+        if (policy === 'keep_old') {
+          keptOld++;
+          keptInBuffer.push(r);
+          addLog(tf('buf.log.keptOld', { file: r.fileName, old: oldPath }));
+          continue;
+        }
+
+        // Старые файлы ищем до записи нового. / Find the old files before writing the new one.
+        const oldFiles = policy === 'replace' && libMatch ? await locateOldFiles(libMatch) : [];
+
         const meta = CONSOLE_CATALOG[r.consoleCode] || CONSOLE_CATALOG.psx;
         const relFolder = combineSortFolders
           ? resolveFolderPathForCatalogMode(r.consoleCode, meta.generationFolder, catalogMode)
@@ -7158,8 +7273,21 @@ export function App() {
         await destMediaHome.getDirectoryHandle('videos', { create: true });
 
         if (r.isMultiDisc && Array.isArray(r.discs) && r.discs.length > 1) {
+          let setToWrite = r;
+          if (policy === 'keep_both') {
+            const baseFolder = (
+              r.multiDiscFolderName ||
+              buildMultiDiscFolderName(r.cleanTitle, normalizeRegionTag(r.region, r.isRussian), r.isRussian)
+            )
+              .replace(/[<>:"/\\|?*]/g, '_')
+              .trim();
+            const taken = await dirNames(destDirHandle);
+            const freeFolder = uniqueSiblingName(baseFolder, (n) => taken.has(n));
+            taken.add(freeFolder.toLowerCase());
+            setToWrite = { ...r, multiDiscFolderName: freeFolder };
+          }
           const grouped = await writeMultiDiscSetToConsoleDir(
-            r,
+            setToWrite,
             destDirHandle,
             relFolder || t('cat.rootFolder'),
             combineMoveMode === 'move',
@@ -7176,11 +7304,40 @@ export function App() {
               path: grouped.relativePath,
             })
           );
+          if (policy === 'replace' && libMatch) {
+            const gameDir = grouped.discs?.[0]?.parentHandle || destDirHandle;
+            const fresh = [
+              ...(grouped.discs || []).flatMap((d) => writtenNamesFor(d, d.fileName)),
+              grouped.m3uFileName || '',
+            ].filter(Boolean);
+            if (oldFiles.length === 0) {
+              addLog(tf('buf.log.replaceOldMissing', { dst: grouped.relativePath, old: oldPath }));
+            } else {
+              const err = await removeOldFiles(oldFiles, gameDir, fresh);
+              addLog(
+                err
+                  ? tf('buf.log.replaceOldFailed', { dst: grouped.relativePath, old: oldPath, err })
+                  : tf('buf.log.replaced', { old: oldPath, dst: grouped.relativePath })
+              );
+            }
+            replacedOldIds.add(libMatch.id);
+            replacedCount++;
+          } else if (policy === 'keep_both') {
+            keptBoth++;
+            addLog(tf('buf.log.keptBoth', { dst: grouped.relativePath }));
+          }
           processedWinners.push(grouped);
           continue;
         }
 
-        const newFileName = computeCanonicalNameForRom(r, filenameConfig);
+        let newFileName = computeCanonicalNameForRom(r, filenameConfig);
+        if (policy === 'keep_both') {
+          const taken = await dirNames(destDirHandle);
+          newFileName = uniqueSiblingName(newFileName, (n) => taken.has(n));
+          for (const n of writtenNamesFor(r, newFileName)) taken.add(n.toLowerCase());
+        }
+        // Новый файл пишется первым; старый удаляется только после успешной записи.
+        // The new file is written first; the old one is deleted only after a successful write.
         await writeRomWithCompanionsToDir(r, destDirHandle, newFileName);
         // Сохранения из буфера едут в библиотеку вместе с ромом (копией или переносом, как сам ром).
         // Saves from the buffer go to the library with the ROM (copied or moved, like the ROM).
@@ -7210,6 +7367,37 @@ export function App() {
         const nextPath = relFolder ? `${relFolder}/${newFileName}` : newFileName;
         addLog(tf('app.buf.logToLib', { src: r.fileName, dst: nextPath }));
 
+        if (policy === 'replace' && libMatch) {
+          if (oldFiles.length === 0) {
+            addLog(tf('buf.log.replaceOldMissing', { dst: nextPath, old: oldPath }));
+          } else {
+            // Сохранения старой копии переезжают к новой. / The old copy's saves move to the new one.
+            for (const part of oldFiles) {
+              if (
+                (await isSameDirHandle(part.dir, destDirHandle)) &&
+                romStem(part.names[0]).toLowerCase() === romStem(newFileName).toLowerCase()
+              )
+                continue;
+              try {
+                await carryRomSaves(part.dir, destDirHandle, romStem(part.names[0]), romStem(newFileName), {
+                  mode: 'move',
+                });
+              } catch {}
+            }
+            const err = await removeOldFiles(oldFiles, destDirHandle, writtenNamesFor(r, newFileName));
+            addLog(
+              err
+                ? tf('buf.log.replaceOldFailed', { dst: nextPath, old: oldPath, err })
+                : tf('buf.log.replaced', { old: oldPath, dst: nextPath })
+            );
+          }
+          replacedOldIds.add(libMatch.id);
+          replacedCount++;
+        } else if (policy === 'keep_both') {
+          keptBoth++;
+          addLog(tf('buf.log.keptBoth', { dst: nextPath }));
+        }
+
         processedWinners.push({
           ...r,
           fileName: newFileName,
@@ -7235,6 +7423,17 @@ export function App() {
         await writeGamelistXmlToHandle(cHandle, cRoms);
       }
 
+      // Заменённые старые копии убираем из списка библиотеки. / Drop replaced old copies from the library list.
+      if (replacedOldIds.size > 0) {
+        const kept = romsRef.current.filter((x) => !replacedOldIds.has(x.id));
+        romsRef.current = kept;
+        if (!(combineAddToLibrary && processedWinners.length > 0)) {
+          setRoms(kept);
+          setScanRevision((n) => n + 1);
+          syncScannedRomsIntoDb(kept, activeTargetHandle.name, false);
+        }
+      }
+
       if (combineAddToLibrary && processedWinners.length > 0) {
         const merged =
           romsRef.current.length > 0
@@ -7247,8 +7446,10 @@ export function App() {
         syncScannedRomsIntoDb(merged, activeTargetHandle.name, false);
       }
 
+      // В режиме «переместить» в списке остаются только пропущенные (они лежат в буфере).
+      // In move mode only the skipped ones stay listed (they are still in the buffer).
       if (!override && combineMoveMode === 'move' && bufferScannedRoms.length > 0) {
-        setBufferScannedRoms([]);
+        setBufferScannedRoms(keptInBuffer);
       }
 
       addLog(
@@ -7258,6 +7459,9 @@ export function App() {
           cleaned: removedFromBuffer,
         })
       );
+      if (keptOld + replacedCount + keptBoth > 0) {
+        addLog(tf('buf.doneExtra', { kept: keptOld, replaced: replacedCount, both: keptBoth }));
+      }
 
       if (autoScrapeAfterSort && processedWinners.length > 0) {
         await autoEnrichMediaFromBatchScraper(processedWinners, activeTargetHandle.name);
@@ -10989,6 +11193,12 @@ export function App() {
         combineAddToLibrary={combineAddToLibrary}
         onChangeCombineAddToLibrary={setCombineAddToLibrary}
         bufferPreviewItems={bufferPreviewItems}
+        bufferActionTotals={bufferActionTotals}
+        combineExistingPolicy={combineExistingPolicy}
+        onChangeCombineExistingPolicy={setCombineExistingPolicy}
+        onChangeBufferItemPolicy={(id: string, policy: BufferExistingPolicy) =>
+          setBufferPolicyOverrides((prev) => ({ ...prev, [id]: policy }))
+        }
         onRunBufferAutoProcess={handleRunBufferAutoProcess}
         onDownloadBufferCmdScript={handleDownloadBufferCmdScript}
         isNativeDesktopHost={isNativeDesktopHost}

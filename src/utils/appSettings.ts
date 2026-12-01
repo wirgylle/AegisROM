@@ -50,6 +50,8 @@ export interface AppSettings {
   combineSortFolders: boolean;
   combineDedup1G1R: boolean;
   combineAddToLibrary: boolean;
+  /** Ром из буфера уже есть в библиотеке. / A buffer ROM is already in the library. */
+  combineExistingPolicy: 'keep_old' | 'replace' | 'keep_both';
   // Флешка / SD card
   sdFirmwareId: SdFirmwareId;
   // Хранение / Storage
@@ -74,6 +76,7 @@ export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = Object.freeze({
   combineSortFolders: true,
   combineDedup1G1R: true,
   combineAddToLibrary: true,
+  combineExistingPolicy: 'keep_old',
   sdFirmwareId: 'r36s_arkos',
   storageMode: 'separate',
 });
@@ -88,6 +91,7 @@ export const APP_SETTINGS_CHOICES = {
   catalogMode: ['r36s_flat_console', 'gen_then_console', 'r36s_gen_direct'],
   priorityPreset: ['rus_first', 'usa_first', 'eur_first', 'jpn_first'],
   combineMoveMode: ['move', 'copy'],
+  combineExistingPolicy: ['keep_old', 'replace', 'keep_both'],
   sdFirmwareId: SD_REPAIR_FIRMWARE_IDS,
   storageMode: ['separate', 'unified'],
 } as const satisfies { [K in keyof AppSettings]?: readonly AppSettings[K][] };

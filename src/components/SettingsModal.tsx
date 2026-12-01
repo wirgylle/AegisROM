@@ -378,6 +378,22 @@ export function SettingsModal({ onClose, onSaved }: SettingsModalProps) {
                   {check('combineSortFolders', t('tools.comb.sortFolders'))}
                   {check('combineDedup1G1R', t('tools.comb.dedup1G1R'))}
                   {check('combineAddToLibrary', t('tools.comb.addToLibrary'))}
+                  {field(
+                    t('buf.existingLabel'),
+                    <select
+                      value={draft.combineExistingPolicy}
+                      onChange={(e) =>
+                        set('combineExistingPolicy', e.target.value as AppSettings['combineExistingPolicy'])
+                      }
+                      className={selectCls}
+                    >
+                      {APP_SETTINGS_CHOICES.combineExistingPolicy.map((v) => (
+                        <option key={v} value={v}>
+                          {t(`buf.policy.${v}`)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
                 <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                   <div className="text-xs font-bold text-slate-900 dark:text-slate-100">{t('settings.sdTitle')}</div>
