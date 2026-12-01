@@ -440,7 +440,6 @@ export function hubGroups(t: T, mode: HubModeId): HubGroup[] {
         ['nameBuilder', TextCursorInput],
       ]),
       grp(t, 'order', [['g1r', Layers], ['multiDisc', Disc3], ['sortRules', FolderTree], ['cleanup', FolderSearch]]),
-      grp(t, 'hacks', [['patcher', Wand2]]),
     ];
   }
   if (mode === 'sd_folder') {
@@ -451,7 +450,12 @@ export function hubGroups(t: T, mode: HubModeId): HubGroup[] {
       grp(t, 'order', [['g1r', Layers], ['cleanup', FolderSearch]]),
     ];
   }
-  return [grp(t, 'buffer', [['buffer', Inbox]]), grp(t, 'mass', [['mass', Boxes]])];
+  // Хаки и патчи живут в Комбайне (запрос Valentin 2026-12-01). / Hacks & patches live in Combine.
+  return [
+    grp(t, 'buffer', [['buffer', Inbox]]),
+    grp(t, 'mass', [['mass', Boxes]]),
+    grp(t, 'hacks', [['patcher', Wand2]]),
+  ];
 }
 
 export const HUB_MODE_ICONS: Record<HubModeId, LucideIcon> = {

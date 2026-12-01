@@ -3903,10 +3903,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                   <ScreenScraperPanel disabled={activeRunning} />
 </ToolWindow>
 
-<ToolWindow tool={hubTool(hubGroupsNow, 'patcher')} open={openTool === 'patcher'} onClose={closeTool}>
-                  <PatcherPanel disabled={activeRunning} />
-</ToolWindow>
-
                   {/* Core Library Action Grid: 1G1R, Online Rename, XML Rename, Phantom Cleanup, Multi-Disc .M3U */}
 <ToolWindow tool={hubTool(hubGroupsNow, 'g1r')} open={openTool === 'g1r'} onClose={closeTool}>
                     <button data-tool="g1r"
@@ -4345,6 +4341,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               {/* ======================================================== */}
               {toolsMode === 'combine' && (
                 <div className="space-y-4">
+<ToolWindow tool={hubTool(hubGroupsNow, 'patcher')} open={openTool === 'patcher'} onClose={closeTool}>
+                  <PatcherPanel disabled={activeRunning} />
+</ToolWindow>
 <ToolWindow tool={hubTool(hubGroupsNow, 'buffer')} open={openTool === 'buffer'} onClose={closeTool} wide>
                   {/* Clear human explanation */}
                   <div className="bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-xl p-3.5 text-xs space-y-1 aegis-ctx-inline">

@@ -58,7 +58,7 @@ Example: `Final Fantasy (U) [T+Rus1.0_Shedevr].nes` → `Final Fantasy (USA) [T+
 
 ## Patcher
 
-**Tools → ROM patcher.**
+**Tools → Combine → Hacks & patches → ROM patcher.**
 
 1. Pick a clean ROM and a patch file. The app shows the patch format and checks whether the ROM fits (by CRC32 for BPS and UPS).
 2. Pick a tag: translation (`T+Rus`, the language can be changed), hack, fix or custom.

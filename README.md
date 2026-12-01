@@ -69,7 +69,7 @@ The app scans your collection and identifies games by checksums and disc serial 
 > Features marked `beta` are already in the app but still in development: they may not always work, or may not work as expected. If something is wrong, please report it in [Issues](https://github.com/wirgylle/AegisROM/issues).
 
 ### 🛠 Tools
-Since `0.7.0` the Tools section looks like the Library: the **Library**, **Flash drive / Folder** and **Combine** sections are stacked, each with a row of portrait box-art cards. Similar tools share one card (Database, Media, Checks & titles, Order & cleanup, Hacks & patches). Hover shows what is inside; a click opens a centered window with a tab for each tool of the group.
+Since `0.7.0` the Tools section looks like the Library: the **Library**, **Flash drive / Folder** and **Combine** sections are stacked, each with a row of portrait box-art cards. Similar tools share one card (Database, Media, Checks & titles, Order & cleanup; in Combine also Buffer, Bulk and Hacks & patches). Hover shows what is inside; a click opens a centered window with a tab for each tool of the group.
 
 - **Scanning** with identification by CRC32 (including headerless ROMs) and disc serial codes (`SLUS`, `SCES`, `SLPS`). BIOS folders (`bios`, `PSX BIOS`…) and known BIOS files are skipped, so they no longer show up as unknown games; a badge in the Library removes such entries left from older scans.
 - **1G1R (one game, one ROM):** out of all versions of a game, the best one by your region priority is kept, for example `Russia → USA → Europe → Japan`.
