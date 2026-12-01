@@ -176,6 +176,7 @@ import { QuickTestModal, type QuickTestRequest } from './QuickTestModal';
 import { DonateModal } from './DonateModal';
 import { RomSavesPanel } from './RomSavesPanel';
 import { ManualButton } from './ManualViewer';
+import { AchievementsPanel } from './AchievementsPanel';
 import { MediaTidyModal, MediaTidyRunPanel } from './MediaTidyModal';
 import { SettingsModal } from './SettingsModal';
 import { loadAppSettings, subscribeAppSettings } from '../utils/appSettings';
@@ -4633,6 +4634,20 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                   refreshKey={quickTestReq ? 'playing' : 'idle'}
                   onAddLog={onAddLog}
                 />
+
+                {/* Достижения RetroAchievements: поддержка по хешу рома и список. */}
+                {/* RetroAchievements: support by the ROM hash and the list. */}
+                {!selectedGame.portMasterSlug && (
+                <AchievementsPanel
+                  gameKey={selectedGame.id}
+                  title={selectedGame.title}
+                  consoleCode={selectedGame.consoleShort}
+                  crc32={selectedGame.crc32}
+                  file={selectedGame.fileObj}
+                  romRef={romDiskRef}
+                  onAddLog={onAddLog}
+                />
+                )}
               </>
             );
           })()}

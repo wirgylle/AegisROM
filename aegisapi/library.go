@@ -137,6 +137,7 @@ func RegisterLibraryRoutes(mux *http.ServeMux, appDir string, touch func()) {
 	RegisterPortMasterInstallRoutes(mux, touch, nil)
 	RegisterThemeRoutes(mux, touch, nil)
 	RegisterExtrasRoutes(mux, appDir, touch, nil)
+	RegisterAchievementRoutes(mux, appDir, touch, nil)
 
 	mux.HandleFunc("/api/portmaster/download", func(w http.ResponseWriter, r *http.Request) {
 		targetURL := r.URL.Query().Get("url")
