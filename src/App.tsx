@@ -283,6 +283,25 @@ import {
 import { describeFormatConversion } from './utils/buildsAndConverterEngine';
 import { makeCartridgeCopy } from './utils/romCopyTargets';
 import { filesToDelete, planFixes, runFix, type FixOutcome } from './utils/romCheckActions';
+import {
+  categoryOf,
+  collectGameFiles,
+  dirOfRel,
+  fileKey,
+  filesToRemove,
+  formatBytes,
+  indexRemainingRows,
+  normRel,
+  protectFolderSiblings,
+  removeIfEmpty,
+  runDelete,
+  splitShared,
+  type DeleteCategory,
+  type DeleteFile,
+  type DeletePlan,
+  type RomDeleteApi,
+  type RomDeleteRunSummary,
+} from './utils/romDelete';
 import { locateRomFile, nativeDirPath, type LocatedRom } from './utils/romLocate';
 import { BIOS_HANDLE_KEY, loadBiosScanCache } from './utils/biosScan';
 import { buildBiosReport } from './utils/biosCheck';
@@ -10543,6 +10562,224 @@ export function App() {
     addMedia: handleRomAddMedia,
   };
 
+  // ---------- Удаление игр из библиотеки (окно RomDeleteModal) / Deleting games from the library ----------
+  // План: файлы каждой игры (ром, диски, медиа, сохранения, копии, патчи) минус то, что нужно другим ромам.
+  // The plan: each game's files (ROM, discs, media, saves, copies, patches) minus what other ROMs need.
+  const deleteDirByRel = async (base: any, relDir: string): Promise<any | null> => {
+    if (!base) return null;
+    const parts = String(relDir || '').split(/[\\/]/).filter(Boolean);
+    const walk = async (segs: string[]) => {
+      let d = base;
+      for (const p of segs) d = await d.getDirectoryHandle(p);
+      return d;
+    };
+    try {
+      return await walk(parts);
+    } catch {}
+    if (parts[0] && parts[0].toLowerCase() === String(base.name || '').toLowerCase()) {
+      try {
+        return await walk(parts.slice(1));
+      } catch {}
+    }
+    return null;
+  };
+
+  const probeTrash = async (): Promise<boolean> => {
+    if (!isNativeFsEnabled()) return false;
+    try {
+      const r = await fetch('/api/native/romcheck/trash', { cache: 'no-store' });
+      const data = await r.json();
+      return Boolean(r.ok && data?.available);
+    } catch {
+      return false;
+    }
+  };
+
+  const deletePathOf = (f: DeleteFile): string | null => {
+    const p = f.file ? nativePathOf(f.file) : null;
+    if (p) return p;
+    const dirPath = f.dir?.__aegisNativeFs && typeof f.dir.path === 'string' ? f.dir.path : '';
+    return dirPath ? `${dirPath.replace(/[\\/]+$/, '')}${dirPath.includes('\\') ? '\\' : '/'}${f.name}` : null;
+  };
+
+  const deleteCleanupRef = useRef<Map<string, Array<{ parent: any; name: string }>>>(new Map());
+
+  const handleRomDeletePlan = async (rows: UnifiedGameRow[], allRows: UnifiedGameRow[]): Promise<DeletePlan> => {
+    const ids = new Set(rows.map((r) => r.id));
+    const session = new Map(romsRef.current.filter((r) => ids.has(r.id)).map((r) => [r.id, r] as const));
+    const base = rootDirHandle || libraryDirHandle || (await resolveLibraryRootWithPermission());
+    const need = rows.filter((r) => {
+      const s = session.get(r.id);
+      return !(s && (s.fileObj || s.discs?.length));
+    });
+    const hydrated = new Map<string, ScannedRomFile>();
+    if (need.length && base) {
+      try {
+        const { roms: found } = await hydrateRomsFromDbRows(base, need);
+        for (const r of found) hydrated.set(r.id, r);
+      } finally {
+        setCurrentActionText('');
+        setProgressPct(100);
+      }
+    }
+    const isRomFile = (name: string) => {
+      const dot = name.lastIndexOf('.');
+      return dot > 0 && Boolean(EXT_TO_DEFAULT_CONSOLE[name.slice(dot).toLowerCase()]);
+    };
+    const all: DeleteFile[] = [];
+    const missing = new Set<string>();
+    const folders = new Map<string, any>();
+    const cleanup = new Map<string, Array<{ parent: any; name: string }>>();
+    for (const row of rows) {
+      const rom = session.get(row.id) || hydrated.get(row.id);
+      const units = rom ? romUnits(rom).filter((u) => u.parentHandle && u.fileName) : [];
+      if (!rom || units.length === 0) {
+        missing.add(row.id);
+        continue;
+      }
+      const multi = Boolean(rom.isMultiDisc && rom.discs && rom.discs.length > 1);
+      const unitInputs = units.map((u) => {
+        const dirKey = dirOfRel(u.relativePath);
+        folders.set(normRel(dirKey), u.parentHandle);
+        return { fileName: u.fileName, dirKey, dir: u.parentHandle, file: u.fileObj, companions: u.companionFiles, cueText: u.cueText };
+      });
+      const consoleDirKey = multi ? dirOfRel(unitInputs[0].dirKey) : unitInputs[0].dirKey;
+      const consoleDir = multi ? await deleteDirByRel(base, consoleDirKey) : unitInputs[0].dir;
+      if (consoleDir) folders.set(normRel(consoleDirKey), consoleDir);
+      if (multi && consoleDir) {
+        const folderName = units[0].relativePath.replace(/\\/g, '/').split('/').slice(-2, -1)[0] || '';
+        if (folderName) cleanup.set(row.id, [{ parent: consoleDir, name: folderName }]);
+      }
+      const loc = await resolveRowMediaDir(row).catch(() => null);
+      const mediaStems = Array.from(
+        new Set(
+          [
+            ...(loc?.stems || []),
+            ...(multi
+              ? [rom.multiDiscFolderName || row.multiDiscFolderName, rom.m3uFileName ? stemOf(rom.m3uFileName) : '']
+              : [stemOf(rom.fileName)]),
+          ]
+            .map((x) => String(x || '').trim())
+            .filter(Boolean)
+        )
+      );
+      const mediaBases: Array<{ dir: any; label: string }> = [];
+      if (consoleDir) {
+        mediaBases.push({ dir: consoleDir, label: consoleDirKey });
+        try {
+          const home = await mediaHomeFor(consoleDir);
+          if (home && home !== consoleDir && !(await isSameDirHandle(home, consoleDir))) {
+            mediaBases.push({ dir: home, label: `media/${consoleDirKey}` });
+          }
+        } catch {}
+      }
+      const files = await collectGameFiles({
+        rowId: row.id,
+        title: row.title,
+        units: unitInputs,
+        multi,
+        consoleDir,
+        consoleDirKey,
+        mediaStems,
+        mediaBases,
+        m3uFileName: rom.m3uFileName || row.m3uFileName,
+        patchNames: rom.mod?.availablePatches,
+      });
+      if (!files.some((f) => categoryOf(f.kind) === 'rom')) missing.add(row.id);
+      all.push(...files);
+    }
+    deleteCleanupRef.current = cleanup;
+    // Что остаётся: записи базы и файлы ромов в тех же папках. / What stays: DB records and ROM files in the same folders.
+    const idx = indexRemainingRows(allRows, ids);
+    const deletingKeys = new Set(all.filter((f) => categoryOf(f.kind) === 'rom').map((f) => fileKey(f.ownerDir, f.name)));
+    for (const [key, dir] of folders) await protectFolderSiblings(idx, dir, key, deletingKeys, isRomFile);
+    const { remove, kept } = splitShared(all, idx);
+    const byRow = new Map<string, DeleteFile[]>();
+    for (const f of remove) byRow.set(f.rowId, [...(byRow.get(f.rowId) || []), f]);
+    const trashOk = await probeTrash();
+    const allPaths = remove.every((f) => Boolean(deletePathOf(f)));
+    return {
+      games: rows.map((r) => ({ rowId: r.id, title: r.title, files: byRow.get(r.id) || [], missing: missing.has(r.id) })),
+      kept,
+      trash: trashOk && allPaths,
+      noTrashReason: trashOk ? (allPaths ? undefined : 'paths') : isNativeFsEnabled() ? 'os' : 'browser',
+    };
+  };
+
+  const handleRomDeleteRun = async (
+    plan: DeletePlan,
+    enabled: ReadonlySet<DeleteCategory>,
+    onProgress?: (done: number, total: number) => void
+  ): Promise<RomDeleteRunSummary> => {
+    const files = filesToRemove(plan, enabled);
+    setIsOrganizing(true);
+    try {
+      const res = await runDelete(
+        files,
+        plan.games.map((g) => g.rowId),
+        {
+          trash: plan.trash
+            ? async (paths) => {
+                const resp = await fetch('/api/native/romcheck/trash', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ paths }),
+                });
+                const data = await resp.json().catch(() => null);
+                return { ok: resp.ok && Boolean(data?.ok), error: data?.error || String(resp.status) };
+              }
+            : undefined,
+          pathOf: deletePathOf,
+          onProgress,
+        }
+      );
+      const removable = new Set(res.removableRowIds);
+      for (const [id, list] of deleteCleanupRef.current) {
+        if (!removable.has(id)) continue;
+        for (const c of list) await removeIfEmpty(c.parent, c.name);
+      }
+      const where = t(res.mode === 'trash' ? 'del.log.where.trash' : 'del.log.where.perm');
+      const doneByRow = new Map<string, DeleteFile[]>();
+      for (const f of res.done) doneByRow.set(f.rowId, [...(doneByRow.get(f.rowId) || []), f]);
+      for (const g of plan.games) {
+        const list = doneByRow.get(g.rowId) || [];
+        if (!list.length) continue;
+        addLog(
+          tf('del.log.game', {
+            title: g.title,
+            files: list.length,
+            size: formatBytes(list.reduce((s, f) => s + f.size, 0)),
+            where,
+          })
+        );
+      }
+      for (const k of plan.kept) addLog(tf('del.log.kept', { name: k.file.display, by: k.by }));
+      for (const x of res.failed) addLog(tf('del.log.fail', { name: x.file.display, err: x.error }));
+      const bytes = res.done.reduce((s, f) => s + f.size, 0);
+      addLog(tf('del.log.done', { count: removable.size, files: res.done.length, size: formatBytes(bytes) }));
+      return { ...res, bytes };
+    } finally {
+      setIsOrganizing(false);
+      setProgressPct(100);
+    }
+  };
+
+  const handleRomDeleteForget = (ids: string[], mode: 'db' | 'disk') => {
+    const set = new Set(ids);
+    if (romsRef.current.some((r) => set.has(r.id))) {
+      const next = romsRef.current.filter((r) => !set.has(r.id));
+      romsRef.current = next;
+      setRoms(next);
+    }
+    if (mode === 'db') addLog(tf('del.log.db', { count: ids.length }));
+  };
+
+  const romDeleteApi: RomDeleteApi = {
+    plan: handleRomDeletePlan,
+    run: handleRomDeleteRun,
+    forget: handleRomDeleteForget,
+  };
+
   const handleMassSplitRoms = async (
     splitMode: 'by_console' | 'alphabetical' | 'disc_vs_cartridge' | 'multidisc_subfolders'
   ) => {
@@ -11377,6 +11614,7 @@ export function App() {
         onMassDeleteRoms={(ids: string[]) => void runWithSessionRoms('handleMassDeleteRoms', ids)}
         onMassMoveRoms={(ids: string[]) => void runWithSessionRoms('handleMassMoveRoms', ids)}
         romActions={romActionsApi}
+        romDelete={romDeleteApi}
         onEditorWriteGamelist={(ids) => void runWithSessionRoms('handleEditorWriteGamelist', ids)}
         onEditorScrapeMedia={(ids) => void runWithSessionRoms('handleEditorScrapeMedia', ids)}
         onMassSplitRoms={(mode) => void runWithSessionRoms('handleMassSplitRoms', mode)}

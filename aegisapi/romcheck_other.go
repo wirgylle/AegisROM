@@ -8,6 +8,9 @@ import (
 	"runtime"
 )
 
+// trashAvailable: корзина есть только в сборке для Windows. / Only the Windows build has a Recycle Bin.
+const trashAvailable = false
+
 // moveToTrash: корзины без Windows здесь нет, страница удалит файл сама.
 // moveToTrash: no recycle bin outside Windows here; the page deletes the file itself.
 func moveToTrash(paths []string) error {

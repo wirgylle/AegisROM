@@ -66,6 +66,7 @@ func romCheckJSON(w http.ResponseWriter, status int, v map[string]any) {
 //
 //	POST /api/native/romcheck/reveal       {path}            — show the file selected in the file manager
 //	POST /api/native/romcheck/trash        {paths: []}       — move files to the Recycle Bin
+//	GET  /api/native/romcheck/trash                          — {available}: is there a Recycle Bin
 //	POST /api/native/romcheck/rebuild-chd  {path, console}   — recreate a CD CHD the cores can read
 func RegisterRomCheckRoutes(mux *http.ServeMux, touch func(), opts RomCheckOptions) {
 	if touch == nil {
@@ -122,6 +123,12 @@ func RegisterRomCheckRoutes(mux *http.ServeMux, touch func(), opts RomCheckOptio
 
 	mux.HandleFunc("/api/native/romcheck/trash", func(w http.ResponseWriter, r *http.Request) {
 		touch()
+		// GET: есть ли корзина (страница заранее предупреждает об удалении насовсем).
+		// GET: whether there is a Recycle Bin (the page warns about deleting for good up front).
+		if r.Method == http.MethodGet {
+			romCheckJSON(w, http.StatusOK, map[string]any{"ok": true, "available": trashAvailable})
+			return
+		}
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return

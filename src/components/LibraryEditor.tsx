@@ -7,6 +7,7 @@ import {
   Pencil,
   RotateCcw,
   Square,
+  Trash2,
   Undo2,
   X,
 } from 'lucide-react';
@@ -41,6 +42,8 @@ type InfoField = (typeof INFO_FIELDS)[number];
 
 const btn =
   'h-7 px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed';
+const btnDanger =
+  'h-7 px-2.5 rounded-md border border-rose-200 dark:border-rose-900 bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed';
 const input =
   'w-full h-8 px-2.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-accent/40 disabled:opacity-50';
 
@@ -69,6 +72,8 @@ interface EditorToolbarProps {
   onWriteGamelist?: (ids: string[]) => void;
   onScrapeMedia?: (ids: string[]) => void;
   onMoveRoms?: (ids: string[]) => void;
+  /** Окно удаления отмеченных (из базы или насовсем). / Delete window for the checked ROMs. */
+  onDeleteRoms?: (ids: string[]) => void;
   onAddLog?: (msg: string) => void;
   busy?: boolean;
 }
@@ -82,6 +87,7 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   onWriteGamelist,
   onScrapeMedia,
   onMoveRoms,
+  onDeleteRoms,
   onAddLog,
   busy,
 }) => {
@@ -164,6 +170,19 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
           <button type="button" className={btn} onClick={needChecked(onMoveRoms)} disabled={busy}>
             <FolderInput className="w-3.5 h-3.5" />
             {t('ed.moveChecked')}
+          </button>
+        )}
+        {onDeleteRoms && (
+          <button
+            type="button"
+            className={btnDanger}
+            onClick={needChecked(onDeleteRoms)}
+            disabled={busy}
+            title={t('del.buttonHint')}
+            data-testid="editor-delete"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            {t('del.checked')}
           </button>
         )}
         <button type="button" className={btn} onClick={needChecked(resetChecked)} disabled={busy || edited === 0}>

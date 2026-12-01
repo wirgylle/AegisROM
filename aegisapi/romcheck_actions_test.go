@@ -41,6 +41,12 @@ func TestRomCheckRoutesDenyOutsidePickedFolders(t *testing.T) {
 	if _, err := os.Stat(inside); err != nil {
 		t.Fatal("file must stay")
 	}
+	// GET говорит заранее, что корзины нет. / GET tells up front there is no Recycle Bin.
+	rec = vfsDo(mux, http.MethodGet, "/api/native/romcheck/trash", "")
+	var probe struct{ Available bool }
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &probe) != nil || probe.Available {
+		t.Fatalf("trash probe: got %d %s, want available=false", rec.Code, rec.Body.String())
+	}
 	rec = vfsDo(mux, http.MethodPost, "/api/native/romcheck/rebuild-chd", `{"path":`+jsonStr(inside)+`}`)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("rebuild of a non-CHD: got %d, want 403", rec.Code)

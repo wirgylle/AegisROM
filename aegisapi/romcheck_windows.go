@@ -36,6 +36,9 @@ const (
 )
 
 // moveToTrash sends files to the Recycle Bin in one shell operation.
+// trashAvailable: SHFileOperationW с FOF_ALLOWUNDO кладёт файлы в корзину. / SHFileOperationW with FOF_ALLOWUNDO uses the Recycle Bin.
+const trashAvailable = true
+
 func moveToTrash(paths []string) error {
 	if len(paths) == 0 {
 		return nil
