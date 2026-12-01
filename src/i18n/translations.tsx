@@ -75,22 +75,48 @@ export const LOCALE_MAP: Record<SupportedLanguage, string> = {
 
 const LANG_STORAGE_KEY = 'aegisrom_lang';
 
+// Языки ОС от Go (своё окно WebView2, macOS WKWebView). Там navigator.language
+// может не совпадать с языком системы, поэтому эти подсказки идут первыми.
+// OS languages from Go (native WebView2 window, macOS WKWebView). navigator.language
+// there may differ from the OS language, so these hints come first.
+let systemLanguageHints: string[] = [];
+
+export function setSystemLanguageHints(tags: string[]): void {
+  systemLanguageHints = tags.filter((t) => typeof t === 'string' && t.trim() !== '');
+}
+
+/** Первый поддерживаемый язык из списка тегов BCP 47, иначе null. / First supported language among BCP 47 tags, else null. */
+export function pickSupportedLanguage(tags: readonly string[]): SupportedLanguage | null {
+  for (const raw of tags) {
+    const base = String(raw).toLowerCase().split(/[-_]/)[0];
+    if (SUPPORTED_LANGUAGES.some((l) => l.code === base)) {
+      return base as SupportedLanguage;
+    }
+  }
+  return null;
+}
+
+/**
+ * Язык при запуске: сохранённый выбор → язык ОС → язык окна → английский.
+ * Startup language: saved choice → OS language → window language → English.
+ */
 export function detectSystemLanguage(): SupportedLanguage {
   try {
     const saved = localStorage.getItem(LANG_STORAGE_KEY);
     if (saved && SUPPORTED_LANGUAGES.some((l) => l.code === saved)) {
       return saved as SupportedLanguage;
     }
-    const candidates = [
-      ...(Array.isArray(navigator.languages) ? navigator.languages : []),
-      navigator.language,
-    ].filter(Boolean);
-    for (const raw of candidates) {
-      const base = raw.toLowerCase().split(/[-_]/)[0];
-      if (SUPPORTED_LANGUAGES.some((l) => l.code === base)) {
-        return base as SupportedLanguage;
-      }
-    }
+  } catch {}
+  try {
+    const fromOs = pickSupportedLanguage(systemLanguageHints);
+    if (fromOs) return fromOs;
+    const fromWindow = pickSupportedLanguage(
+      [
+        ...(Array.isArray(navigator.languages) ? navigator.languages : []),
+        navigator.language,
+      ].filter(Boolean)
+    );
+    if (fromWindow) return fromWindow;
   } catch {}
   return 'en';
 }

@@ -32,6 +32,14 @@ export const MIRRORED_LOCAL_KEYS = [
   'aegisrom_settings_v1',
 ] as const;
 
+/**
+ * Язык, выбранный в установщике Windows (cmd/winsetup). Одноразовый: при первом
+ * запуске после установки становится aegisrom_lang и удаляется.
+ * Language picked in the Windows installer (cmd/winsetup). One-shot: on the first
+ * launch after install it becomes aegisrom_lang and is deleted.
+ */
+export const SETUP_LANG_DISK_KEY = 'aegisrom_setup_lang';
+
 /** Disk key for the IndexedDB library vault (see persistentHandles.ts). */
 export const MULTI_DBS_DISK_KEY = 'idb_multi_dbs';
 
@@ -132,6 +140,25 @@ function installLocalStorageMirror(): void {
 }
 
 /**
+ * Языки ОС из Go (/api/native/system-langs); [] без бэкенда.
+ * OS languages from Go (/api/native/system-langs); [] without a backend.
+ */
+export async function fetchSystemLanguages(timeoutMs = 1500): Promise<string[]> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const resp = await fetch('/api/native/system-langs', { cache: 'no-store', signal: ctrl.signal });
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    return data && data.ok && Array.isArray(data.langs) ? data.langs.filter((x: unknown) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Called once before the first render; never throws. Only the first request has
  * a timeout (`timeoutMs`): without a backend the UI opens right away. Once the
  * backend has answered, the restore runs to the end before the UI reads its
@@ -147,6 +174,16 @@ export async function hydrateFromNativeStorage(
   const diskKeys = await listDiskKeys(timeoutMs);
   if (!diskKeys) return;
   try {
+    if (SETUP_LANG_DISK_KEY in diskKeys) {
+      const picked = (await fetchDiskValue(SETUP_LANG_DISK_KEY))?.trim() ?? '';
+      if (/^[a-z]{2}$/.test(picked)) {
+        try {
+          localStorage.setItem('aegisrom_lang', picked);
+        } catch {}
+        await sendDiskValue('aegisrom_lang', picked);
+      }
+      await sendDiskValue(SETUP_LANG_DISK_KEY, null);
+    }
     for (const key of MIRRORED_LOCAL_KEYS) {
       let local: string | null = null;
       try {

@@ -121,6 +121,7 @@ func main() {
 
 	aegisapi.RegisterLibraryRoutes(mux, appDir, nil)
 	aegisapi.RegisterStorageRoutes(mux, appDir, nil)
+	aegisapi.RegisterSystemLangRoute(mux)
 	// WKWebView has no File System Access API: folders always go through Go.
 	aegisapi.RegisterVFSRoutes(mux, appDir, nil, aegisapi.VFSOptions{
 		PickFolder:   func(title string) (string, error) { return dialogs.PickFolder(title, "") },
