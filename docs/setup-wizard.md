@@ -18,11 +18,12 @@ Roadmap item 0.5.8. Code: `src/components/SetupWizard.tsx` (wizard, progress pan
 
 1. Язык / language.
 2. Тип установки «Клиент» / «Клиент + сервер». Скрыт флагом `SERVER_MODE_AVAILABLE = false` в `SetupWizard.tsx`; когда сервер будет в релизе, поставить `true`. Выбор пишется в `aegisrom_install_mode`. / Installation type, hidden behind `SERVER_MODE_AVAILABLE = false`; flip it when the server ships. Stored in `aegisrom_install_mode`.
-3. Папка файла библиотеки (`aegisrom_db.json`) → handle `library_root`. / Library file folder.
-4. Хранилище ромов → `scan_root`, `sort_target`, `combine_target`. / ROM storage.
-5. Свои ромы (можно пропустить), копировать или переместить → `buffer_source`. Папка, совпадающая с хранилищем, вложенная в него или содержащая его, не принимается. / Own ROMs (optional), copy or move. A folder that equals, sits inside or contains the storage is rejected.
-6. Шаблон имени из `FILENAME_CONSTRUCTOR_PRESETS` (можно пропустить). / Naming preset (optional).
-7. Сводка → «Собрать библиотеку». / Summary → "Build library".
+3. Режим хранения: «Отдельные папки» или «Единая папка» ([storage-layout.md](storage-layout.md)). Для единой папки шаги 4–5 заменяет один шаг «Корневая папка» со схемой папок консолей: структура создаётся сразу, ромы и библиотека → `roms/`, файл библиотеки → `base/`. / Storage mode: separate folders or single folder; for the single folder steps 4–5 become one "Root folder" step.
+4. Папка файла библиотеки (`aegisrom_db.json`) → handle `library_root`. / Library file folder.
+5. Хранилище ромов → `scan_root`, `sort_target`, `combine_target`. / ROM storage.
+6. Свои ромы (можно пропустить), копировать или переместить → `buffer_source`. Папка, совпадающая с хранилищем, вложенная в него или содержащая его, не принимается. / Own ROMs (optional), copy or move. A folder that equals, sits inside or contains the storage is rejected.
+7. Шаблон имени из `FILENAME_CONSTRUCTOR_PRESETS` (можно пропустить). / Naming preset (optional).
+8. Сводка → «Собрать библиотеку». / Summary → "Build library".
 
 ## Фоновый конвейер / Background pipeline
 

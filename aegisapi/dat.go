@@ -27,6 +27,7 @@ func DatDir(appDir string) string { return filepath.Join(appDir, "dats") }
 //	POST /api/dat/reload          — перечитать папку
 //	POST /api/dat/import?name=X   — сохранить DAT/ZIP из тела запроса в папку и перечитать
 //	POST /api/dat/lookup          — {"items":[dat.Query]} → {"results":[dat.Match]}
+//	GET  /api/dat/file?name=X     — отдать файл из папки DAT (копия в data/ единой папки)
 //
 // registerDatRoutes: title lookup by hash in No-Intro/Redump DATs (see routes above).
 func registerDatRoutes(mux *http.ServeMux, appDir string, touch func()) {
@@ -105,6 +106,38 @@ func registerDatRoutes(mux *http.ServeMux, appDir string, touch func()) {
 		writeJSON(w, reload())
 	})
 
+	// GET /api/dat/file?name=X — файл из папки DAT (путь из status.dats[].file), чтобы фронт
+	// положил копию в data/ единой папки. Только внутри папки DAT.
+	// GET /api/dat/file?name=X — a file from the DAT folder (path from status.dats[].file), so the
+	// front end can keep a copy in data/ of the single folder. Only inside the DAT folder.
+	mux.HandleFunc("/api/dat/file", func(w http.ResponseWriter, r *http.Request) {
+		touch()
+		if r.Method != http.MethodGet {
+			http.Error(w, "GET only", http.StatusMethodNotAllowed)
+			return
+		}
+		full, ok := datFilePath(dir, r.URL.Query().Get("name"))
+		if !ok {
+			http.Error(w, "bad name", http.StatusBadRequest)
+			return
+		}
+		ensure()
+		f, err := os.Open(full)
+		if err != nil {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		defer f.Close()
+		st, err := f.Stat()
+		if err != nil || st.IsDir() {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Cache-Control", "no-store")
+		http.ServeContent(w, r, filepath.Base(full), st.ModTime(), f)
+	})
+
 	// POST /api/dat/fetch-libretro — {"systems":["Sony - PlayStation"],"force":false}:
 	// скачать DAT No-Intro/Redump из libretro-database и перечитать папку.
 	// Download No-Intro/Redump DATs from libretro-database and reload the folder.
@@ -159,4 +192,27 @@ func registerDatRoutes(mux *http.ServeMux, appDir string, touch func()) {
 		st := ix.Status()
 		writeJSON(w, map[string]any{"results": results, "dats": len(st.Dats), "games": st.Games})
 	})
+}
+
+// datFilePath: путь файла внутри папки DAT или false, если имя выходит за неё.
+// datFilePath: the file path inside the DAT folder, or false when the name escapes it.
+func datFilePath(dir, name string) (string, bool) {
+	name = strings.ReplaceAll(strings.TrimSpace(name), "\\", "/")
+	if name == "" || strings.HasPrefix(name, "/") || filepath.IsAbs(name) {
+		return "", false
+	}
+	clean := filepath.Clean(filepath.FromSlash(name))
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(clean), "/") {
+		if strings.HasPrefix(seg, ".") {
+			return "", false
+		}
+	}
+	ext := strings.ToLower(filepath.Ext(clean))
+	if ext != ".dat" && ext != ".xml" && ext != ".zip" {
+		return "", false
+	}
+	return filepath.Join(dir, clean), true
 }

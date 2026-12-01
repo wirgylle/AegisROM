@@ -18,6 +18,9 @@ import {
 } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, useI18n } from '../i18n/translations';
 import { FILENAME_CONSTRUCTOR_PRESETS } from '../utils/filenameConstructor';
+import { loadAppSettings, type CatalogMode, type StorageModeSetting as StorageMode } from '../utils/appSettings';
+import type { ActiveStorageLayout } from '../utils/storageLayout';
+import { StorageModeSetting, catalogModeLabelKey } from './StorageModeSetting';
 
 /**
  * Режим «клиент + сервер» скрыт, пока серверная часть не реализована.
@@ -37,6 +40,10 @@ export interface SetupWizardResult {
   installMode: InstallMode;
   ownMode: 'copy' | 'move';
   renamePresetId: string | null;
+  /** Режим хранения; для 'unified' есть layout. / Storage mode; 'unified' comes with a layout. */
+  storageMode: StorageMode;
+  catalogMode: CatalogMode;
+  layout: ActiveStorageLayout | null;
 }
 
 export interface SetupPickResult {
@@ -44,7 +51,7 @@ export interface SetupPickResult {
   error?: string;
 }
 
-type StepId = 'lang' | 'install' | 'library' | 'storage' | 'own' | 'rename' | 'summary';
+type StepId = 'lang' | 'install' | 'mode' | 'root' | 'library' | 'storage' | 'own' | 'rename' | 'summary';
 
 interface SetupWizardProps {
   open: boolean;
@@ -68,20 +75,23 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
   onStart,
 }) => {
   const { t, tf, lang, setLang } = useI18n();
+  const [storageMode, setStorageMode] = useState<StorageMode>(() => loadAppSettings().storageMode);
+  const [catalogMode, setCatalogMode] = useState<CatalogMode>(() => loadAppSettings().catalogMode);
+  const [layout, setLayout] = useState<ActiveStorageLayout | null>(null);
   const steps: StepId[] = useMemo(
     () =>
       fsSupported
         ? [
             'lang',
             ...(SERVER_MODE_AVAILABLE ? (['install'] as StepId[]) : []),
-            'library',
-            'storage',
+            'mode',
+            ...(storageMode === 'unified' ? (['root'] as StepId[]) : (['library', 'storage'] as StepId[])),
             'own',
             'rename',
             'summary',
           ]
         : ['lang'],
-    [fsSupported]
+    [fsSupported, storageMode]
   );
   const [stepIdx, setStepIdx] = useState(0);
   const [installMode, setInstallMode] = useState<InstallMode>('client');
@@ -96,7 +106,9 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
   const isLast = stepIdx >= steps.length - 1;
 
   const canNext =
-    step === 'library'
+    step === 'root'
+      ? Boolean(layout)
+      : step === 'library'
       ? Boolean(folders.library)
       : step === 'storage'
       ? Boolean(folders.storage)
@@ -108,7 +120,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
     setPickError('');
     if (isLast) {
       if (!fsSupported) onLater();
-      else onStart({ installMode, ownMode, renamePresetId });
+      else onStart({ installMode, ownMode, renamePresetId, storageMode, catalogMode, layout: storageMode === 'unified' ? layout : null });
       return;
     }
     setStepIdx((i) => i + 1);
@@ -251,6 +263,36 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
         </div>
       );
       break;
+    case 'mode':
+      title = t('setup.mode.title');
+      desc = t('setup.mode.desc');
+      body = (
+        <StorageModeSetting
+          mode={storageMode}
+          onModeChange={setStorageMode}
+          catalogMode={catalogMode}
+          onCatalogModeChange={setCatalogMode}
+          layout={layout}
+          onLayoutChange={setLayout}
+          modeOnly
+        />
+      );
+      break;
+    case 'root':
+      title = t('setup.root.title');
+      desc = t('setup.root.desc');
+      body = (
+        <StorageModeSetting
+          mode="unified"
+          onModeChange={() => {}}
+          catalogMode={catalogMode}
+          onCatalogModeChange={setCatalogMode}
+          layout={layout}
+          onLayoutChange={setLayout}
+          hideModeCards
+        />
+      );
+      break;
     case 'library':
       title = t('setup.library.title');
       desc = t('setup.library.desc');
@@ -338,8 +380,19 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
               ],
             ] as Array<[string, string]>)
           : []),
-        [t('setup.summary.library'), folders.library || '—'],
-        [t('setup.summary.storage'), folders.storage || '—'],
+        [
+          t('setup.summary.mode'),
+          storageMode === 'unified' ? t('storage.mode.unified') : t('storage.mode.separate'),
+        ],
+        ...(storageMode === 'unified'
+          ? ([
+              [t('setup.summary.root'), layout?.root?.name || '—'],
+              [t('setup.summary.naming'), t(catalogModeLabelKey(catalogMode))],
+            ] as Array<[string, string]>)
+          : ([
+              [t('setup.summary.library'), folders.library || '—'],
+              [t('setup.summary.storage'), folders.storage || '—'],
+            ] as Array<[string, string]>)),
         [
           t('setup.summary.own'),
           folders.own
@@ -420,7 +473,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
               {pickError}
             </p>
           )}
-          {!canNext && (step === 'library' || step === 'storage') && (
+          {!canNext && (step === 'library' || step === 'storage' || step === 'root') && (
             <p className="text-xs text-slate-500 dark:text-slate-400">{t('setup.required')}</p>
           )}
         </div>

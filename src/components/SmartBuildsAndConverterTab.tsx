@@ -1,3 +1,4 @@
+import { pickerStartIn } from '../utils/storageLayout';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Sparkles,
@@ -1177,7 +1178,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
     let targetRootHandle: any = update ? update.root : null;
     if (!update && typeof win.showDirectoryPicker === 'function') {
       try {
-        targetRootHandle = await win.showDirectoryPicker({ mode: 'readwrite' });
+        targetRootHandle = await win.showDirectoryPicker(pickerStartIn('export', { mode: 'readwrite' }));
       } catch (err: any) {
         if (err?.name === 'AbortError') return;
       }

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, FolderOpen, GitCompare, RefreshCw, X } from 'lucide-react';
 import { useI18n } from '../i18n/translations';
 import type { SavedBuildRecord } from '../types/aegis';
+import { pickerStartIn } from '../utils/storageLayout';
 import {
   BUILD_UPDATE_GROUPS,
   canApply,
@@ -76,7 +77,7 @@ export const BuildUpdateModal: React.FC<BuildUpdateModalProps> = ({ build, profi
     }
     let handle: any;
     try {
-      handle = await win.showDirectoryPicker({ mode: 'readwrite' });
+      handle = await win.showDirectoryPicker(pickerStartIn('export', { mode: 'readwrite' }));
     } catch (err: any) {
       if (err?.name !== 'AbortError') setError(String(err?.message || err));
       return;

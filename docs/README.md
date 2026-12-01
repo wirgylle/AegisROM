@@ -10,6 +10,7 @@
 | [desktop-shell.md](desktop-shell.md) | Нативное окно (Wails), хранение настроек, план macOS |
 | [quick-test.md](quick-test.md) | Запуск игры в окне: WASM-ядра, лицензии, сборка / Play in the window: WASM cores, licenses, build |
 | [ROADMAP.md](ROADMAP.md) | Дорожная карта: что и в какой версии планируется |
+| [storage-layout.md](storage-layout.md) | Режим хранения «Единая папка»: структура, что куда пишется, план миграции / Single-folder storage mode |
 | [setup-wizard.md](setup-wizard.md) | Мастер первоначальной настройки и тур: шаги, фоновый конвейер, как добавить шаг тура |
 | [build-export.md](build-export.md) | Выгрузка сборки: две линии (копирование и конвертация), таймауты, отмена, продолжение / Build export: two lanes, timeouts, stop, resume |
 | [build-update.md](build-update.md) | Обновление записанной сборки из библиотеки: план до записи, только изменившееся / Updating a written build from the library: plan first, only what changed |
