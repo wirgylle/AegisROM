@@ -38,6 +38,7 @@ The app scans your collection and identifies games by checksums and disc serial 
 - **Multi-disc games** (Final Fantasy VII, Metal Gear Solid, etc.) are shown as one game: discs go into a shared folder and an `.m3u` playlist is created.
 - Game card with box art and video preview.
 - **Full game view** `0.7.0`: double-click a game in Tiles or List and everything about it opens in the middle of the window: box art and all media (screenshots, videos, maps, manuals), collections and series, hacks and patches, where it runs (built-in player, your emulator, BIOS it needs, handhelds and firmware), saves, achievements and soundtrack, file details. `Esc` takes you back to the same place in the list. The right panel now keeps only the essentials: box art, title, Play, Add to Build and "Show everything about the game".
+- **ROM actions in the game view** `0.7.0`: edit the title, description and details; rename the file on disk (tracks of a `.cue`, media, saves and copies follow it); move it to a folder, show it in Explorer, check or delete it; make a copy for a device in advance (for example `.iso` → `.chd` for R36S with chdman) so the build copies it instead of converting; list, add, delete and check the game's media files.
 - **Achievements** `0.7.0` `beta`: "Check RetroAchievements" tells whether this exact file supports achievements, the same way emulators check it (by the ROM hash; Hasheous by CRC for discs). A translation or a different revision with its own hash is reported as "needs another version of the file". With your RetroAchievements name and Web API key the list of achievements with your progress is shown.
 - **Soundtrack** `0.7.0` `beta`: a mini player for music files you keep next to the ROM (`music/`, `ost/`, `soundtrack/` folders). Nothing is downloaded.
 - Add a game to a build with a single `+` button.
@@ -60,6 +61,8 @@ The app scans your collection and identifies games by checksums and disc serial 
 | <img src="docs/screenshots/library-media.png" alt="Choosing the picture on cards" /> | <img src="docs/screenshots/library-groups.png" alt="Groups: collections and series" /> |
 
 <p align="center"><img src="docs/screenshots/game-detail-en.png" alt="Full game view" width="900" /></p>
+
+<p align="center"><img src="docs/screenshots/rom-actions-en.png" alt="ROM actions in the full game view" width="900" /></p>
 
 <p align="center"><img src="docs/screenshots/manual-groups.png" alt="Your own collections and series: suggestions" width="900" /></p>
 
@@ -196,7 +199,7 @@ Open an [Issue](https://github.com/wirgylle/AegisROM/issues) and describe what y
 
 | Version | What's coming |
 |---|---|
-| **0.7.0** (in dev builds, testing) | Full game view on double click with all information about the game; a lighter right panel. Tools as picture cards in groups. Achievements (RetroAchievements + Hasheous) and soundtrack player in the game view; PDF manuals and maps in the media gallery. "Single folder" storage mode. "Update from library" for a build already written to the card. The scan skips BIOS folders and files. Studio filter removed. |
+| **0.7.0** (in dev builds, testing) | Full game view on double click with all information about the game and every action on the ROM (edit, rename and move the file, device copies, media); a lighter right panel. Tools as picture cards in groups. Achievements (RetroAchievements + Hasheous) and soundtrack player in the game view; PDF manuals and maps in the media gallery. "Single folder" storage mode. "Update from library" for a build already written to the card. The scan skips BIOS folders and files. Studio filter removed. |
 | **0.7.x** | Moving an existing library into the single folder (plan before applying). Achievements check for the whole library with a badge and filter. Cheats in the game view. Checking achievements, the single folder and build update on real devices. |
 | **0.6.4** (released) | Themes & tools: a kit of themes and apps for your firmware, copied to the card with one button `beta`. SD card repair creates the system folders of 12 firmwares, with a plan shown before applying. Collection and series badges across the library. All Skraper media folders, background "Tidy media", a media gallery and filter. Games launch without asking for the file path. One "Install" button for PortMaster, ROM check can fix, delete and show in folder. Sharp own window on high-DPI screens. |
 | **0.6.2** (released) | WebDAV upload and save sync over Wi-Fi. The app's own window by default on Windows (Edge as the fallback). ROM check and CHD for R36S, "Find media in folders" and "Tidy media" for Skraper folders, image versions with a default pick. Compressed xdelta patches and patches for ROMs over 16 MB. Builds take media from the same sources as the Library. PortMaster catalog fixed. |

@@ -1202,6 +1202,7 @@ export const DE: TranslationDict = {
   'builds.conv.copyingTrack': '[{i}/{total}] Kopiere Track {ti}/{tn}: {file} ({pct}%)',
   'builds.conv.copyingBundle': '[{i}/{total}] Kopiere Set {file} ({pct}%)',
   'builds.conv.copyingOrig': '[{i}/{total}] Kopiere: {file} ({pct}%)',
+  'builds.conv.preparedCopy': 'Fertige Kopie verwendet, keine Konvertierung: {name}',
   'builds.conv.errMissingDataBin': 'Keine Datendatei (.bin/.img/.mdf) neben „{file}“ ({size} B) gefunden! Leerer Deskriptor übersprungen.',
   'builds.conv.errFileTooSmall': 'Datei „{file}“ ({size} B) ist für ein Disc-Image zu klein.',
   'builds.conv.sectorToIsoProg': '[{i}/{total}] Sektorkonvertierung {file} ➔ .iso ({pct}%)',

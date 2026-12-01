@@ -137,6 +137,8 @@ export interface GameDetailViewProps {
   saves: React.ReactNode;
   /** Блок PortMaster для портов. / PortMaster block for ports. */
   portExtra?: React.ReactNode;
+  /** Действия с ромом: правка, файл, копии, медиа. / ROM actions: edit, file, copies, media. */
+  romActions?: React.ReactNode;
   /** Встроенное ядро («Играть» в окне), если есть. / Built-in core label, if any. */
   builtInCore?: string | null;
   priorityEmulatorId: string;
@@ -157,6 +159,7 @@ export const GameDetailView: React.FC<GameDetailViewProps> = ({
   discs,
   saves,
   portExtra,
+  romActions,
   builtInCore,
   priorityEmulatorId,
   priorityEmulatorName,
@@ -277,6 +280,8 @@ export const GameDetailView: React.FC<GameDetailViewProps> = ({
       </div>
 
       <div className="grid gap-4 xl:grid-cols-2 items-start">
+        {romActions}
+
         {/* Коллекции и серии + Wikidata. / Collections and series + Wikidata. */}
         <section className={card}>
           <div className={h}>

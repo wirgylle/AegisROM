@@ -87,7 +87,13 @@ import {
 } from '../utils/persistentHandles';
 import { VirtualizedLibraryViews, type GroupBadgeKind, type LibraryGroupBadges } from './VirtualizedLibraryViews';
 import { EditorToolbar, GameEditModal, useManualEditsVersion } from './LibraryEditor';
-import { applyManualEditToRow, exportManualEdits, importManualEdits } from '../utils/manualEdits';
+import {
+  applyManualEditToRow,
+  applyManualEdits,
+  exportManualEdits,
+  importManualEdits,
+  manualEditKey,
+} from '../utils/manualEdits';
 import { CollectionModal } from './CollectionModal';
 import { ManualGroupsModal } from './ManualGroupsModal';
 import { AddToGroupModal } from './AddToGroupModal';
@@ -104,6 +110,8 @@ import {
 } from '../utils/manualGroups';
 import { GameRelationsPanel } from './GameRelationsPanel';
 import { GameDetailView } from './GameDetailView';
+import { RomActionsPanel } from './RomActionsPanel';
+import type { RomActionsApi, RomRowActionResult } from '../utils/romActions';
 import {
   buildCollections,
   buildSeries,
@@ -419,6 +427,8 @@ interface FigmaConceptStudioProps {
   onChangeSdFirmwareId?: (firmwareId: string) => void;
   onMassDeleteRoms?: (targetIds: string[]) => void;
   onMassMoveRoms?: (targetIds: string[]) => void;
+  /** Действия над одним ромом в полном виде игры. / Single-ROM actions in the full game view. */
+  romActions?: RomActionsApi;
   /** Редактор: записать gamelist.xml в папках этих ромов. / Editor: write gamelist.xml in these ROMs' folders. */
   onEditorWriteGamelist?: (targetIds: string[]) => void;
   /** Редактор: скраппер только для этих ромов. / Editor: run the scraper for these ROMs only. */
@@ -820,6 +830,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   onChangeSdFirmwareId,
   onMassDeleteRoms,
   onMassMoveRoms,
+  romActions,
   onEditorWriteGamelist,
   onEditorScrapeMedia,
   onMassSplitRoms,
@@ -1349,6 +1360,28 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       })
     );
     setMediaVersionsRev((n) => n + 1);
+  };
+
+  // Итог действия над ромом в полном виде: поправить строку (новое имя, путь) или убрать её из базы.
+  // A ROM action outcome in the full view: patch the row (new name, path) or remove it from the database.
+  const applyRomRowResult = (rowId: string, res: RomRowActionResult) => {
+    if (!res.ok || (!res.rowPatch && !res.removed)) return;
+    setSavedDatabases((prev) => {
+      let changed = false;
+      const next = prev.map((db) => {
+        if (!db.rows.some((r) => r.id === rowId)) return db;
+        changed = true;
+        return {
+          ...db,
+          rows: res.removed
+            ? db.rows.filter((r) => r.id !== rowId)
+            : db.rows.map((r) => (r.id === rowId ? { ...r, ...res.rowPatch } : r)),
+        };
+      });
+      if (!changed) return prev;
+      persistDatabasesSafely(next);
+      return next;
+    });
   };
 
   // Галерея нашла виды медиа: запоминаем у строки для фильтра «Медиа». / Gallery found media kinds: keep them for the filter.
@@ -2892,6 +2925,37 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                 })}
               </div>
             </div>
+          )
+        }
+        romActions={
+          romActions && (
+            <RomActionsPanel
+              game={selectedGame}
+              api={romActions}
+              isNative={Boolean(isNativeDesktopHost)}
+              busy={Boolean(isAnyProcessRunning)}
+              onEdit={() => openEditorForOne(selectedGame.id)}
+              onOnlineRename={onOnlineRename ? () => onOnlineRename([selectedGame.id]) : undefined}
+              onScrape={onScrapeMedia ? () => onScrapeMedia([selectedGame.id]) : undefined}
+              onWriteGamelist={onEditorWriteGamelist ? () => onEditorWriteGamelist([selectedGame.id]) : undefined}
+              onCheck={onCheckRoms ? () => onCheckRoms([selectedGame.id]) : undefined}
+              checkRunning={Boolean(romCheckRunning)}
+              checkResult={romCheckReport?.results.find((r) => r.id === selectedGame.id) || null}
+              onFix={onRomCheckAction ? () => void onRomCheckAction('fix', [selectedGame.id]) : undefined}
+              issueText={(is) => tf(`rc.issue.${is.code}`, { msg: '', ...(is.params || {}) }).trim()}
+              onRowResult={(res) => {
+                const id = selectedGame.id;
+                if (res.removed) closeGameDetail();
+                applyRomRowResult(id, res);
+              }}
+              onMediaAdded={(field, path, file) => {
+                if (field && path) {
+                  applyManualEdits([{ key: manualEditKey(selectedGame), patch: { [field]: path } }], t('ed.label.edit'));
+                }
+                if (field === 'image') patchRowMedia(selectedGame.id, 'image', URL.createObjectURL(file));
+              }}
+              onMediaChanged={() => setGameMediaRev((n) => n + 1)}
+            />
           )
         }
         portExtra={
