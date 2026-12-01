@@ -78,9 +78,8 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
   await p.locator('[data-tool="fullScan"]').first().evaluate((el) => el.click());
   await p.waitForTimeout(5000);
 
-  await p.locator('[data-hub-mode="combine"]').first().click();
-  await p.waitForTimeout(400);
-  await p.locator('[data-tool="hub.buffer"]').first().click();
+  // С #105 разделы друг под другом, «Буфер» — карточка группы. / Since #105 sections are stacked; Buffer is a group card.
+  await p.locator('[data-hub-group="combine.buffer"]').first().click();
   await p.waitForTimeout(400);
   await p.evaluate(() => { window.__pick = 'BUF'; });
   await p.locator('[data-tool="bufferPick"]').first().click();
