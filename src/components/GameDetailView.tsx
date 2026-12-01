@@ -27,6 +27,8 @@ import { normalizeConsoleKeyForEmulator } from './EnvironmentEmulatorsTab';
 const STR: Record<'en' | 'ru', Record<string, string>> = {
   en: {
     back: 'Back to library',
+    library: 'Library',
+    crumbs: 'Where you are',
     backHint: 'Esc',
     groups: 'Collections and series',
     groupsHint: 'Other versions of this game, the same series in your library and the description from Wikidata.',
@@ -72,6 +74,8 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
   },
   ru: {
     back: 'Назад к библиотеке',
+    library: 'Библиотека',
+    crumbs: 'Где вы',
     backHint: 'Esc',
     groups: 'Коллекции и серии',
     groupsHint: 'Другие версии этой игры, та же серия в библиотеке и описание из Wikidata.',
@@ -213,16 +217,33 @@ export const GameDetailView: React.FC<GameDetailViewProps> = ({
 
   return (
     <div className="space-y-4" data-testid="game-detail">
-      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
+      {/* Кнопка «Назад» заметная, а крошки «Библиотека › консоль › игра» тоже ведут к списку.
+          A visible Back button; the "Library › console › game" crumbs lead back to the list too. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
         <button
           type="button"
           onClick={onBack}
-          className="h-8 px-2.5 -ml-2.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer transition"
+          data-testid="game-detail-back"
+          className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer transition shadow-2xs"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>{s.back}</span>
           <kbd className="ml-1 text-[10px] font-mono text-slate-400 border border-slate-300 dark:border-slate-700 rounded px-1">{s.backHint}</kbd>
         </button>
+        <nav aria-label={s.crumbs} className="min-w-0 flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400">
+          <button
+            type="button"
+            onClick={onBack}
+            data-testid="game-detail-crumb-library"
+            className="font-semibold text-accent dark:text-accent-dark hover:underline cursor-pointer shrink-0"
+          >
+            {s.library}
+          </button>
+          <span aria-hidden="true">›</span>
+          <span className="shrink-0">{game.consoleShort}</span>
+          <span aria-hidden="true">›</span>
+          <span className="truncate text-slate-700 dark:text-slate-200" aria-current="page">{game.title}</span>
+        </nav>
       </div>
 
       {/* Шапка: обложка и главное. / Header: cover and the essentials. */}

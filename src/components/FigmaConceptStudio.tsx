@@ -3199,7 +3199,15 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     return (
                       <button
                         key={tab.id}
-                        onClick={() => setPreviewTab(tab.id as any)}
+                        onClick={() => {
+                          // Повторный щелчок по «Библиотеке» из полного вида игры — назад к списку всех ромов.
+                          // Clicking Library again from the full game view goes back to the list of all ROMs.
+                          if (tab.id === 'library' && previewTab === 'library' && gameDetailOpenRef.current) {
+                            closeGameDetail();
+                            return;
+                          }
+                          setPreviewTab(tab.id as any);
+                        }}
                         title={tab.label}
                         aria-current={active ? 'page' : undefined}
                         className={`aegis-nav-item w-full flex items-center justify-between px-3 h-9 rounded-lg text-[13px] font-semibold transition-colors cursor-pointer ${
@@ -3254,6 +3262,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         if (previewTab !== 'library' && previewTab !== 'tools') {
                           setPreviewTab('library');
                         }
+                        if (gameDetailOpenRef.current) closeGameDetail();
                       });
                     }}
                     className={`py-1 px-1.5 rounded-md text-center cursor-pointer transition ${
@@ -3275,6 +3284,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       if (previewTab !== 'library' && previewTab !== 'tools') {
                         setPreviewTab('library');
                       }
+                      if (gameDetailOpenRef.current) closeGameDetail();
                     });
                   }}
                   className={`w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-[13px] transition-colors cursor-pointer ${
@@ -3306,6 +3316,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         if (previewTab !== 'library' && previewTab !== 'tools') {
                           setPreviewTab('library');
                         }
+                        if (gameDetailOpenRef.current) closeGameDetail();
                       });
                     }}
                     className={`w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-[13px] transition-colors cursor-pointer ${
