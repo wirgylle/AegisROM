@@ -25,6 +25,8 @@ export type CatalogMode = 'gen_then_console' | 'r36s_gen_direct' | 'r36s_flat_co
 export type PriorityPreset = 'rus_first' | 'usa_first' | 'eur_first' | 'jpn_first';
 export type CombineMoveMode = 'move' | 'copy';
 export type SdFirmwareId = SdRepairFirmwareId;
+/** Хранение: отдельные папки (как раньше) или единая папка (utils/storageLayout.ts). / Storage: separate folders or one root. */
+export type StorageModeSetting = 'separate' | 'unified';
 
 export interface AppSettings {
   // Общие / General
@@ -50,6 +52,8 @@ export interface AppSettings {
   combineAddToLibrary: boolean;
   // Флешка / SD card
   sdFirmwareId: SdFirmwareId;
+  // Хранение / Storage
+  storageMode: StorageModeSetting;
 }
 
 /** Заводские значения: ровно то, что было зашито до окна настроек. / Factory values: exactly what was hard-coded before. */
@@ -71,6 +75,7 @@ export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = Object.freeze({
   combineDedup1G1R: true,
   combineAddToLibrary: true,
   sdFirmwareId: 'r36s_arkos',
+  storageMode: 'separate',
 });
 
 /** Допустимые значения полей-списков. / Allowed values of the enum fields. */
@@ -84,6 +89,7 @@ export const APP_SETTINGS_CHOICES = {
   priorityPreset: ['rus_first', 'usa_first', 'eur_first', 'jpn_first'],
   combineMoveMode: ['move', 'copy'],
   sdFirmwareId: SD_REPAIR_FIRMWARE_IDS,
+  storageMode: ['separate', 'unified'],
 } as const satisfies { [K in keyof AppSettings]?: readonly AppSettings[K][] };
 
 /**

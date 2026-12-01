@@ -9,6 +9,19 @@ import {
 } from './utils/appSettings';
 import { mergeSessionRowIntoDbRow } from './utils/sessionRowMerge';
 import {
+  AEGIS_ROOT_HANDLE_KEY,
+  getActiveStorageLayout,
+  isLayoutServiceDirName,
+  layoutDir,
+  libraryDbDirFor,
+  mediaHomeFor,
+  openStorageLayout,
+  pickerStartIn,
+  scanRootFor,
+  setActiveStorageLayout,
+  subscribeStorageLayout,
+} from './utils/storageLayout';
+import {
   FolderOpen,
   Download,
   Sparkles,
@@ -75,6 +88,7 @@ import {
   fetchLibretroDats,
   lookupTitlesByHash,
   systemsWithoutDat,
+  syncDatsWithLayout,
   type DatMatch,
 } from './utils/datHashLookup';
 import {
@@ -226,7 +240,7 @@ import { runRomCheck, type ChdVerifyAnswer, type NamedBlob, type RomCheckAction,
 import { nativePathOf, isNativeFsEnabled } from './utils/nativeFs';
 import { filesToDelete, planFixes, runFix, type FixOutcome } from './utils/romCheckActions';
 import { locateRomFile, nativeDirPath, type LocatedRom } from './utils/romLocate';
-import { loadBiosScanCache } from './utils/biosScan';
+import { BIOS_HANDLE_KEY, loadBiosScanCache } from './utils/biosScan';
 import { buildBiosReport } from './utils/biosCheck';
 import { BIOS_GUIDE } from './data/bios/biosGuide';
 import { carryRomSaves, countSavesForRom, looksLikeSaveFile, romStem } from './utils/saveFiles';
@@ -2077,6 +2091,23 @@ export function App() {
   const restoreInFlightRef = useRef(false);
 
   const applyGrantedHandle = (rec: StoredDirHandleRecord) => {
+    if (rec.key === AEGIS_ROOT_HANDLE_KEY) {
+      // Единая папка: включается, только если выбрана в настройках. / Single folder: only when chosen in Settings.
+      if (loadAppSettings().storageMode === 'unified' && getActiveStorageLayout()?.root !== rec.handle) {
+        void openStorageLayout(rec.handle).then((layout) => {
+          if (!layout) return;
+          // Восстановление при запуске: выбранные вручную папки не перезаписываем.
+          // Restore on start: folders picked by hand are not overwritten.
+          layoutRestoringRef.current = true;
+          try {
+            setActiveStorageLayout(layout);
+          } finally {
+            layoutRestoringRef.current = false;
+          }
+        });
+      }
+      return;
+    }
     if (rec.key === 'library_root') {
       setLibraryDirHandle(rec.handle);
       setRootDirHandle((prev: any) => prev || rec.handle);
@@ -2100,7 +2131,7 @@ export function App() {
   };
 
   // Library first: it is the folder covers and videos are read from.
-  const HANDLE_PRIORITY = ['library_root', 'scan_root', 'sort_target', 'combine_target', 'sd_target', 'buffer_source'];
+  const HANDLE_PRIORITY = [AEGIS_ROOT_HANDLE_KEY, 'library_root', 'scan_root', 'sort_target', 'combine_target', 'sd_target', 'buffer_source'];
   const sortHandleRecords = (records: StoredDirHandleRecord[]) =>
     [...records].sort((a, b) => {
       const ia = HANDLE_PRIORITY.indexOf(a.key);
@@ -2143,7 +2174,7 @@ export function App() {
         applyGrantedHandle(rec);
         grantedHandles.push(rec.handle);
         grantedNames.push(rec.folderName);
-        if (rec.key === 'library_root' || rec.key === 'scan_root') mediaRootGranted = true;
+        if (rec.key === 'library_root' || rec.key === 'scan_root' || rec.key === AEGIS_ROOT_HANDLE_KEY) mediaRootGranted = true;
       } else if (perm === 'prompt') {
         stillPrompt.push({ key: rec.key, folderName: rec.folderName });
       }
@@ -2168,6 +2199,52 @@ export function App() {
       mounted = false;
     };
   }, []);
+
+  // ==========================================================================
+  // Единая папка (utils/storageLayout.ts) / single-folder storage mode
+  // ==========================================================================
+  const layoutRestoringRef = useRef(false);
+  useEffect(
+    () =>
+      subscribeStorageLayout(() => {
+        const layout = getActiveStorageLayout();
+        if (!layout) {
+          addLog(t('storage.offLog'));
+          return;
+        }
+        const restoring = layoutRestoringRef.current;
+        const roms = layout.dirs.roms;
+        const rootName = layout.root.name;
+        addLog(tf('storage.activatedLog', { name: rootName }));
+        void (async () => {
+          // Ромы, библиотека, сортировка и комбайн смотрят в roms/. При восстановлении — только если пусто.
+          // ROMs, library, sorting and combine point at roms/. On restore only where nothing is saved.
+          const keys = ['library_root', 'scan_root', 'sort_target', 'combine_target'];
+          for (const key of keys) {
+            if (restoring && (await loadDirectoryHandleRecord(key))) continue;
+            await saveDirectoryHandle(key, roms, roms.name);
+            applyGrantedHandle({ key, folderName: roms.name, handle: roms, updatedAt: new Date().toISOString() });
+          }
+          setPendingRestoreHandles((prev) => prev.filter((h) => !keys.includes(h.key)));
+          if (!restoring) {
+            setLibraryDirHandle(roms);
+            setRootDirHandle(roms);
+            setSelectedFolderName(roms.name);
+          }
+          // BIOS: папка bios/, если своя ещё не выбрана. / BIOS: bios/ unless one is already chosen.
+          if (layout.dirs.bios && !(await loadDirectoryHandleRecord(BIOS_HANDLE_KEY))) {
+            await saveDirectoryHandle(BIOS_HANDLE_KEY, layout.dirs.bios, layout.dirs.bios.name);
+          }
+          setMediaAccessVersion((v) => v + 1);
+          // Хеши: data/ ↔ папка DAT приложения. / Hashes: data/ ↔ the app DAT folder.
+          try {
+            const res = await syncDatsWithLayout();
+            if (res.imported > 0) addLog(tf('storage.datSyncLog', { count: res.imported }));
+          } catch {}
+        })();
+      }),
+    []
+  );
 
   const handleRestoreSavedFolderPermissions = async () => {
     if (restoreInFlightRef.current) return;
@@ -2384,7 +2461,7 @@ export function App() {
 
     if (activeHandle) {
       try {
-        const mediaIdx = await collectLocalMediaFromHandle(activeHandle);
+        const mediaIdx = await collectLocalMediaFromHandle(activeHandle, 5, [layoutDir('media')]);
         const CHUNK_SIZE = 350;
         for (let i = 0; i < afterNative.length; i++) {
           const r = afterNative[i];
@@ -3470,7 +3547,10 @@ export function App() {
     const win = window as any;
     if (typeof win.showDirectoryPicker === 'function') {
       try {
-        const dirHandle = await win.showDirectoryPicker({ mode: 'readwrite' });
+        const pickedHandle = await win.showDirectoryPicker({ mode: 'readwrite' });
+        // Корень единой папки → её roms/. / The single-folder root → its roms/.
+        const dirHandle = await scanRootFor(pickedHandle);
+        if (dirHandle !== pickedHandle) addLog(tf('storage.redirectLog', { name: pickedHandle.name }));
         await saveDirectoryHandle('library_root', dirHandle, dirHandle.name);
         await saveDirectoryHandle('scan_root', dirHandle, dirHandle.name);
         setPendingRestoreHandles((prev) =>
@@ -3484,12 +3564,15 @@ export function App() {
         setMediaAccessVersion((v) => v + 1);
 
         // Создаем стандартную структуру папок Библиотеки AegisROM v0.5 (roms, images, marquees, videos, xml)
-        try {
-          await dirHandle.getDirectoryHandle('roms', { create: true });
-          await dirHandle.getDirectoryHandle('images', { create: true });
-          await dirHandle.getDirectoryHandle('marquees', { create: true });
-          await dirHandle.getDirectoryHandle('videos', { create: true });
-        } catch {}
+        // В единой папке структура уже есть (roms, media…). / The single folder already has its structure.
+        if (!getActiveStorageLayout()) {
+          try {
+            await dirHandle.getDirectoryHandle('roms', { create: true });
+            await dirHandle.getDirectoryHandle('images', { create: true });
+            await dirHandle.getDirectoryHandle('marquees', { create: true });
+            await dirHandle.getDirectoryHandle('videos', { create: true });
+          } catch {}
+        }
 
         const newLibPath = tf('app.lib.pathBadge', { name: dirHandle.name });
         const nextDb: PersistentDbState = {
@@ -3500,7 +3583,7 @@ export function App() {
         };
 
         try {
-          const dbFh = await dirHandle.getFileHandle('aegisrom_db.json');
+          const dbFh = await libraryDbDirFor(dirHandle).getFileHandle('aegisrom_db.json');
           const dbFile = await dbFh.getFile();
           const parsed = JSON.parse(await dbFile.text());
           if (parsed && Array.isArray(parsed.records) && parsed.records.length > 0) {
@@ -3514,7 +3597,7 @@ export function App() {
           }
         } catch {
           try {
-            const dbFh = await dirHandle.getFileHandle('aegisrom_db.json', { create: true });
+            const dbFh = await libraryDbDirFor(dirHandle).getFileHandle('aegisrom_db.json', { create: true });
             const w = await dbFh.createWritable();
             await w.write(JSON.stringify(nextDb, null, 2));
             await w.close();
@@ -3718,7 +3801,7 @@ export function App() {
 
     if (activeHandle) {
       try {
-        const dbFh = await activeHandle.getFileHandle('aegisrom_db.json', { create: true });
+        const dbFh = await libraryDbDirFor(activeHandle).getFileHandle('aegisrom_db.json', { create: true });
         const dbW = await dbFh.createWritable();
         await dbW.write(jsonContent);
         await dbW.close();
@@ -3800,7 +3883,7 @@ export function App() {
     const win = window as any;
     if (typeof win.showDirectoryPicker === 'function') {
       try {
-        const dirHandle = await win.showDirectoryPicker({ mode: 'readwrite' });
+        const dirHandle = await scanRootFor(await win.showDirectoryPicker({ mode: 'readwrite' }));
         await saveDirectoryHandle('scan_root', dirHandle, dirHandle.name);
         setPendingRestoreHandles((prev) => prev.filter((h) => h.key !== 'scan_root'));
         if (mode === 'replace' || !rootDirHandle) {
@@ -3945,10 +4028,13 @@ export function App() {
   };
 
   const scanDirectoryHandleRecursively = async (
-    rootHandle: any,
+    pickedRootHandle: any,
     mode: 'append' | 'replace' = scanModeRef.current
   ) => {
     stopRequestedRef.current = false;
+    // Единая папка: скан идёт по roms/, медиа читается из media/. / Single folder: scan roms/, read media from media/.
+    const rootHandle = await scanRootFor(pickedRootHandle);
+    const scanLayout = getActiveStorageLayout();
     if (mode === 'replace') {
       // Полный скан заменяет ромы, взятые из базы. / A full scan replaces ROMs taken from the database.
       sessionSourceRef.current = null;
@@ -4014,6 +4100,9 @@ export function App() {
         if (entry.name.startsWith('.')) continue;
         const lowerName = entry.name.toLowerCase();
         if (entry.kind === 'directory') {
+          // Единая папка: bios, media, base и другие служебные папки как игры не сканируются.
+          // Single folder: bios, media, base and other service folders are not scanned as games.
+          if (scanLayout && !prefix && isLayoutServiceDirName(lowerName)) continue;
           const mediaRel = prefix ? `${prefix}/${entry.name}` : entry.name;
           // Skraper: <консоль>/media/images, media/videos, media/manuals… — обходим каждую подпапку.
           // Skraper: <console>/media/images, media/videos, media/manuals… — walk every subfolder.
@@ -4097,8 +4186,25 @@ export function App() {
       }
     }
 
+    // media/ единой папки повторяет дерево roms/: обходим всё. / media/ mirrors roms/: walk all of it.
+    async function walkLayoutMedia(dirHandle: any, relPath: string, depth: number) {
+      if (stopRequestedRef.current || depth > 6) return;
+      await walkMediaFolderHandle(dirHandle, relPath);
+      try {
+        for await (const sub of dirHandle.values()) {
+          if (stopRequestedRef.current) break;
+          if (sub.kind === 'directory' && !sub.name.startsWith('.')) {
+            await walkLayoutMedia(sub, relPath ? `${relPath}/${sub.name}` : sub.name, depth + 1);
+          }
+        }
+      } catch {}
+    }
+
     try {
       await walkHandle(rootHandle, prefixStart);
+      if (scanLayout?.dirs.media && (await isSameDirHandle(rootHandle, scanLayout.dirs.roms))) {
+        await walkLayoutMedia(scanLayout.dirs.media, '', 0);
+      }
       if (stopRequestedRef.current) {
         addLog(t('app.scan.stoppedLog'));
         return;
@@ -4573,8 +4679,10 @@ export function App() {
             // Сохранения (.srm, .sav, .state…) и их история едут за ромом (utils/saveFiles.ts).
             // Saves (.srm, .sav, .state…) and their history follow the ROM (utils/saveFiles.ts).
             await carryRomSaves(r.parentHandle, r.parentHandle, oldBaseNoExt, safeBase);
+            // Единая папка: медиа лежит в media/<путь папки рома>. / Single folder: media lives in media/<ROM folder path>.
+            const romMediaHome = await mediaHomeFor(r.parentHandle);
             // Версии медиа (.aegis-media) тоже. / Media versions (.aegis-media) too.
-            await carryMediaVersions(r.parentHandle, r.parentHandle, oldBaseNoExt, safeBase).catch(() => false);
+            await carryMediaVersions(romMediaHome, romMediaHome, oldBaseNoExt, safeBase).catch(() => false);
 
             // В заводском XML R36S обложки, -marquee.png и -thumb.png лежат внутри папки images/!
             const mediaPairs: Array<{ folder: string; suffixes: string[] }> = [
@@ -4596,7 +4704,7 @@ export function App() {
 
             for (const mp of mediaPairs) {
               try {
-                const mDir = await r.parentHandle.getDirectoryHandle(mp.folder);
+                const mDir = await romMediaHome.getDirectoryHandle(mp.folder);
                 for (const sfx of mp.suffixes) {
                   try {
                     const oldMediaHandle = await mDir.getFileHandle(`${oldBaseNoExt}${sfx}`);
@@ -4614,7 +4722,7 @@ export function App() {
               } catch {}
             }
             // Медиа и мануалы Skraper в media/* тоже едут за ромом. / Skraper media and manuals in media/* follow the ROM.
-            await renameRomMediaInContainers(r.parentHandle, oldBaseNoExt, safeBase);
+            await renameRomMediaInContainers(romMediaHome, oldBaseNoExt, safeBase);
           } catch {}
         }
 
@@ -5972,7 +6080,12 @@ export function App() {
     // Сохранения и их история: копия в историю, при конфликте остаётся более новое.
     // Saves and their history: copied into history first; on conflict the newer one stays current.
     try {
-      await carryMediaVersions(srcConsoleDir, destConsoleDir, oldBaseNoExt, newBaseNoExt).catch(() => false);
+      await carryMediaVersions(
+        await mediaHomeFor(srcConsoleDir),
+        await mediaHomeFor(destConsoleDir, { create: true }),
+        oldBaseNoExt,
+        newBaseNoExt
+      ).catch(() => false);
       const moved = await carryRomSaves(srcConsoleDir, destConsoleDir, oldBaseNoExt, newBaseNoExt);
       if (moved.moved > 0) {
         addLog(
@@ -5994,13 +6107,16 @@ export function App() {
       { folder: 'videos', suffixes: ['-video.mp4', '.mp4'] },
     ];
 
+    // Единая папка: медиа переезжает внутри media/, ромы — внутри roms/. / Single folder: media moves inside media/.
+    const srcMediaHome = await mediaHomeFor(srcConsoleDir);
+    const destMediaHome = await mediaHomeFor(destConsoleDir, { create: true });
     for (const mp of mediaPairs) {
       try {
-        const srcMedia = await srcConsoleDir.getDirectoryHandle(mp.folder);
+        const srcMedia = await srcMediaHome.getDirectoryHandle(mp.folder);
         const destMedia =
-          (await isSameDirHandle(srcConsoleDir, destConsoleDir))
+          (await isSameDirHandle(srcMediaHome, destMediaHome))
             ? srcMedia
-            : await destConsoleDir.getDirectoryHandle(mp.folder, { create: true });
+            : await destMediaHome.getDirectoryHandle(mp.folder, { create: true });
         for (const sfx of mp.suffixes) {
           const oldName = `${oldBaseNoExt}${sfx}`;
           const newName = `${newBaseNoExt}${sfx}`;
@@ -6072,9 +6188,11 @@ export function App() {
         if (hit) return hit;
         const resolved = await resolveConsoleTargetDirHandle(activeRoot, r);
         try {
-          await resolved.dirHandle.getDirectoryHandle('images', { create: true });
-          await resolved.dirHandle.getDirectoryHandle('marquees', { create: true });
-          await resolved.dirHandle.getDirectoryHandle('videos', { create: true });
+          // Папки медиа: рядом с ромами или в media/ единой папки. / Media folders: next to ROMs or in media/.
+          const mediaHome = await mediaHomeFor(resolved.dirHandle, { create: true });
+          await mediaHome.getDirectoryHandle('images', { create: true });
+          await mediaHome.getDirectoryHandle('marquees', { create: true });
+          await mediaHome.getDirectoryHandle('videos', { create: true });
         } catch {}
         consoleDirCache.set(cacheKey, resolved);
         return resolved;
@@ -6971,9 +7089,10 @@ export function App() {
           destDirHandle = await destDirHandle.getDirectoryHandle(seg, { create: true });
         }
 
-        await destDirHandle.getDirectoryHandle('images', { create: true });
-        await destDirHandle.getDirectoryHandle('marquees', { create: true });
-        await destDirHandle.getDirectoryHandle('videos', { create: true });
+        const destMediaHome = await mediaHomeFor(destDirHandle, { create: true });
+        await destMediaHome.getDirectoryHandle('images', { create: true });
+        await destMediaHome.getDirectoryHandle('marquees', { create: true });
+        await destMediaHome.getDirectoryHandle('videos', { create: true });
 
         if (r.isMultiDisc && Array.isArray(r.discs) && r.discs.length > 1) {
           const grouped = await writeMultiDiscSetToConsoleDir(
@@ -7240,8 +7359,20 @@ export function App() {
    */
   const runInitialSetupPipeline = async (result: SetupWizardResult) => {
     if (setupRunningRef.current) return;
-    const { library, storage } = setupHandlesRef.current;
-    const own = setupOwnConflict ? null : setupHandlesRef.current.own;
+    let { library, storage } = setupHandlesRef.current;
+    let own = setupOwnConflict ? null : setupHandlesRef.current.own;
+    if (result.storageMode === 'unified' && result.layout) {
+      // Единая папка: ромы и библиотека в roms/, файл библиотеки в base/. / Single folder: roms/ and base/.
+      const layout = result.layout;
+      library = storage = layout.dirs.roms;
+      if (own && (await areDirHandlesOverlapping(layout.dirs.roms, own))) own = null;
+      await saveDirectoryHandle(AEGIS_ROOT_HANDLE_KEY, layout.root, layout.root.name);
+      updateAppSettings({ storageMode: 'unified', catalogMode: result.catalogMode });
+      if (getActiveStorageLayout()?.root !== layout.root) setActiveStorageLayout(layout);
+    } else if (result.storageMode === 'separate' && loadAppSettings().storageMode !== 'separate') {
+      updateAppSettings({ storageMode: 'separate' });
+      setActiveStorageLayout(null);
+    }
     if (!library || !storage) return;
     setupRunningRef.current = true;
     setSetupWizardOpen(false);
@@ -7293,7 +7424,7 @@ export function App() {
           sdCardMountPath: storage.name,
           lastSyncedAt: new Date().toISOString(),
         });
-        const dbFh = await library.getFileHandle('aegisrom_db.json', { create: true });
+        const dbFh = await libraryDbDirFor(library).getFileHandle('aegisrom_db.json', { create: true });
         if ((await dbFh.getFile()).size === 0) {
           const w = await dbFh.createWritable();
           await w.write(JSON.stringify(dbStateRef.current, null, 2));
@@ -7381,7 +7512,7 @@ export function App() {
       // 5. Save the library file next to the chosen folder
       updateSetupStage('save', { status: 'running' });
       try {
-        const dbFh = await library.getFileHandle('aegisrom_db.json', { create: true });
+        const dbFh = await libraryDbDirFor(library).getFileHandle('aegisrom_db.json', { create: true });
         const w = await dbFh.createWritable();
         await w.write(
           JSON.stringify(
@@ -8281,7 +8412,7 @@ export function App() {
               : w.fileName.replace(/\.[^/.]+$/, '')
           ).trim();
           const audit = await auditRomMediaOnDisk(
-            consoleDirHandle,
+            await mediaHomeFor(consoleDirHandle),
             romBaseNoExt,
             w.cleanTitle,
             wantVideo,
@@ -8596,7 +8727,7 @@ export function App() {
           ).trim();
           const dirFor = async (name: string) => {
             try {
-              return await consoleDirHandle.getDirectoryHandle(name, { create: true });
+              return await (await mediaHomeFor(consoleDirHandle, { create: true })).getDirectoryHandle(name, { create: true });
             } catch {
               return null;
             }
@@ -8661,9 +8792,10 @@ export function App() {
               const primaryValid =
                 (slot === 'marquee' ? slotAudit?.marquee.status : slotAudit?.image.status) === 'valid';
               try {
-                const mf = await manifestFor(consoleDirHandle);
+                const mediaDirHandle = await mediaHomeFor(consoleDirHandle, { create: true });
+                const mf = await manifestFor(mediaDirHandle);
                 const res = await offerMediaVersion(
-                  consoleDirHandle,
+                  mediaDirHandle,
                   mf,
                   romBaseNoExt,
                   vslot,
