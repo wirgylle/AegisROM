@@ -9,7 +9,7 @@
 **ROM manager for retro consoles and handhelds.**
 Tidies up your collection, removes duplicates, downloads box art and builds a ready-to-use SD card for your console.
 
-[Download](https://github.com/wirgylle/AegisROM/releases) · [Features](#features) · [Installation](#installation) · [Quick start](#quick-start) · [FAQ](#faq) · [Roadmap](#roadmap)
+[Download](https://github.com/wirgylle/AegisROM/releases) · [Features](#features) · [Installation](#installation) · [macOS](#running-on-macos) · [Quick start](#quick-start) · [FAQ](#faq) · [Roadmap](#roadmap)
 
 ![Version](https://img.shields.io/badge/version-0.6.4_beta-orange)
 ![Platform](https://img.shields.io/badge/Windows_11-x64-blue)
@@ -143,7 +143,7 @@ The Settings button in the header: theme (light, dark or same as system), langua
 | For `.chd` conversion | `chdman` from the MAME package |
 | Internet | only needed for the box art scraper and the PortMaster catalog |
 
-The macOS version (one `.dmg` for Intel and Apple Silicon) is new in 0.6.0 and hasn't been checked on a real Mac yet. It isn't signed by Apple, so macOS blocks the first start; how to open it: [docs/macos.md](docs/macos.md). There is no Linux version yet.
+The macOS version (one `.dmg` for Intel and Apple Silicon) is new in 0.6.0. It starts and opens on a real Mac; the other features there are still being tested. It isn't signed by Apple, so macOS blocks the first start; see [Running on macOS](#running-on-macos). There is no Linux version yet.
 
 ## Installation
 
@@ -162,6 +162,30 @@ The macOS version (one `.dmg` for Intel and Apple Silicon) is new in 0.6.0 and h
 > Windows SmartScreen may warn about an unknown publisher: the files are not signed yet. Click "More info" → "Run anyway".
 
 You can uninstall the app via "Settings → Apps" or the uninstaller in the installation folder.
+
+## Running on macOS
+
+AegisROM is not signed with an Apple certificate (there is no Apple Developer account), so macOS puts the downloaded app in quarantine and refuses to open it. To start it:
+
+1. Open the `.dmg` and drag **AegisROM** to **Applications**.
+2. Open **Terminal** and run:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/AegisROM.app
+open /Applications/AegisROM.app
+```
+
+This only removes the quarantine flag from AegisROM; it is needed once after each new download.
+
+If macOS still says the app is damaged or can't be opened, clear all attributes and re-sign the app locally, then start it again:
+
+```sh
+xattr -cr /Applications/AegisROM.app
+codesign --force --deep -s - /Applications/AegisROM.app
+open /Applications/AegisROM.app
+```
+
+Details, what works differently on a Mac and what is not checked yet: [docs/macos.md](docs/macos.md).
 
 ## Quick start
 
@@ -186,14 +210,37 @@ Yes. Renaming by `gamelist.xml` and headers parses these numbered files and give
 **Where do I get DAT files for hash matching?**
 Press "Download DATs for my consoles" in "Tools": AegisROM fetches No-Intro and Redump DATs from libretro-database for the consoles in your library. Online rename does this by itself when a DAT is missing. You can also download DATs from [datomatic.no-intro.org](https://datomatic.no-intro.org) (cartridges) and [redump.org](http://redump.org/downloads/) (discs) and add them with "Add DAT". More in [docs/dat.md](docs/dat.md).
 
+**Where do I get box art, videos and hash data?**
+See [Useful projects](#useful-projects).
+
 **Do I need internet?**
 Only for downloading box art, videos and the PortMaster catalog. Scanning, 1G1R, renaming and builds work offline.
 
 **Is there a Linux / macOS / Steam Deck version?**
-macOS: yes, since 0.6.0, as a `beta` that hasn't been checked on a real Mac yet. Linux and Steam Deck are planned.
+macOS: yes, since 0.6.0, as a `beta`: it starts on a real Mac, see [Running on macOS](#running-on-macos). Linux and Steam Deck are planned.
 
 **I found a bug or have an idea.**
 Open an [Issue](https://github.com/wirgylle/AegisROM/issues) and describe what you did and what happened. A screenshot helps a lot.
+
+## Useful projects
+
+AegisROM does not host media or game databases itself. It uses these open projects; you can also browse them directly.
+
+**Box art, screenshots, videos**
+
+| Project | What you get |
+|---|---|
+| [libretro-thumbnails](https://github.com/libretro-thumbnails/libretro-thumbnails) | Box art, title screens and in-game snaps for most consoles, named by No-Intro / Redump titles. AegisROM's Libretro source downloads from here. Also browsable at [thumbnails.libretro.com](https://thumbnails.libretro.com/). |
+| [ScreenScraper](https://www.screenscraper.fr/) | Large database of media and game info: box art, 3D boxes, logos, videos, descriptions. Needs a free account; daily request limits depend on the account level. |
+| [Skraper](https://www.skraper.net/) | Desktop scraper built on ScreenScraper. Scrape with it, then point AegisROM at its output folder (`gamelist.xml` + media): nothing is downloaded again. |
+
+**Hashes, DAT files and BIOS**
+
+| Project | What you get |
+|---|---|
+| [libretro-database](https://github.com/libretro/libretro-database) | DAT files with checksums: No-Intro (`metadat/no-intro`), Redump (`metadat/redump`) and the BIOS list with MD5 (`dat/System.dat`). AegisROM's "Download DATs for my consoles" and the BIOS check use it. |
+| [No-Intro DAT-o-MATIC](https://datomatic.no-intro.org) | Original No-Intro DATs for cartridge consoles. |
+| [Redump](http://redump.org/downloads/) | Original Redump DATs for disc consoles. |
 
 ## Roadmap
 

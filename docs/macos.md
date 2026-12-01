@@ -5,7 +5,7 @@
 <a id="ru"></a>
 ## RU
 
-**Статус: тестовая версия.** Собирается в CI на `macos-latest`, на настоящем Mac пока никто не запускал. Всё, что ниже помечено «не проверено», проверено только сборкой и тестами Go.
+**Статус: тестовая версия.** Собирается в CI на `macos-latest`. На настоящем Mac проверен запуск после снятия карантина: приложение открывается (2026-12-01). Всё, что ниже помечено «не проверено», проверено только сборкой и тестами Go.
 
 ### Что внутри
 
@@ -21,7 +21,8 @@
 3. Первый запуск. Приложение не подписано сертификатом Apple, поэтому macOS его остановит:
    - macOS 14 и старше: правый клик по AegisROM → «Открыть» → «Открыть».
    - macOS 15 и новее: запустить один раз, затем «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть».
-   - Или в Терминале: `xattr -dr com.apple.quarantine /Applications/AegisROM.app`.
+   - Или в Терминале (проверено на настоящем Mac): `xattr -dr com.apple.quarantine /Applications/AegisROM.app`, затем `open /Applications/AegisROM.app`.
+   - Если не помогло: `xattr -cr /Applications/AegisROM.app` и `codesign --force --deep -s - /Applications/AegisROM.app`.
 
 ### Что чем заменено на macOS
 
@@ -48,7 +49,7 @@ OpenEmu не поддерживается: у него нет запуска к�
 | Сборка arm64 + amd64 с cgo, `lipo`, `.app`, ad-hoc подпись, `.dmg` (`hdiutil verify`) | CI на `macos-latest` |
 | `go vet` и `go test` пакетов `aegisdesktop`, `aegisapi`, `aegiscore`, `aegistransfer` на macOS | CI на `macos-latest` |
 | Поиск `.app`, `Info.plist`, ядра `.dylib`, аргументы запуска, отказ запускать чужой путь, chdman, медиа | тесты Go (Linux и macOS) |
-| Окно открывается, страница грузится, POST-запросы и Range (видео, большие файлы) через WKWebView | **не проверено** |
+| Окно открывается, страница грузится, POST-запросы и Range (видео, большие файлы) через WKWebView | окно открывается: проверено на Mac (2026-12-01); остальное **не проверено** |
 | Системное окно выбора папки и файла | **не проверено** |
 | Связка ключей для паролей Wi-Fi | **не проверено** |
 | Запуск эмуляторов, chdman из Homebrew | **не проверено** |
@@ -68,7 +69,7 @@ OpenEmu не поддерживается: у него нет запуска к�
 <a id="en"></a>
 ## EN
 
-**Status: test version.** Built in CI on `macos-latest`; nobody has run it on a real Mac yet. Everything marked "not verified" below is checked by the build and Go tests only.
+**Status: test version.** Built in CI on `macos-latest`. On a real Mac, launch after removing quarantine is checked: the app opens (2026-12-01). Everything marked "not verified" below is checked by the build and Go tests only.
 
 ### What's inside
 
@@ -84,7 +85,8 @@ OpenEmu не поддерживается: у него нет запуска к�
 3. First launch. The app is not signed with an Apple certificate, so macOS blocks it:
    - macOS 14 and older: right-click AegisROM → Open → Open.
    - macOS 15 and newer: launch once, then System Settings → Privacy & Security → Open Anyway.
-   - Or in Terminal: `xattr -dr com.apple.quarantine /Applications/AegisROM.app`.
+   - Or in Terminal (checked on a real Mac): `xattr -dr com.apple.quarantine /Applications/AegisROM.app`, then `open /Applications/AegisROM.app`.
+   - If that doesn't help: `xattr -cr /Applications/AegisROM.app` and `codesign --force --deep -s - /Applications/AegisROM.app`.
 
 ### What replaces what on macOS
 
@@ -111,7 +113,7 @@ OpenEmu is not supported: it cannot start a specific game from the command line.
 | arm64 + amd64 cgo build, `lipo`, `.app`, ad-hoc signature, `.dmg` (`hdiutil verify`) | CI on `macos-latest` |
 | `go vet` and `go test` of `aegisdesktop`, `aegisapi`, `aegiscore`, `aegistransfer` on macOS | CI on `macos-latest` |
 | `.app` lookup, `Info.plist`, `.dylib` cores, launch arguments, refusing foreign paths, chdman, media | Go tests (Linux and macOS) |
-| Window opens, page loads, POST and Range requests (video, large files) through WKWebView | **not verified** |
+| Window opens, page loads, POST and Range requests (video, large files) through WKWebView | window opens: checked on a Mac (2026-12-01); the rest **not verified** |
 | Native folder and file pickers | **not verified** |
 | Keychain for Wi-Fi passwords | **not verified** |
 | Launching emulators, chdman from Homebrew | **not verified** |
