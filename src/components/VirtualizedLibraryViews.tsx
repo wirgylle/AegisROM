@@ -17,6 +17,8 @@ interface VirtualizedLibraryViewsProps {
   selectedGameId: string;
   checkedGameIds: Record<string, boolean>;
   onSelectGame: (id: string) => void;
+  /** Двойной щелчок: полный вид игры. / Double click: the full game view. */
+  onOpenGame?: (id: string) => void;
   onToggleCheck: (id: string) => void;
   onAddToBuild?: (game: EnrichedBuildGame) => void;
   /** Значки коллекции и серии для карточки. / Collection and series badges for a card. */
@@ -155,6 +157,7 @@ interface MemoGridCardProps extends CardBadgeProps {
   mediaFallback: boolean;
   isSelected: boolean;
   onSelect: (id: string) => void;
+  onOpen?: (id: string) => void;
   onAddToBuild?: (game: EnrichedBuildGame) => void;
   addBtnTitle: string;
   discLabel: string;
@@ -162,7 +165,7 @@ interface MemoGridCardProps extends CardBadgeProps {
 }
 
 const MemoGridCard = React.memo<MemoGridCardProps>(
-  ({ game, coverHeight, mediaKind, mediaFill, mediaFallback, isSelected, onSelect, onAddToBuild, onAddToGroup, groupBtnTitle, addBtnTitle, discLabel, ...badges }) => {
+  ({ game, coverHeight, mediaKind, mediaFill, mediaFallback, isSelected, onSelect, onOpen, onAddToBuild, onAddToGroup, groupBtnTitle, addBtnTitle, discLabel, ...badges }) => {
     const candidates = useMemo(
       () => mediaCandidates(mediaSetOf(game), mediaKind, mediaFallback),
       [game, mediaKind, mediaFallback]
@@ -174,6 +177,7 @@ const MemoGridCard = React.memo<MemoGridCardProps>(
     return (
       <div
         onClick={() => onSelect(game.id)}
+        onDoubleClick={() => onOpen?.(game.id)}
         style={{ height: `${coverHeight + GRID_TEXT_HEIGHT}px` }}
         className="cursor-pointer flex flex-col overflow-hidden group min-w-0 p-0.5"
       >
@@ -286,6 +290,7 @@ const MemoGridCard = React.memo<MemoGridCardProps>(
     sameBadges(prev, next) &&
     prev.game === next.game &&
     prev.onSelect === next.onSelect &&
+    prev.onOpen === next.onOpen &&
     prev.onAddToBuild === next.onAddToBuild &&
     prev.onAddToGroup === next.onAddToGroup &&
     prev.groupBtnTitle === next.groupBtnTitle
@@ -300,6 +305,7 @@ interface MemoCompactRowProps extends CardBadgeProps {
   mediaFallback: boolean;
   isSelected: boolean;
   onSelect: (id: string) => void;
+  onOpen?: (id: string) => void;
   onAddToBuild?: (game: EnrichedBuildGame) => void;
   addBtnTitle: string;
   discLabel: string;
@@ -334,9 +340,10 @@ function CompactThumb({ game, kind, fallback }: { game: EnrichedBuildGame; kind:
 }
 
 const MemoCompactRow = React.memo<MemoCompactRowProps>(
-  ({ game, mediaKind, mediaFallback, isSelected, onSelect, onAddToBuild, onAddToGroup, groupBtnTitle, addBtnTitle, discLabel, genreLabel, ...badges }) => (
+  ({ game, mediaKind, mediaFallback, isSelected, onSelect, onOpen, onAddToBuild, onAddToGroup, groupBtnTitle, addBtnTitle, discLabel, genreLabel, ...badges }) => (
     <tr
       onClick={() => onSelect(game.id)}
+      onDoubleClick={() => onOpen?.(game.id)}
       style={{ height: `${COMPACT_ROW_HEIGHT}px` }}
       className={`cursor-pointer transition-colors ${
         isSelected
@@ -428,6 +435,7 @@ const MemoCompactRow = React.memo<MemoCompactRowProps>(
     prev.game.size === next.game.size &&
     prev.game.discCount === next.game.discCount &&
     prev.onSelect === next.onSelect &&
+    prev.onOpen === next.onOpen &&
     prev.onAddToBuild === next.onAddToBuild &&
     prev.onAddToGroup === next.onAddToGroup &&
     prev.groupBtnTitle === next.groupBtnTitle
@@ -579,6 +587,7 @@ export const VirtualizedLibraryViews: React.FC<VirtualizedLibraryViewsProps> = (
   selectedGameId,
   checkedGameIds,
   onSelectGame,
+  onOpenGame,
   onToggleCheck,
   onAddToBuild,
   groupBadgesOf,
@@ -897,6 +906,7 @@ export const VirtualizedLibraryViews: React.FC<VirtualizedLibraryViewsProps> = (
                 mediaFallback={mediaPrefs.fallback}
                 isSelected={selectedGameId === g.id}
                 onSelect={onSelectGame}
+                onOpen={onOpenGame}
                 onAddToBuild={onAddToBuild}
                 onAddToGroup={onAddToGroup}
                 groupBtnTitle={groupBtnTitle}
@@ -953,6 +963,7 @@ export const VirtualizedLibraryViews: React.FC<VirtualizedLibraryViewsProps> = (
                   mediaFallback={mediaPrefs.fallback}
                   isSelected={selectedGameId === g.id}
                   onSelect={onSelectGame}
+                  onOpen={onOpenGame}
                   onAddToBuild={onAddToBuild}
                   onAddToGroup={onAddToGroup}
                   groupBtnTitle={groupBtnTitle}

@@ -55,6 +55,7 @@ import {
   type ScrapeReport,
 } from './utils/scrapeReport';
 import { computeCRC32Hex } from './utils/crc32';
+import { isBiosDirName, isInBiosDir, isKnownBiosFile } from './utils/biosFilter';
 import { romanToArabicInKey } from './utils/titleAliases';
 import {
   LEADING_NUM_REGEX,
@@ -1860,6 +1861,8 @@ export function App() {
   );
 
   const stopRequestedRef = useRef<boolean>(false);
+  // Сколько файлов BIOS сканер пропустил (не игры). / How many BIOS files the scan skipped (not games).
+  const biosSkippedRef = useRef(0);
   // Системы, для которых в libretro-database нет DAT (не спрашиваем повторно в этой сессии).
   // Systems without a DAT in libretro-database (not asked again this session).
   const libretroDatUnsupportedRef = useRef<Set<string>>(new Set());
@@ -3048,6 +3051,17 @@ export function App() {
     }
     const headerlessCrc32 = skip > 0 ? computeCRC32Hex(bytes, skip) : crc32;
 
+    // Файл BIOS (по базе хешей libretro или в папке BIOS) — не игра, в базу не пишем.
+    // A BIOS file (libretro hash database or a BIOS folder) is not a game: not added to the database.
+    if (
+      !isPairedOpticalSet &&
+      (isInBiosDir(relativePath) ||
+        (payloadFile.size <= hashLimit && isKnownBiosFile(file.name, file.size, crc32)))
+    ) {
+      biosSkippedRef.current += 1;
+      return null;
+    }
+
     const consoleCode = detectConsoleFromPathAndExt(relativePath, payloadExt);
     const meta = CONSOLE_CATALOG[consoleCode] || CONSOLE_CATALOG.nes;
     const localizedGenShort =
@@ -3852,6 +3866,7 @@ export function App() {
             if (entry.name.startsWith('.')) continue;
             const lower = entry.name.toLowerCase();
             if (entry.kind === 'directory') {
+              if (isBiosDirName(entry.name)) continue;
               if (
                 [
                   'images',
@@ -3981,6 +3996,9 @@ export function App() {
 
     const rootFolderTitle = rootHandle.name.toLowerCase();
     const prefixStart = CONSOLE_CATALOG[rootFolderTitle] ? rootHandle.name : '';
+    // Пропущенные папки BIOS (для журнала). / Skipped BIOS folders (for the log).
+    const biosDirsSkipped: string[] = [];
+    biosSkippedRef.current = 0;
 
     // relPath — путь папки медиа от папки скана (для мануалов). / relPath: the media folder path from the scan folder.
     async function walkMediaFolderHandle(mediaDirHandle: any, relPath: string) {
@@ -4014,6 +4032,12 @@ export function App() {
         if (entry.name.startsWith('.')) continue;
         const lowerName = entry.name.toLowerCase();
         if (entry.kind === 'directory') {
+          // Папка BIOS (в том числе bios/ рядом с roms/) — не игры, не заходим.
+          // A BIOS folder (including bios/ next to roms/) holds no games: not walked.
+          if (isBiosDirName(entry.name)) {
+            biosDirsSkipped.push(prefix ? `${prefix}/${entry.name}` : entry.name);
+            continue;
+          }
           const mediaRel = prefix ? `${prefix}/${entry.name}` : entry.name;
           // Skraper: <консоль>/media/images, media/videos, media/manuals… — обходим каждую подпапку.
           // Skraper: <console>/media/images, media/videos, media/manuals… — walk every subfolder.
@@ -4103,6 +4127,14 @@ export function App() {
         addLog(t('app.scan.stoppedLog'));
         return;
       }
+      if (biosDirsSkipped.length > 0) {
+        addLog(
+          tf('app.scan.biosDirsSkippedLog', {
+            count: biosDirsSkipped.length,
+            dirs: biosDirsSkipped.slice(0, 5).join(', ') + (biosDirsSkipped.length > 5 ? ', …' : ''),
+          })
+        );
+      }
 
       const pairedDiscovered = await pairDiscCueAndTrackFiles(discovered);
       const pairedCueCount = pairedDiscovered.filter((d) => d.companionFiles && d.companionFiles.length > 0).length;
@@ -4154,6 +4186,9 @@ export function App() {
       }
 
       await linkScannedPatches(inspected, discoveredPatches, payloadFilesByRel(pairedDiscovered));
+      if (biosSkippedRef.current > 0) {
+        addLog(tf('app.scan.biosFilesSkippedLog', { count: biosSkippedRef.current }));
+      }
 
       // Сохранения рядом с ромами: число видов у каждой игры и итог в журнал.
       // Saves next to ROMs: how many kinds each game has, plus a log summary.
@@ -4323,6 +4358,7 @@ export function App() {
 
     const rawDiscovered: DiscoveredScanEntry[] = [];
     const fallbackPatches: Array<{ file: File; relPath: string }> = [];
+    biosSkippedRef.current = 0;
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       const dot = f.name.lastIndexOf('.');
@@ -4335,6 +4371,7 @@ export function App() {
       }
       if (!EXT_TO_DEFAULT_CONSOLE[ext] && !isPortScript) continue;
       const lowerRel = rel.toLowerCase();
+      if (isInBiosDir(rel)) continue;
       if (
         lowerRel.includes('/_duplicates_1g1r/') ||
         lowerRel.includes('/_baddumps_junk/') ||
@@ -4387,6 +4424,9 @@ export function App() {
     }
 
     await linkScannedPatches(inspected, fallbackPatches, payloadFilesByRel(pairedDiscovered));
+    if (biosSkippedRef.current > 0) {
+      addLog(tf('app.scan.biosFilesSkippedLog', { count: biosSkippedRef.current }));
+    }
 
     const deduplicatedIncoming = deduplicateAcrossSubfolders(
       inspected,
@@ -6601,6 +6641,7 @@ export function App() {
         if (entry.kind === 'directory') {
           const low = entry.name.toLowerCase();
           if (['_duplicates_1g1r', '_baddumps_junk', 'images', 'videos', 'marquees'].includes(low)) continue;
+          if (isBiosDirName(entry.name)) continue;
           await walkBuf(entry, prefix ? `${prefix}/${entry.name}` : entry.name);
         } else if (entry.kind === 'file') {
           const dot = entry.name.lastIndexOf('.');
