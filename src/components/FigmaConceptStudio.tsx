@@ -177,6 +177,8 @@ import { DonateModal } from './DonateModal';
 import { RomSavesPanel } from './RomSavesPanel';
 import { ManualButton } from './ManualViewer';
 import { MediaTidyModal, MediaTidyRunPanel } from './MediaTidyModal';
+import { BiosCleanupBadge } from './BiosCleanupBadge';
+import { isBiosRow } from '../utils/biosFilter';
 import { SettingsModal } from './SettingsModal';
 import { loadAppSettings, subscribeAppSettings } from '../utils/appSettings';
 import { resolveQuickTestCore, pickCueDataTrack, pickBiosForRegion, fileExt } from '../utils/quickTest';
@@ -1683,6 +1685,35 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     if (activeDbEntry) onActiveDbChange?.(activeDbEntry.id, activeDbEntry.rows, isBuiltinDb);
   }, [activeDbEntry, isBuiltinDb]);
 
+  // Записи BIOS, попавшие в базу как игры до того, как сканер научился их пропускать.
+  // BIOS records that got into the database as games before the scanner learned to skip them.
+  const biosRowIds = React.useMemo(() => {
+    if (isBuiltinDb || !activeDbEntry) return [] as string[];
+    return activeDbEntry.rows.filter(isBiosRow).map((r) => r.id);
+  }, [activeDbEntry, isBuiltinDb]);
+
+  const removeBiosRows = () => {
+    if (biosRowIds.length === 0 || !activeDbEntry) return;
+    const drop = new Set(biosRowIds);
+    const targetId = activeDbEntry.id;
+    const removed = biosRowIds.length;
+    setSavedDatabases((prev) => {
+      const updated = prev.map((db) =>
+        db.id !== targetId
+          ? db
+          : {
+              ...db,
+              updatedAt: new Date().toLocaleTimeString(locale, { hour12: false }),
+              rows: db.rows.filter((r) => !drop.has(r.id)),
+            }
+      );
+      persistDatabasesSafely(updated);
+      return updated;
+    });
+    if (selectedGameId && drop.has(selectedGameId)) setSelectedGameId('');
+    onAddLog?.(tf('bios.cleanup.doneLog', { count: removed }));
+  };
+
   // Окно выбора области перед операцией. / Scope window before an operation.
   const [scopeRequest, setScopeRequest] = useState<{
     op: ScopeOperation;
@@ -2708,6 +2739,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       {tf('mg.badge', { count: groupSuggestions.length })}
                     </button>
                   )}
+
+                  {/* Записи BIOS в базе: убрать / BIOS records in the database: remove */}
+                  <BiosCleanupBadge count={biosRowIds.length} onRemove={removeBiosRows} />
 
                   {/* Медиа на карточках / Media on cards */}
                   {selectedConcept !== 'concept_c_workbench' && (
