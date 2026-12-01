@@ -96,6 +96,13 @@ export interface SavedBuildRecord {
   lastSyncedAt?: string;
   items: SavedBuildItem[];
   portMasterSlugs: string[];
+  /**
+   * id игр библиотеки по консолям сборки на момент записи: по ним «Обновить из библиотеки»
+   * отличает новые ромы от старых, не вошедших в сборку (utils/buildUpdate.ts).
+   * Library game ids for the build's consoles at write time: "Update from library" uses them to
+   * tell new ROMs from old ones that were left out (utils/buildUpdate.ts).
+   */
+  knownLibraryIds?: string[];
 }
 
 export type FilenameTokenId = 'name' | 'year' | 'region' | 'bitness' | 'console' | 'status';
