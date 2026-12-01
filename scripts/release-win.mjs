@@ -41,7 +41,6 @@ const SETUP_PAYLOAD_DIR = path.join(ROOT, 'cmd', 'aegis-setup', 'payload');
 const SETUP_NAME = `AegisROM-Setup-v${FILE_VERSION}-Win11-x64.exe`;
 const ZIP_NAME = `AegisROM-v${FILE_VERSION}-Win11-x64.zip`;
 const PORTABLE_NAME = 'AegisROM-Portable-Win11-x64.exe';
-const CLI_NAME = 'aegis-scanner-win11-x64.exe';
 
 function findGoBinary() {
   const candidates = ['go', '/tmp/go/bin/go', '/usr/local/go/bin/go'];
@@ -105,11 +104,8 @@ function main() {
 
   // 3. Regenerate Win32 manifest & ICO/SYSO resources for both aegis-gui & aegis-setup
   run(`"${goBin}" run ./cmd/gen-rsrc`);
-  const guiSyso = path.join(ROOT, 'cmd', 'aegis-gui', 'rsrc_windows_amd64.syso');
-  const setupSyso = path.join(ROOT, 'cmd', 'aegis-setup', 'rsrc_windows_amd64.syso');
-  if (fs.existsSync(guiSyso)) {
-    fs.copyFileSync(guiSyso, setupSyso);
-  }
+  // RU: gen-rsrc пишет оба .syso сам: у AegisROM.exe и Setup.exe разные DPI-манифесты.
+  // EN: gen-rsrc writes both .syso files: AegisROM.exe and Setup.exe have different DPI manifests.
 
   fs.mkdirSync(DOWNLOADS_DIR, { recursive: true });
   fs.mkdirSync(SETUP_PAYLOAD_DIR, { recursive: true });
@@ -131,14 +127,8 @@ function main() {
     CGO_ENABLED: '0',
   };
 
-  // 5. Compile CLI scanner
-  const cliOut = path.join(DOWNLOADS_DIR, CLI_NAME);
-  const cliAliasOut = path.join(DOWNLOADS_DIR, 'aegis-scanner.exe');
-  run(
-    `"${goBin}" build -trimpath -ldflags="-s -w" -o "${cliOut}" ./public/downloads/aegis-scanner.go`,
-    winEnv
-  );
-  fs.copyFileSync(cliOut, cliAliasOut);
+  // RU: Консольный aegis-scanner в релиз не входит: программа сканирует сама (cmd/aegis-scanner остаётся для разработки).
+  // EN: The aegis-scanner CLI is not shipped: the app scans by itself (cmd/aegis-scanner stays for development).
 
   // 6. Compile AegisROM.exe + Portable EXE (pure Win32 GUI + embedded React webdist)
   const exeOut = path.join(DOWNLOADS_DIR, 'AegisROM.exe');
@@ -200,8 +190,6 @@ function main() {
   const filesToPack = [
     SETUP_NAME,
     PORTABLE_NAME,
-    CLI_NAME,
-    'aegis-scanner.go',
     'version.json',
   ];
   const pyScript = [
@@ -219,7 +207,7 @@ function main() {
   execFileSync('python3', ['-c', pyScript], { cwd: ROOT, stdio: 'inherit' });
 
   // 11. Sanity-check output headers (MZ for EXEs, PK for ZIP) and print sizes
-  for (const checkName of [SETUP_NAME, PORTABLE_NAME, 'AegisROM.exe', CLI_NAME, ZIP_NAME]) {
+  for (const checkName of [SETUP_NAME, PORTABLE_NAME, 'AegisROM.exe', ZIP_NAME]) {
     const full = path.join(DOWNLOADS_DIR, checkName);
     const buf = fs.readFileSync(full);
     if (buf.length < 1024) {

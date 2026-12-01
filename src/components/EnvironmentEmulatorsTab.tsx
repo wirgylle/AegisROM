@@ -11,6 +11,7 @@ import {
   Terminal,
   RefreshCw,
   Package,
+  Palette,
   ArrowRight,
   Cpu,
 } from 'lucide-react';
@@ -19,7 +20,9 @@ import {
   EXTENDED_CONSOLE_CATALOG,
   type EmulatorOption,
 } from '../data/consoleSteamCatalog';
-import { PortMasterTab } from './PortMasterTab';
+import { PortMasterTab, type InstalledPortInfo } from './PortMasterTab';
+import type { PortInstallResult } from '../utils/portMasterInstall';
+import { ConsoleExtrasPanel } from './ConsoleExtrasPanel';
 import { BiosCenterPanel } from './BiosCenterPanel';
 import type { PortMasterGame, PortMasterSourceConfig } from '../types/aegis';
 import { useI18n } from '../i18n/translations';
@@ -95,12 +98,14 @@ interface EnvironmentEmulatorsTabProps {
   onToggleBuildPort?: (port: PortMasterGame) => void;
   libraryPortSlugs?: string[];
   onAddPortToLibrary?: (port: PortMasterGame) => void;
+  installedPorts?: Record<string, InstalledPortInfo>;
+  onPortInstalled?: (port: PortMasterGame, res: PortInstallResult, rootName: string) => void;
   libraryPath?: string;
   portMasterSourceConfigs?: Record<string, PortMasterSourceConfig>;
   onUpdatePortMasterSourceConfig?: (slug: string, cfg: PortMasterSourceConfig) => void;
   onPortMasterCatalogLoaded?: (games: PortMasterGame[]) => void;
   /** Какую подвкладку открыть при показе (например, «BIOS» из быстрого теста). */
-  initialSubTab?: 'emulators' | 'bios' | 'portmaster';
+  initialSubTab?: 'emulators' | 'bios' | 'portmaster' | 'extras';
 }
 
 export const EnvironmentEmulatorsTab: React.FC<EnvironmentEmulatorsTabProps> = ({
@@ -114,6 +119,8 @@ export const EnvironmentEmulatorsTab: React.FC<EnvironmentEmulatorsTabProps> = (
   onToggleBuildPort,
   libraryPortSlugs = [],
   onAddPortToLibrary,
+  installedPorts,
+  onPortInstalled,
   libraryPath = '',
   portMasterSourceConfigs = {},
   onUpdatePortMasterSourceConfig,
@@ -121,7 +128,7 @@ export const EnvironmentEmulatorsTab: React.FC<EnvironmentEmulatorsTabProps> = (
   initialSubTab = 'emulators',
 }) => {
   const { t, tf } = useI18n();
-  const [envSubTab, setEnvSubTab] = useState<'emulators' | 'bios' | 'portmaster'>(initialSubTab);
+  const [envSubTab, setEnvSubTab] = useState<'emulators' | 'bios' | 'portmaster' | 'extras'>(initialSubTab);
   const [detectedPaths, setDetectedPaths] = useState<Record<string, string>>({});
   const [installedCores, setInstalledCores] = useState<string[]>([]);
   const [scanChecked, setScanChecked] = useState<boolean>(false);
@@ -343,6 +350,19 @@ export const EnvironmentEmulatorsTab: React.FC<EnvironmentEmulatorsTabProps> = (
                 </span>
               )}
             </button>
+            <button
+              type="button"
+              onClick={() => setEnvSubTab('extras')}
+              data-tool="env.extras"
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                envSubTab === 'extras'
+                  ? 'bg-violet-600 text-white shadow-2xs'
+                  : 'text-violet-700 dark:text-violet-300 hover:bg-violet-100/70 dark:hover:bg-violet-950/60'
+              }`}
+            >
+              <Palette className="w-3.5 h-3.5" />
+              <span>{t('extras.tab')}</span>
+            </button>
           </div>
 
           {envSubTab === 'emulators' && (
@@ -366,12 +386,16 @@ export const EnvironmentEmulatorsTab: React.FC<EnvironmentEmulatorsTabProps> = (
 
       {envSubTab === 'bios' ? (
         <BiosCenterPanel onAddLog={onAddLog} />
+      ) : envSubTab === 'extras' ? (
+        <ConsoleExtrasPanel onAddLog={onAddLog} />
       ) : envSubTab === 'portmaster' ? (
         <PortMasterTab
           portMasterBuildSlugs={portMasterBuildSlugs}
           onToggleBuildPort={(port) => onToggleBuildPort?.(port)}
           libraryPortSlugs={libraryPortSlugs}
           onAddPortToLibrary={onAddPortToLibrary}
+          installedPorts={installedPorts}
+          onPortInstalled={onPortInstalled}
           isNativeDesktopHost={isNativeDesktopHost}
           emulatorCustomPaths={emulatorCustomPaths}
           libraryPath={libraryPath}

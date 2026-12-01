@@ -115,6 +115,8 @@ import {
   MEDIA_CONTAINER_DIRS,
   renameRomMediaInContainers,
 } from './utils/skraperMedia';
+import { isNonCoverMediaFile, listGameMediaInDir } from './utils/gameMediaKinds';
+import type { GameMediaItem } from './components/GameMediaGallery';
 import {
   findGamelistEntry,
   indexGamelistEntries,
@@ -193,6 +195,7 @@ import {
   findSavedHandleMatchingPath,
   checkOrRequestHandlePermission,
   collectLocalMediaFromHandle,
+  lookupMediaKinds,
   type StoredDirHandleRecord,
   isDeadOrLocalBlobUrl,
 } from './utils/persistentHandles';
@@ -219,8 +222,10 @@ import {
 } from './utils/romHacks';
 import { computeRomCrc } from './utils/patchRunner';
 import { isPatchFileName, readPatchInfo } from './utils/romPatcher';
-import { runRomCheck, type ChdVerifyAnswer, type NamedBlob, type RomCheckReport, type RomCheckTarget } from './utils/romCheck';
-import { nativePathOf } from './utils/nativeFs';
+import { runRomCheck, type ChdVerifyAnswer, type NamedBlob, type RomCheckAction, type RomCheckReport, type RomCheckTarget } from './utils/romCheck';
+import { nativePathOf, isNativeFsEnabled } from './utils/nativeFs';
+import { filesToDelete, planFixes, runFix, type FixOutcome } from './utils/romCheckActions';
+import { locateRomFile, nativeDirPath, type LocatedRom } from './utils/romLocate';
 import { loadBiosScanCache } from './utils/biosScan';
 import { buildBiosReport } from './utils/biosCheck';
 import { BIOS_GUIDE } from './data/bios/biosGuide';
@@ -250,6 +255,19 @@ import {
   type MediaSet,
 } from './utils/mediaKinds';
 import { HackMoveModal, type HackMoveCandidate } from './components/HackMoveModal';
+import { SdRepairPlanModal, type SdRepairSelection } from './components/SdRepairPlanModal';
+import { ThemeDownloadModal } from './components/ThemeDownloadModal';
+import {
+  applySdRepairPlan,
+  buildSdRepairCmd,
+  buildSdRepairPlan,
+  getSdFirmwareProfile,
+  handleSdWriter,
+  sdSystemFolderNames,
+  summarizeSdPlan,
+  type SdRepairFirmwareId,
+  type SdRepairPlan,
+} from './utils/sdLayout';
 
 interface ConsoleMeta {
   code: string;
@@ -817,6 +835,10 @@ const NOISE_WORDS = new Set([
 const OFFICIAL_R36S_MEDIA_DIRS = new Set(['images', 'marquees', 'videos']);
 
 // Защищённые системные и консольные папки флешки R36S (EASYROMS), удаление которых ломает монтирование ArkOS / DarkOS
+// Плюс системные папки всех прошивок из профилей починки флешки.
+// Plus the system folders of every firmware from the card repair profiles.
+const SD_SYSTEM_FOLDER_NAMES = sdSystemFolderNames();
+
 const PROTECTED_R36S_DIRS = new Set([
   'bios',
   'tools',
@@ -1797,11 +1819,18 @@ export function App() {
   const [isCleaningMedia, setIsCleaningMedia] = useState(false);
   const [isScanningPhantoms, setIsScanningPhantoms] = useState(false);
   const [isRepairingSd, setIsRepairingSd] = useState(false);
+  const [sdRepairPlan, setSdRepairPlan] = useState<SdRepairPlan | null>(null);
+  const [sdRepairLoading, setSdRepairLoading] = useState(false);
+  const [themeTarget, setThemeTarget] = useState<{ catalog: 'oga' | 'onion' | 'spruce'; dir: any; path: string } | null>(null);
   const [isApplyingXml, setIsApplyingXml] = useState(false);
   // Проверка ромов (Инструменты). / ROM check (Tools).
   const [isCheckingRoms, setIsCheckingRoms] = useState(false);
   const [romCheckReport, setRomCheckReport] = useState<RomCheckReport | null>(null);
   const [romCheckProgress, setRomCheckProgress] = useState('');
+  const [romCheckActionBusy, setRomCheckActionBusy] = useState(false);
+  // Цели последней проверки (файлы, папки, пути) для действий «исправить / удалить / в папке».
+  // Targets of the last check (files, folders, paths) for the fix / delete / show-in-folder actions.
+  const romCheckTargetsRef = useRef(new Map<string, { target: RomCheckTarget; absPath: string | null }>());
   const [isProcessingBuffer, setIsProcessingBuffer] = useState(false);
   const [xmlModalOpen, setXmlModalOpen] = useState(false);
   const [progressPct, setProgressPct] = useState(0);
@@ -1816,9 +1845,7 @@ export function App() {
 
   const [sdTargetDirHandle, setSdTargetDirHandle] = useState<any>(null);
   const [sdTargetFolderName, setSdTargetFolderName] = useState<string>('');
-  const [sdFirmwareId, setSdFirmwareId] = useState<
-    'r36s_arkos' | 'anbernic_muos' | 'anbernic_knulli' | 'rocknix' | 'miyoo_onion' | 'trimui_crossmix'
-  >(() => loadAppSettings().sdFirmwareId);
+  const [sdFirmwareId, setSdFirmwareId] = useState<SdRepairFirmwareId>(() => loadAppSettings().sdFirmwareId);
 
   const [bufferDirHandle, setBufferDirHandle] = useState<any>(null);
   const [bufferFolderName, setBufferFolderName] = useState<string>('');
@@ -2220,6 +2247,28 @@ export function App() {
     return null;
   };
 
+  // «Медиа игры» в карточке: все файлы рома в images/, marquees/, videos/, manuals/ и media/<вид>/.
+  // Ссылки blob: прошлой игры отзываются при выборе следующей.
+  // "Game media" in the card: every file of the ROM in the layout folders and media/<kind>/.
+  // The previous game's blob: URLs are revoked when the next one is picked.
+  const gameMediaUrlsRef = useRef<string[]>([]);
+  const handleLoadGameMedia = async (row: UnifiedGameRow): Promise<GameMediaItem[] | null> => {
+    for (const u of gameMediaUrlsRef.current) URL.revokeObjectURL(u);
+    gameMediaUrlsRef.current = [];
+    const loc = await resolveRowMediaDir(row).catch(() => null);
+    if (!loc) return null;
+    const stems = Array.from(new Set([...loc.stems, row.title].filter(Boolean)));
+    const found = await listGameMediaInDir<File>(loc.dir, stems);
+    // Большие файлы нативного окна — LazyFile, не Blob: тогда пусть ответит Go (/api/native/fs/game-media).
+    // Large native-window files are LazyFile, not Blob: then Go answers instead.
+    if (found.some((f) => !(f.file instanceof Blob))) return null;
+    return found.map((f) => {
+      const url = URL.createObjectURL(f.file);
+      gameMediaUrlsRef.current.push(url);
+      return { kind: f.kind, name: f.name, url, size: f.file.size };
+    });
+  };
+
   const handleLoadMediaVersions = async (row: UnifiedGameRow): Promise<MediaVersionsView | null> => {
     const loc = await resolveRowMediaDir(row);
     if (!loc) return null;
@@ -2297,7 +2346,7 @@ export function App() {
         });
         if (resp.ok) {
           const data = await resp.json();
-          const map = new Map<string, { boxArtUrl?: string; videoUrl?: string; media?: MediaSet }>();
+          const map = new Map<string, { boxArtUrl?: string; videoUrl?: string; media?: MediaSet; kinds?: string[] }>();
           for (const it of data?.results || []) {
             map.set(it.id, it);
           }
@@ -2311,6 +2360,8 @@ export function App() {
               media,
               boxArtUrl: (m.media ? preferredCoverUrl(media || {}) : undefined) || m.boxArtUrl || row.boxArtUrl,
               videoUrl: m.videoUrl || row.videoUrl,
+              // Виды медиа для фильтра «Медиа» (фон, карты, носитель…). / Media kinds for the "Media" filter.
+              mediaKinds: m.kinds && m.kinds.length ? m.kinds : row.mediaKinds,
             };
           }
         }
@@ -2366,6 +2417,15 @@ export function App() {
               local[kind] = u;
             }
             if (Object.keys(local).length > 0) media = { ...(media || {}), ...local };
+          }
+          // Все виды медиа игры (фон, карты, носитель, Steam grid…) для фильтра «Медиа».
+          // All media kinds of the game (fan art, maps, cartridge, Steam grid…) for the "Media" filter.
+          const foundKinds = lookupMediaKinds(mediaIdx, [...stemKeys, r.title]);
+          if (foundKinds.length) {
+            afterNative[i] = {
+              ...afterNative[i],
+              mediaKinds: Array.from(new Set([...(afterNative[i].mediaKinds || []), ...foundKinds])),
+            };
           }
           // Мануал (PDF) рядом с ромом или в media/manuals. / A manual next to the ROM or in media/manuals.
           if (mediaIdx.manualsByStem.size > 0) {
@@ -3179,7 +3239,7 @@ export function App() {
     const isVid = ['.mp4', '.webm', '.mkv'].includes(ext);
     if (!isImg && !isVid) return;
     // Фон, карты, картридж, мануалы (папки Skraper) — не обложки. / Fan art, maps, cartridges, manuals: not covers.
-    if (isImg && isNonCoverDir(dirName)) return;
+    if (isImg && (isNonCoverDir(dirName) || isNonCoverMediaFile(file.name, dirName))) return;
 
     let stem = file.name.slice(0, dot).trim();
     const suffixes = [
@@ -4929,163 +4989,94 @@ export function App() {
     );
   };
 
-  const handleRepairR36SSDCard = async (
-    firmwareOverride?:
-      | 'r36s_arkos'
-      | 'anbernic_muos'
-      | 'anbernic_knulli'
-      | 'rocknix'
-      | 'miyoo_onion'
-      | 'trimui_crossmix'
-  ) => {
-    const fw = firmwareOverride || sdFirmwareId;
+  const handleRepairR36SSDCard = async (firmwareOverride?: string) => {
+    const fw = (firmwareOverride || sdFirmwareId) as SdRepairFirmwareId;
     if (isRepairingSd || isScanning || isOrganizing) return;
+    const profile = getSdFirmwareProfile(fw);
+    const activeSdHandle = sdTargetDirHandle || rootDirHandle;
+    setSdRepairLoading(true);
+    setSdRepairPlan(null);
+    try {
+      const plan = await buildSdRepairPlan(profile, activeSdHandle ? handleSdWriter(activeSdHandle) : null);
+      setSdRepairPlan(plan);
+      if (plan.checked) {
+        const sum = summarizeSdPlan(plan);
+        addLog(
+          tf('sd.log.planned', {
+            fw: t(`tools.sd.fw.${fw}`),
+            create: sum.toCreateSystem.length + sum.toCreateConsoles.length,
+            warn: sum.warnings.length,
+            ok: sum.okCount,
+          })
+        );
+      }
+    } catch (err) {
+      addLog(tf('app.sd.repairErrLog', { label: t(`tools.sd.fw.${fw}`), err: String(err) }));
+    } finally {
+      setSdRepairLoading(false);
+    }
+  };
+
+  // Каталог тем: папку тем находим без учёта регистра, если её нет, создаём (только её).
+  // Theme catalog: find the themes folder case-insensitively, create it (only it) if missing.
+  const handleOpenThemeCatalog = async () => {
+    const profile = getSdFirmwareProfile(sdRepairPlan?.firmware || sdFirmwareId);
+    const activeSdHandle = sdTargetDirHandle || rootDirHandle;
+    if (!profile.themes || !activeSdHandle) return;
+    try {
+      const writer = handleSdWriter(activeSdHandle);
+      await applySdRepairPlan(writer, [profile.themes.dir]);
+      let dir: any = activeSdHandle;
+      for (const seg of profile.themes.dir.split('/')) {
+        let next: any = null;
+        for await (const e of dir.values()) {
+          if (e.kind === 'directory' && String(e.name).toLowerCase() === seg.toLowerCase()) {
+            next = e;
+            break;
+          }
+        }
+        if (!next) throw new Error(`no folder: ${profile.themes.dir}`);
+        dir = next;
+      }
+      setThemeTarget({ catalog: profile.themes.catalog, dir, path: `${activeSdHandle.name}/${profile.themes.dir}` });
+    } catch (err) {
+      addLog(tf('app.sd.repairErrLog', { label: t(`tools.sd.fw.${profile.id}`), err: String(err) }));
+    }
+  };
+
+  const handleDownloadSdRepairCmd = (paths: string[]) => {
+    const fw = sdRepairPlan?.firmware || sdFirmwareId;
+    const fwName = t(`tools.sd.fw.${fw}`);
+    const text = buildSdRepairCmd(paths, {
+      title: tf('sd.cmd.title', { fw: fwName }),
+      promptDrive: t('app.sd.cmdPromptDrive'),
+      step: t('sd.cmd.step'),
+      done: t('app.sd.cmdDone'),
+    });
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Repair_SD_${fw}.cmd`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2500);
+  };
+
+  const handleApplySdRepair = async (sel: SdRepairSelection) => {
+    const plan = sdRepairPlan;
+    const activeSdHandle = sdTargetDirHandle || rootDirHandle;
+    if (!plan || !activeSdHandle || isRepairingSd) return;
+    const profile = getSdFirmwareProfile(plan.firmware);
+    const fwName = t(`tools.sd.fw.${plan.firmware}`);
     setIsRepairingSd(true);
     setProgressPct(15);
-
-    const fwProfiles: Record<
-      string,
-      { label: string; romsPrefix: string; dirs: string[]; mediaDirs: string[] }
-    > = {
-      r36s_arkos: {
-        label: 'R36S / Powkiddy (ArkOS / DarkOS — EASYROMS)',
-        romsPrefix: '',
-        dirs: [
-          'bios',
-          'tools',
-          'themes',
-          'ports',
-          'launchimages',
-          'bgmusic',
-          'backup',
-          'saves',
-          'savestates',
-          'nes',
-          'snes',
-          'gb',
-          'gbc',
-          'gba',
-          'nds',
-          'n64',
-          'megadrive',
-          'mastersystem',
-          'gamegear',
-          'pcengine',
-          'psx',
-          'psp',
-          'arcade',
-        ],
-        mediaDirs: ['images', 'marquees', 'videos'],
-      },
-      anbernic_muos: {
-        label: 'Anbernic XX / H700 (muOS — SD2:/ROMS)',
-        romsPrefix: '',
-        dirs: [
-          'MUOS/bios',
-          'MUOS/save',
-          'MUOS/info/catalogue',
-          'ports',
-          'nes',
-          'snes',
-          'gb',
-          'gbc',
-          'gba',
-          'nds',
-          'megadrive',
-          'psx',
-          'psp',
-          'arcade',
-        ],
-        mediaDirs: ['images', 'videos'],
-      },
-      anbernic_knulli: {
-        label: 'Anbernic / TrimUI (KNULLI / Batocera — roms/)',
-        romsPrefix: 'roms',
-        dirs: [
-          'bios',
-          'saves',
-          'themes',
-          'roms/nes',
-          'roms/snes',
-          'roms/gb',
-          'roms/gbc',
-          'roms/gba',
-          'roms/nds',
-          'roms/n64',
-          'roms/megadrive',
-          'roms/psx',
-          'roms/psp',
-          'roms/ports',
-          'roms/fbneo',
-        ],
-        mediaDirs: ['images', 'videos', 'marquees'],
-      },
-      rocknix: {
-        label: 'ROCKNIX / JELOS (Powkiddy / Anbernic / Odin)',
-        romsPrefix: 'roms',
-        dirs: [
-          'roms/bios',
-          'roms/ports',
-          'roms/nes',
-          'roms/snes',
-          'roms/gba',
-          'roms/nds',
-          'roms/n64',
-          'roms/megadrive',
-          'roms/psx',
-          'roms/psp',
-          'roms/arcade',
-        ],
-        mediaDirs: ['images', 'videos', 'marquees'],
-      },
-      miyoo_onion: {
-        label: 'Miyoo Mini / Plus (OnionOS — Roms/ + Imgs/)',
-        romsPrefix: 'Roms',
-        dirs: [
-          'BIOS',
-          'Saves',
-          'Roms/FC',
-          'Roms/SFC',
-          'Roms/GB',
-          'Roms/GBC',
-          'Roms/GBA',
-          'Roms/MD',
-          'Roms/PS',
-          'Roms/ARCADE',
-          'Roms/PORTS',
-        ],
-        mediaDirs: ['Imgs'],
-      },
-      trimui_crossmix: {
-        label: 'TrimUI Smart Pro / Brick (CrossMix OS)',
-        romsPrefix: 'Roms',
-        dirs: [
-          'BIOS',
-          'Imgs',
-          'Roms/FC',
-          'Roms/SFC',
-          'Roms/GB',
-          'Roms/GBC',
-          'Roms/GBA',
-          'Roms/MD',
-          'Roms/PS',
-          'Roms/PSP',
-          'Roms/N64',
-          'Roms/NDS',
-          'Roms/PORTS',
-        ],
-        mediaDirs: ['Imgs'],
-      },
-    };
-
-    const profile = fwProfiles[fw] || fwProfiles.r36s_arkos;
-    setCurrentActionText(tf('app.sd.repairStartStatus', { label: profile.label }));
-    addLog(tf('app.sd.repairStartLog', { label: profile.label }));
+    setCurrentActionText(tf('app.sd.repairStartStatus', { label: fwName }));
+    addLog(tf('app.sd.repairStartLog', { label: fwName }));
 
     let restoredRoms = 0;
-    let recreatedDirs = 0;
     let cleanedWinJunk = 0;
-    const activeSdHandle = sdTargetDirHandle || rootDirHandle;
 
     const ensureNestedDir = async (base: any, relPath: string) => {
       let cur = base;
@@ -5096,93 +5087,73 @@ export function App() {
     };
 
     try {
-      if (activeSdHandle) {
-        const rootLower = activeSdHandle.name.toLowerCase();
-        const isSingleConsoleRoot = Boolean(CONSOLE_CATALOG[rootLower]);
+      // 1. Недостающие папки: только создание. / Missing folders: create only.
+      if (sel.paths.length > 0) {
+        const res = await applySdRepairPlan(handleSdWriter(activeSdHandle), sel.paths);
+        for (const f of res.failed) addLog(tf('sd.log.failed', { path: f.path, err: f.error }));
+        addLog(
+          tf('sd.log.done', {
+            fw: fwName,
+            created: res.created.length,
+            skipped: res.skipped.length,
+            failed: res.failed.length,
+          })
+        );
+      }
+      setProgressPct(50);
 
-        if (!isSingleConsoleRoot) {
-          for (const dName of profile.dirs) {
-            try {
-              const dh = await ensureNestedDir(activeSdHandle, dName);
-              recreatedDirs++;
-              const leaf = dName.split('/').pop()?.toLowerCase() || '';
-              if (
-                CONSOLE_CATALOG[leaf] ||
-                ['megadrive', 'ps', 'fc', 'sfc', 'md', 'fbneo'].includes(leaf)
-              ) {
-                for (const mDir of profile.mediaDirs) {
-                  await dh.getDirectoryHandle(mDir, { create: true });
+      // 2. Старые шаги, только по галочке. / Old steps, only when ticked.
+      const isSingleConsoleRoot = Boolean(CONSOLE_CATALOG[activeSdHandle.name.toLowerCase()]);
+      const wrapperPrefixes = ['organized', '1_8bit', '2_16bit', '3_portable', '4_32_64bit', '_duplicates_1g1r'];
+
+      async function rescueFromWrapperDir(dirHandle: any, relPrefix: string) {
+        for await (const entry of dirHandle.values()) {
+          const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+          if (entry.kind === 'directory') {
+            await rescueFromWrapperDir(entry, rel);
+          } else if (entry.kind === 'file') {
+            const dot = entry.name.lastIndexOf('.');
+            const ext = dot !== -1 ? entry.name.slice(dot).toLowerCase() : '';
+            if (EXT_TO_DEFAULT_CONSOLE[ext]) {
+              try {
+                const consoleCode = detectConsoleFromPathAndExt(rel, ext);
+                const destRel = profile.romsDir ? `${profile.romsDir}/${consoleCode}` : consoleCode;
+                const destConsoleHandle = isSingleConsoleRoot
+                  ? activeSdHandle
+                  : await ensureNestedDir(activeSdHandle, destRel);
+                if (typeof entry.move === 'function') {
+                  await entry.move(destConsoleHandle, entry.name);
+                } else {
+                  const f = await entry.getFile();
+                  const newFh = await destConsoleHandle.getFileHandle(entry.name, { create: true });
+                  const w = await newFh.createWritable();
+                  await w.write(await f.arrayBuffer());
+                  await w.close();
+                  await dirHandle.removeEntry(entry.name);
                 }
-              }
-            } catch {}
-          }
-        } else {
-          for (const mDir of profile.mediaDirs) {
-            await activeSdHandle.getDirectoryHandle(mDir, { create: true });
-            recreatedDirs++;
-          }
-        }
-
-        const wrapperPrefixes = [
-          'organized',
-          '1_8bit',
-          '2_16bit',
-          '3_portable',
-          '4_32_64bit',
-          '_duplicates_1g1r',
-        ];
-
-        async function rescueFromWrapperDir(dirHandle: any, relPrefix: string) {
-          for await (const entry of dirHandle.values()) {
-            const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
-            if (entry.kind === 'directory') {
-              await rescueFromWrapperDir(entry, rel);
-            } else if (entry.kind === 'file') {
-              const dot = entry.name.lastIndexOf('.');
-              const ext = dot !== -1 ? entry.name.slice(dot).toLowerCase() : '';
-              if (EXT_TO_DEFAULT_CONSOLE[ext]) {
-                try {
-                  const consoleCode = detectConsoleFromPathAndExt(rel, ext);
-                  const destRel = profile.romsPrefix ? `${profile.romsPrefix}/${consoleCode}` : consoleCode;
-                  const destConsoleHandle = isSingleConsoleRoot
-                    ? activeSdHandle
-                    : await ensureNestedDir(activeSdHandle, destRel);
-                  if (typeof entry.move === 'function') {
-                    await entry.move(destConsoleHandle, entry.name);
-                  } else {
-                    const f = await entry.getFile();
-                    const newFh = await destConsoleHandle.getFileHandle(entry.name, { create: true });
-                    const w = await newFh.createWritable();
-                    if (typeof f.stream === 'function' && typeof w.getWriter !== 'function') {
-                      await f.stream().pipeTo(w);
-                    } else {
-                      await w.write(await f.arrayBuffer());
-                      await w.close();
-                    }
-                    await dirHandle.removeEntry(entry.name);
-                  }
-                  restoredRoms++;
-                } catch {}
-              }
+                restoredRoms++;
+              } catch {}
             }
           }
         }
+      }
 
+      if (sel.rescueRoms || sel.cleanJunk) {
         for await (const entry of activeSdHandle.values()) {
           const lower = entry.name.toLowerCase();
           if (entry.kind === 'directory') {
-            if (wrapperPrefixes.some((p) => lower.startsWith(p))) {
+            if (sel.rescueRoms && wrapperPrefixes.some((p) => lower.startsWith(p))) {
               await rescueFromWrapperDir(entry, entry.name);
               try {
                 await activeSdHandle.removeEntry(entry.name, { recursive: true });
               } catch {}
-            } else if (lower === 'system volume information' || lower === '$recycle.bin') {
+            } else if (sel.cleanJunk && (lower === 'system volume information' || lower === '$recycle.bin')) {
               try {
                 await activeSdHandle.removeEntry(entry.name, { recursive: true });
                 cleanedWinJunk++;
               } catch {}
             }
-          } else if (entry.kind === 'file') {
+          } else if (entry.kind === 'file' && sel.cleanJunk) {
             if (['thumbs.db', 'desktop.ini', 'indexervolumeguid', '._.ds_store', '.ds_store'].includes(lower)) {
               try {
                 await activeSdHandle.removeEntry(entry.name);
@@ -5191,51 +5162,24 @@ export function App() {
             }
           }
         }
+        const doneMsg = tf('app.sd.repairDoneMsg', {
+          label: fwName,
+          dirs: sel.paths.length,
+          roms: restoredRoms,
+          junk: cleanedWinJunk,
+        });
+        setCurrentActionText(doneMsg);
+        addLog(doneMsg);
+      } else {
+        setCurrentActionText(tf('sd.log.done', { fw: fwName, created: sel.paths.length, skipped: 0, failed: 0 }));
       }
 
-      // Generate portable exFAT/FAT32 Dirty-Bit + directory repair helper for the selected handheld OS
-      const batLines = [
-        '@echo off',
-        'chcp 65001 >nul',
-        'echo ============================================================================',
-        `echo  ${tf('app.sd.cmdTitle', { label: profile.label })}`,
-        'echo ============================================================================',
-        `set /p DRIVE="${t('app.sd.cmdPromptDrive')}"`,
-        'set DRIVE=%DRIVE:~0,1%',
-        `echo ${t('app.sd.cmdStep1')}`,
-        'chkdsk %DRIVE%: /f',
-        `echo ${t('app.sd.cmdStep2')}`,
-        ...profile.dirs.map((d) => `if not exist "%DRIVE%:\\${d.replace(/\//g, '\\')}" mkdir "%DRIVE%:\\${d.replace(/\//g, '\\')}"`),
-        `echo ${t('app.sd.cmdStep3')}`,
-        'del /s /q /f "%DRIVE%:\\Thumbs.db" "%DRIVE%:\\desktop.ini" 2>nul',
-        `echo ${t('app.sd.cmdDone')}`,
-        'pause',
-      ];
-
-      const blob = new Blob([batLines.join('\r\n')], { type: 'text/plain;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `Repair_SD_${fw}.cmd`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 2500);
-
-      const doneMsg = tf('app.sd.repairDoneMsg', {
-        label: profile.label,
-        dirs: recreatedDirs,
-        roms: restoredRoms,
-        junk: cleanedWinJunk,
-      });
-      setCurrentActionText(doneMsg);
-      addLog(doneMsg);
-
-      if (activeSdHandle) {
+      setSdRepairPlan(null);
+      if (restoredRoms > 0) {
         await scanDirectoryHandleRecursively(activeSdHandle, 'replace');
       }
     } catch (err) {
-      addLog(tf('app.sd.repairErrLog', { label: profile.label, err: String(err) }));
+      addLog(tf('app.sd.repairErrLog', { label: fwName, err: String(err) }));
     } finally {
       setIsRepairingSd(false);
       setProgressPct(100);
@@ -5326,7 +5270,7 @@ export function App() {
         }
 
         // Никогда не предлагаем удалить системные и консольные папки R36S (даже если они пустые!)
-        if (PROTECTED_R36S_DIRS.has(lower)) {
+        if (PROTECTED_R36S_DIRS.has(lower) || SD_SYSTEM_FOLDER_NAMES.has(lower)) {
           await walkPhantomDirs(entry, rel);
           continue;
         }
@@ -7661,6 +7605,37 @@ export function App() {
     return null;
   };
 
+  /**
+   * Файл рома для запуска игры из библиотеки: из папки рома или от папки библиотеки по пути
+   * из базы. Доступ к папке запрашивается один раз (по клику), а не путь к файлу.
+   * The ROM file for launching a library game: from the ROM's folder or from the library folder
+   * by the database path. Folder access is asked once (on the click), not a file path.
+   */
+  const resolveRomForLaunch = async (req: {
+    relativePath?: string;
+    altNames?: string[];
+    parentHandle?: any;
+  }): Promise<LocatedRom | null> => {
+    try {
+      const fromParent = req.parentHandle
+        ? await locateRomFile({ parentHandle: req.parentHandle, relativePath: req.relativePath, altNames: req.altNames })
+        : null;
+      if (fromParent) return fromParent;
+      // Папка скана и папка библиотеки могут различаться: пробуем обе. / Scan and library folders may differ: try both.
+      const live = [rootDirHandle, libraryDirHandle].filter((h, i, a) => h && a.indexOf(h) === i);
+      for (const root of live) {
+        const hit = await locateRomFile({ root, relativePath: req.relativePath, altNames: req.altNames });
+        if (hit) return hit;
+      }
+      if (live.length) return null;
+      const root = await resolveLibraryRootWithPermission();
+      if (!root) return null;
+      return await locateRomFile({ root, relativePath: req.relativePath, altNames: req.altNames });
+    } catch {
+      return null;
+    }
+  };
+
   const hydrateRomsFromDbRows = async (root: any, rows: UnifiedGameRow[]) => {
     // Папки, где по базе лежат ромы. / Folders that hold ROMs according to the database.
     const dirOf = (p: string) => {
@@ -7936,6 +7911,7 @@ export function App() {
     const ids = onlyIds ? new Set(onlyIds) : null;
     let roms: ScannedRomFile[] = romsRef.current.filter((r) => r.status === 'verified');
     const missingTargets: RomCheckTarget[] = [];
+    let checkRoot: any = rootDirHandle || libraryDirHandle || null;
     stopRequestedRef.current = false;
     setIsCheckingRoms(true);
     setRomCheckProgress('');
@@ -7955,6 +7931,7 @@ export function App() {
           addLog(msg);
           return;
         }
+        checkRoot = root;
         const rows = ids ? active.rows.filter((r) => ids.has(r.id)) : active.rows;
         const { roms: hydrated } = await hydrateRomsFromDbRows(root, rows);
         roms = hydrated;
@@ -7993,9 +7970,12 @@ export function App() {
       }
       const verifyChd = async (file: NamedBlob, consoleCode: string, deep: boolean): Promise<ChdVerifyAnswer | null> => {
         const path = nativePathOf(file);
-        if (!path) return null;
         const form = new FormData();
-        form.append('path', path);
+        if (path) form.append('path', path);
+        // Окно Edge: пути нет. Для полной проверки отдаём сам файл, заголовок проверен на странице.
+        // Edge window: no path. For the full check the file itself is sent; the header was checked on the page.
+        else if (deep) form.append('file', file, file.name);
+        else return null;
         form.append('console', consoleCode);
         if (deep) form.append('deep', '1');
         const resp = await fetch('/api/native/converter/verify', { method: 'POST', body: form });
@@ -8031,6 +8011,24 @@ export function App() {
             .map((s) => s.system.name);
         }
       }
+      // Что можно сделать с каждой игрой. / What can be done with each game.
+      const byId = new Map(targets.map((tg) => [tg.id, tg] as const));
+      const rootPath: string | null = checkRoot?.__aegisNativeFs && typeof checkRoot.path === 'string' ? checkRoot.path : null;
+      const joinRoot = (rel: string) =>
+        rootPath && rel ? `${rootPath.replace(/[\\/]+$/, '')}${rootPath.includes('\\') ? '\\' : '/'}${rel.replace(/^[\\/]+/, '')}` : null;
+      const hasPath = (f: NamedBlob) => Boolean(nativePathOf(f));
+      romCheckTargetsRef.current = new Map();
+      for (const r of report.results) {
+        const tg = byId.get(r.id);
+        if (!tg) continue;
+        const absPath = (tg.file && nativePathOf(tg.file)) || joinRoot(tg.relativePath);
+        romCheckTargetsRef.current.set(r.id, { target: tg, absPath });
+        if (r.level === 'ok') continue;
+        const fixes = planFixes(tg, r, hasPath).map((op) => op.kind);
+        if (fixes.length) r.fixes = [...new Set(fixes)];
+        r.canReveal = Boolean(absPath);
+        r.canDelete = Boolean(tg.file && !tg.missing && tg.parentHandle);
+      }
       setRomCheckReport(report);
       const doneMsg = tf('rc.done', report.counts);
       setCurrentActionText(doneMsg);
@@ -8038,6 +8036,132 @@ export function App() {
     } finally {
       setIsCheckingRoms(false);
       setRomCheckProgress('');
+      setProgressPct(100);
+    }
+  };
+
+  // Действия по результатам проверки ромов. / Actions on ROM check results.
+  const handleRomCheckAction = async (action: RomCheckAction, ids: string[]) => {
+    if (romCheckActionBusy || isCheckingRoms) return;
+    const items = ids
+      .map((id) => ({ id, entry: romCheckTargetsRef.current.get(id) }))
+      .filter((x): x is { id: string; entry: { target: RomCheckTarget; absPath: string | null } } => Boolean(x.entry));
+    if (items.length === 0) return;
+
+    if (action === 'reveal') {
+      const p = items[0].entry.absPath;
+      if (!p) return;
+      try {
+        const resp = await fetch('/api/native/romcheck/reveal', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: p }),
+        });
+        if (!resp.ok) addLog(tf('rc.act.revealFailed', { path: p }));
+      } catch {
+        addLog(tf('rc.act.revealFailed', { path: p }));
+      }
+      return;
+    }
+
+    const outcomes = new Map<string, { state: 'fixed' | 'deleted' | 'error'; text: string }>();
+    const fixText = (o: FixOutcome) => tf(`rc.fix.${o.code}`, { msg: '', n: 0, mode: '', ...(o.params || {}) }).trim();
+    setRomCheckActionBusy(true);
+    try {
+      let i = 0;
+      for (const { id, entry } of items) {
+        i++;
+        const tg = entry.target;
+        setCurrentActionText(tf(action === 'fix' ? 'rc.act.fixing' : 'rc.act.deleting', { i, total: items.length, title: tg.title }));
+        setProgressPct(Math.round((i / items.length) * 100));
+        if (action === 'fix') {
+          const res = romCheckReport?.results.find((r) => r.id === id);
+          if (!res) continue;
+          const ops = planFixes(tg, res, (f) => Boolean(nativePathOf(f)));
+          if (ops.length === 0) continue;
+          const texts: string[] = [];
+          let ok = true;
+          for (const op of ops) {
+            const o = await runFix(op, (f) => nativePathOf(f));
+            ok = ok && o.ok;
+            texts.push(fixText(o));
+          }
+          const text = texts.join(' ');
+          outcomes.set(id, { state: ok ? 'fixed' : 'error', text });
+          addLog(`${tg.title}: ${text}`);
+        } else {
+          const files = await filesToDelete(tg);
+          if (files.length === 0) continue;
+          let done = false;
+          let err = '';
+          const paths = files.map((f) => (f.file ? nativePathOf(f.file) : null));
+          // Свое окно: в корзину Windows через Go. / Own window: to the Windows Recycle Bin via Go.
+          if (paths.every(Boolean)) {
+            try {
+              const resp = await fetch('/api/native/romcheck/trash', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ paths }),
+              });
+              if (resp.ok) done = true;
+              else if (resp.status !== 501) err = String((await resp.json().catch(() => null))?.error || resp.status);
+            } catch (e: any) {
+              err = String(e?.message || e);
+            }
+          }
+          // Иначе удаляем через папку (без корзины). / Otherwise delete through the folder (no Recycle Bin).
+          if (!done && !err) {
+            try {
+              for (const f of files) {
+                if (!f.dir) continue;
+                try {
+                  await f.dir.removeEntry(f.name);
+                } catch (e: any) {
+                  if (e?.name !== 'NotFoundError') throw e;
+                }
+              }
+              done = true;
+            } catch (e: any) {
+              err = String(e?.message || e);
+            }
+          }
+          if (done) {
+            const text = tf(isNativeFsEnabled() && paths.every(Boolean) ? 'rc.act.deletedTrash' : 'rc.act.deleted', { n: files.length });
+            outcomes.set(id, { state: 'deleted', text });
+            addLog(`${tg.title}: ${text}`);
+          } else {
+            const text = tf('rc.fix.failed', { msg: err });
+            outcomes.set(id, { state: 'error', text });
+            addLog(`${tg.title}: ${text}`);
+          }
+        }
+      }
+      if (action === 'delete') {
+        // Удалённые ромы уходят из сеанса. / Deleted ROMs leave the session.
+        const gone = new Set([...outcomes].filter(([, o]) => o.state === 'deleted').map(([id]) => id));
+        if (gone.size) {
+          romsRef.current = romsRef.current.filter((r) => !gone.has(r.id));
+          setRoms(romsRef.current);
+        }
+      }
+      setRomCheckReport((prev) =>
+        prev
+          ? {
+              ...prev,
+              results: prev.results.map((r) => {
+                const o = outcomes.get(r.id);
+                if (!o) return r;
+                return { ...r, outcome: o, fixes: o.state === 'error' ? r.fixes : undefined, canDelete: o.state === 'deleted' ? false : r.canDelete };
+              }),
+            }
+          : prev
+      );
+      const okCount = [...outcomes.values()].filter((o) => o.state !== 'error').length;
+      const msg = tf('rc.act.summary', { ok: okCount, failed: outcomes.size - okCount });
+      setCurrentActionText(msg);
+      addLog(msg);
+    } finally {
+      setRomCheckActionBusy(false);
       setProgressPct(100);
     }
   };
@@ -10169,6 +10293,7 @@ export function App() {
         hasMediaFolderAccess={Boolean(libraryDirHandle || rootDirHandle)}
         onResolveMediaForDbRows={handleResolveMediaForDbRows}
         onLoadMediaVersions={handleLoadMediaVersions}
+        onLoadGameMedia={handleLoadGameMedia}
         onSelectMediaVersion={handleSelectMediaVersion}
         logs={logs}
         onClearLogs={() => setLogs([t('status.cleared')])}
@@ -10193,8 +10318,10 @@ export function App() {
         romCheckReport={romCheckReport}
         romCheckRunning={isCheckingRoms}
         romCheckProgress={romCheckProgress}
+        onRomCheckAction={handleRomCheckAction}
+        romCheckActionBusy={romCheckActionBusy}
         onScanPhantomFolders={() => void runWithSessionRoms('handleScanPhantomFolders')}
-        onRepairSdCard={(fw) => handleRepairR36SSDCard(fw as any)}
+        onRepairSdCard={(fw) => handleRepairR36SSDCard(fw)}
         sdTargetFolderName={sdTargetFolderName}
         onSelectSdFolder={handleSelectSdFolder}
         onScanSdFolder={handleScanSdFolder}
@@ -10240,6 +10367,8 @@ export function App() {
         onRunBufferAutoProcess={handleRunBufferAutoProcess}
         onDownloadBufferCmdScript={handleDownloadBufferCmdScript}
         isNativeDesktopHost={isNativeDesktopHost}
+        onResolveRomForLaunch={resolveRomForLaunch}
+        libraryDiskPath={nativeDirPath(rootDirHandle || libraryDirHandle)}
         onDownloadExe={handleDownloadExe}
         onDownloadZip={handleDownloadZip}
         onAddLog={addLog}
@@ -10253,6 +10382,32 @@ export function App() {
           }));
         }}
       />
+
+      {(sdRepairLoading || sdRepairPlan) && (
+        <SdRepairPlanModal
+          plan={sdRepairPlan}
+          loading={sdRepairLoading}
+          busy={isRepairingSd}
+          onApply={(sel) => void handleApplySdRepair(sel)}
+          onDownloadCmd={handleDownloadSdRepairCmd}
+          onOpenThemes={() => void handleOpenThemeCatalog()}
+          onClose={() => setSdRepairPlan(null)}
+        />
+      )}
+
+      {themeTarget && (
+        <ThemeDownloadModal
+          catalog={themeTarget.catalog}
+          themesDir={themeTarget.dir}
+          themesPath={themeTarget.path}
+          onInstalled={(folder, files) => addLog(tf('sd.log.themeInstalled', { folder, files }))}
+          onClose={() => {
+            setThemeTarget(null);
+            // План обновляем: предупреждение о пустых темах должно уйти. / Refresh the plan.
+            if (sdRepairPlan) void handleRepairR36SSDCard(sdRepairPlan.firmware);
+          }}
+        />
+      )}
 
       <HackMoveModal
         candidates={hackMoveCandidates}

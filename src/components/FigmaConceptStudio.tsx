@@ -37,15 +37,20 @@ import {
   Settings as SettingsIcon,
   Coffee,
   FolderPlus,
+  LibraryBig,
   Image as ImageIcon,
   Loader2,
 } from 'lucide-react';
 import { GameInspectorCoverVideo } from './GameInspectorCoverVideo';
 import { MediaVersionsPanel, type MediaVersionsView } from './MediaVersionsPanel';
+import { GameMediaGallery, type GameMediaItem } from './GameMediaGallery';
+import { GAME_MEDIA_KINDS, GAME_MEDIA_LABELS, type GameMediaKind } from '../utils/gameMediaKinds';
+import { nativeRomQuery } from '../utils/romSaves';
+import { SD_REPAIR_FIRMWARE_IDS } from '../utils/sdLayout';
 import type { VersionSlot } from '../utils/mediaVersions';
 import { DatFilesPanel } from './DatFilesPanel';
 import { RomCheckPanel } from './RomCheckPanel';
-import type { RomCheckReport } from '../utils/romCheck';
+import type { RomCheckAction, RomCheckReport } from '../utils/romCheck';
 import { ScrapeReportCard, ScreenScraperPanel } from './ScreenScraperPanel';
 import type { ScrapeReport } from '../utils/scrapeReport';
 import { PatcherPanel } from './PatcherPanel';
@@ -79,7 +84,7 @@ import {
   saveMultiDbsToIndexedDB,
   loadMultiDbsFromIndexedDB,
 } from '../utils/persistentHandles';
-import { VirtualizedLibraryViews, type LibraryCollectionBadge } from './VirtualizedLibraryViews';
+import { VirtualizedLibraryViews, type GroupBadgeKind, type LibraryGroupBadges } from './VirtualizedLibraryViews';
 import { EditorToolbar, GameEditModal, useManualEditsVersion } from './LibraryEditor';
 import { applyManualEditToRow, exportManualEdits, importManualEdits } from '../utils/manualEdits';
 import { CollectionModal } from './CollectionModal';
@@ -105,7 +110,9 @@ import {
   indexCollections,
   isGroupFilterAll,
   passesGroupFilter,
-  seriesSiblings,
+  indexLibraryGroups,
+  hasCollectionBadge,
+  hasSeriesBadge,
   type LibraryGroupFilter,
 } from '../utils/gameCollections';
 import { stripBlobMedia, type MediaSet } from '../utils/mediaKinds';
@@ -154,6 +161,8 @@ import type {
   SavedBuildRecord,
   SyncDiffEntry,
 } from '../types/aegis';
+import type { InstalledPortInfo } from './PortMasterTab';
+import type { PortInstallResult } from '../utils/portMasterInstall';
 
 export type FigmaConceptId = 'concept_a_sidebar' | 'concept_b_split' | 'concept_c_workbench';
 
@@ -167,10 +176,12 @@ import { QuickTestModal, type QuickTestRequest } from './QuickTestModal';
 import { DonateModal } from './DonateModal';
 import { RomSavesPanel } from './RomSavesPanel';
 import { ManualButton } from './ManualViewer';
-import { MediaTidyModal } from './MediaTidyModal';
+import { MediaTidyModal, MediaTidyRunPanel } from './MediaTidyModal';
 import { SettingsModal } from './SettingsModal';
 import { loadAppSettings, subscribeAppSettings } from '../utils/appSettings';
 import { resolveQuickTestCore, pickCueDataTrack, pickBiosForRegion, fileExt } from '../utils/quickTest';
+import type { LocatedRom } from '../utils/romLocate';
+import { nativePathOf } from '../utils/nativeFs';
 import { getVerifiedBiosFiles } from '../utils/biosScan';
 
 export interface MultiDiscEntry {
@@ -274,6 +285,10 @@ export interface UnifiedGameRow {
   relativePath?: string;
   portMasterSlug?: string;
   portMasterDataPath?: string;
+  // Порт установлен в <библиотека>/ports/ (время установки и имя папки библиотеки).
+  // The port is installed into <library>/ports/ (install time and library folder name).
+  portMasterInstalledAt?: string;
+  portMasterRootName?: string;
   discNumber?: number;
   discCount?: number;
   isMultiDisc?: boolean;
@@ -301,6 +316,10 @@ export interface UnifiedGameRow {
   // Manual (PDF): the session file (not stored) and its path from the scan folder.
   manualFile?: File;
   manualRel?: string;
+  // Какие виды медиа нашлись у игры (utils/gameMediaKinds.ts): обложка, фон, карты, носитель…
+  // Заполняет «Найти медиа в папках»; нужно фильтру «Медиа».
+  // Which media kinds the game has (utils/gameMediaKinds.ts); filled by "Find media in folders".
+  mediaKinds?: string[];
 }
 
 interface FigmaConceptStudioProps {
@@ -345,6 +364,11 @@ interface FigmaConceptStudioProps {
     libraryPathHint?: string,
     interactive?: boolean
   ) => Promise<UnifiedGameRow[]>;
+  /**
+   * Все медиа рома через handle'ы папки (галерея «Медиа игры»); null — папка недоступна.
+   * Every media file of the ROM via folder handles (the "Game media" gallery); null: no folder access.
+   */
+  onLoadGameMedia?: (row: UnifiedGameRow) => Promise<GameMediaItem[] | null>;
   /** Версии медиа рома (V1, V2…) для карточки. / A ROM's media versions for the game card. */
   onLoadMediaVersions?: (row: UnifiedGameRow) => Promise<MediaVersionsView | null>;
   /** Выбор версии по умолчанию; вернёт новую ссылку на картинку. / Picks the default version; returns the new image URL. */
@@ -376,6 +400,8 @@ interface FigmaConceptStudioProps {
   romCheckReport?: RomCheckReport | null;
   romCheckRunning?: boolean;
   romCheckProgress?: string;
+  onRomCheckAction?: (action: RomCheckAction, ids: string[]) => Promise<void> | void;
+  romCheckActionBusy?: boolean;
   onScanPhantomFolders?: () => void;
   onRepairSdCard?: (firmwareId?: string) => void;
   sdTargetFolderName?: string;
@@ -425,6 +451,16 @@ interface FigmaConceptStudioProps {
   onRunBufferAutoProcess?: () => void;
   onDownloadBufferCmdScript?: () => void;
   isNativeDesktopHost?: boolean;
+  /** Файл рома по записи базы (без скана): папка рома или папка библиотеки. */
+  /** The ROM file for a database record (no scan): the ROM's folder or the library folder. */
+  onResolveRomForLaunch?: (req: {
+    relativePath?: string;
+    altNames?: string[];
+    parentHandle?: any;
+  }) => Promise<LocatedRom | null>;
+  /** Абсолютный путь папки библиотеки в своём окне (нативная прослойка), иначе ''. */
+  /** Absolute library folder path in the native window (native layer), else ''. */
+  libraryDiskPath?: string;
   onDownloadExe?: () => void;
   onDownloadZip?: () => void;
   onAddLog?: (msg: string) => void;
@@ -738,6 +774,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   hasMediaFolderAccess = false,
   onResolveMediaForDbRows,
   onLoadMediaVersions,
+  onLoadGameMedia,
   onSelectMediaVersion,
   logs = [],
   onClearLogs,
@@ -760,6 +797,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   romCheckReport = null,
   romCheckRunning = false,
   romCheckProgress = '',
+  onRomCheckAction,
+  romCheckActionBusy = false,
   onScanPhantomFolders,
   onRepairSdCard,
   sdTargetFolderName = '',
@@ -805,6 +844,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   onRunBufferAutoProcess,
   onDownloadBufferCmdScript,
   isNativeDesktopHost = false,
+  onResolveRomForLaunch,
+  libraryDiskPath = '',
   onDownloadExe,
   onDownloadZip,
   onAddLog,
@@ -1012,6 +1053,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   );
   // Фильтр по статусу: оригиналы, переводы, хаки, прочие патчи. / Status filter: originals, translations, hacks, other patches.
   const [libraryModFilter, setLibraryModFilter] = useState<'all' | 'modded' | RomModGroup>('all');
+  // Фильтр «Медиа»: игры с видом медиа (фон, карты, картридж…) или без обложки.
+  // "Media" filter: games with a media kind (fan art, maps, cartridge…) or without a cover.
+  const [libraryMediaFilter, setLibraryMediaFilter] = useState<'all' | 'noCover' | GameMediaKind>('all');
   // Коллекции: в «Все» одна карточка на игру, версии с других консолей под кнопкой.
   // Collections: in "All" one card per game, versions from other consoles behind a button.
   // Серии: одна карточка на всю линейку (Final Fantasy I–XII, Tactics). Режимы взаимоисключающие.
@@ -1046,7 +1090,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     setLibraryMediaPrefs(p);
     saveMediaPrefs(p);
   };
-  const [collectionModalLeadId, setCollectionModalLeadId] = useState<string | null>(null);
+  const [groupModal, setGroupModal] = useState<{ id: string; kind: GroupBadgeKind } | null>(null);
+  const openGroupModal = useCallback((id: string, kind: GroupBadgeKind) => setGroupModal({ id, kind }), []);
   // «В коллекцию или серию…»: id ромов, которые добавляем. / ROM ids being added to a group.
   const [addToGroupIds, setAddToGroupIds] = useState<string[] | null>(null);
   const [manualGroupsTab, setManualGroupsTab] = useState<null | 'groups' | 'suggest' | 'detached'>(null);
@@ -1153,29 +1198,83 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     return slugs;
   }, [savedDatabases, activeDbId]);
 
+  const installedPorts = React.useMemo(() => {
+    const out: Record<string, InstalledPortInfo> = {};
+    const db = savedDatabases.find((d) => d.id === activeDbId) || savedDatabases[0];
+    for (const r of db?.rows || []) {
+      if (r.portMasterSlug && r.portMasterInstalledAt) {
+        out[r.portMasterSlug] = {
+          at: r.portMasterInstalledAt,
+          relativePath: r.relativePath || '',
+          rootName: r.portMasterRootName,
+        };
+      }
+    }
+    return out;
+  }, [savedDatabases, activeDbId]);
+
+  const buildPortMasterRow = (port: PortMasterGame): UnifiedGameRow => ({
+    id: `pm_lib_${port.slug}`,
+    title: port.title,
+    oldFile: `${port.slug}.sh`,
+    cleanFile: `${port.title}.sh`,
+    console: t('cat.portmasterName'),
+    consoleShort: 'PORTS',
+    bitness: '64-bit',
+    region: 'PORT',
+    genre: port.genres?.[0] || t('app.port.genreFallback'),
+    year: 2022,
+    size: port.readyToRun ? t('app.port.rtrSize') : t('app.port.dataSize'),
+    crc32: port.md5 ? port.md5.slice(0, 8).toUpperCase() : 'PORTMAST',
+    serial: `PM-${port.slug.toUpperCase().slice(0, 12)}`,
+    emulator: port.readyToRun ? 'PortMaster (PC / Box64 / LÖVE) ★' : 'PortMaster (WSL2 / PC) ★',
+    status: port.readyToRun ? t('app.port.rtrStatus') : t('app.port.needsDataStatus'),
+    boxArtUrl: port.coverUrl,
+    sourceExt: '.sh',
+    relativePath: `ports/${port.slug}.sh`,
+    portMasterSlug: port.slug,
+    portMasterDataPath: port.requiredDataTargetPath,
+  });
+
+  // Порт установлен: запись в библиотеке с настоящим путём к скрипту запуска (добавить или обновить).
+  // Port installed: a library record with the real launch script path (add or update).
+  const handlePortMasterInstalled = (
+    port: PortMasterGame,
+    res: PortInstallResult,
+    rootName: string
+  ) => {
+    const base = buildPortMasterRow(port);
+    const launcherFile = res.launcher.split('/').pop() || base.oldFile;
+    setSavedDatabases((prev) => {
+      const updated = prev.map((db, idx) => {
+        if (db.id !== activeDbId && !(activeDbId === '' && idx === 0)) return db;
+        const existing = db.rows.find((r) => r.portMasterSlug === port.slug || r.id === base.id);
+        const row: UnifiedGameRow = {
+          ...(existing || base),
+          oldFile: launcherFile,
+          cleanFile: launcherFile,
+          relativePath: res.relativePath,
+          portMasterDataPath: port.requiredDataTargetPath,
+          portMasterInstalledAt: new Date().toISOString(),
+          portMasterRootName: rootName,
+          status: t('pm.install.installedStatus'),
+        };
+        const rows = existing
+          ? db.rows.map((r) => (r === existing ? row : r))
+          : [row, ...db.rows];
+        return {
+          ...db,
+          updatedAt: new Date().toLocaleTimeString(locale, { hour12: false }),
+          rows,
+        };
+      });
+      persistDatabasesSafely(updated);
+      return updated;
+    });
+  };
+
   const handleAddPortMasterToLibrary = (port: PortMasterGame) => {
-    const newRow: UnifiedGameRow = {
-      id: `pm_lib_${port.slug}`,
-      title: port.title,
-      oldFile: `${port.slug}.sh`,
-      cleanFile: `${port.title}.sh`,
-      console: t('cat.portmasterName'),
-      consoleShort: 'PORTS',
-      bitness: '64-bit',
-      region: 'PORT',
-      genre: port.genres?.[0] || t('app.port.genreFallback'),
-      year: 2022,
-      size: port.readyToRun ? t('app.port.rtrSize') : t('app.port.dataSize'),
-      crc32: port.md5 ? port.md5.slice(0, 8).toUpperCase() : 'PORTMAST',
-      serial: `PM-${port.slug.toUpperCase().slice(0, 12)}`,
-      emulator: port.readyToRun ? 'PortMaster (PC / Box64 / LÖVE) ★' : 'PortMaster (WSL2 / PC) ★',
-      status: port.readyToRun ? t('app.port.rtrStatus') : t('app.port.needsDataStatus'),
-      boxArtUrl: port.coverUrl,
-      sourceExt: '.sh',
-      relativePath: `ports/${port.slug}.sh`,
-      portMasterSlug: port.slug,
-      portMasterDataPath: port.requiredDataTargetPath,
-    };
+    const newRow: UnifiedGameRow = buildPortMasterRow(port);
     let nextActionMsg = '';
     setSavedDatabases((prev) => {
       const updated = prev.map((db, idx) => {
@@ -1230,6 +1329,28 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       })
     );
     setMediaVersionsRev((n) => n + 1);
+  };
+
+  // Галерея нашла виды медиа: запоминаем у строки для фильтра «Медиа». / Gallery found media kinds: keep them for the filter.
+  const [gameMediaRev, setGameMediaRev] = useState(0);
+  const patchRowMediaKinds = (rowId: string, kinds: GameMediaKind[]) => {
+    setSavedDatabases((prev) => {
+      let changed = false;
+      const next = prev.map((db) => {
+        if (!db.rows.some((r) => r.id === rowId)) return db;
+        return {
+          ...db,
+          rows: db.rows.map((r) => {
+            if (r.id !== rowId) return r;
+            const merged = GAME_MEDIA_KINDS.filter((k) => kinds.includes(k) || (r.mediaKinds || []).includes(k));
+            if (merged.length === (r.mediaKinds || []).length) return r;
+            changed = true;
+            return { ...r, mediaKinds: merged };
+          }),
+        };
+      });
+      return changed ? next : prev;
+    });
   };
 
   const hydrateDbRowsMedia = async (
@@ -1708,6 +1829,30 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     [enrichedGamesSource, groupFilterOn]
   );
 
+  // Виды медиа строки: найденные в папках (mediaKinds) плюс то, что уже есть у строки.
+  // A row's media kinds: those found in folders (mediaKinds) plus what the row already has.
+  const rowMediaKinds = useCallback((g: UnifiedGameRow): Set<string> => {
+    const set = new Set<string>(g.mediaKinds || []);
+    if (g.boxArtUrl || g.media?.boxart) set.add('boxart');
+    if (g.media?.snap) set.add('snap');
+    if (g.media?.title) set.add('title');
+    if (g.media?.marquee) set.add('marquee');
+    if (g.media?.image) set.add('image');
+    if (g.videoUrl) set.add('video');
+    if (g.manualRel || g.manualFile) set.add('manual');
+    return set;
+  }, []);
+  const libraryMediaCounts = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    let noCover = 0;
+    for (const g of enrichedGamesSource) {
+      const k = rowMediaKinds(g);
+      if (!k.has('boxart')) noCover++;
+      k.forEach((x) => counts.set(x, (counts.get(x) || 0) + 1));
+    }
+    return { counts, noCover };
+  }, [enrichedGamesSource, rowMediaKinds]);
+
   const filteredGames = React.useMemo(() => {
     const q = deferredSearchQuery.trim().toLowerCase();
     const hasQuery = q.length > 0;
@@ -1736,6 +1881,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       if (libraryModFilter !== 'all') {
         const grp = modGroup((g.modKind as RomModKind) || 'original');
         if (libraryModFilter === 'modded' ? grp === 'original' : grp !== libraryModFilter) continue;
+      }
+      if (libraryMediaFilter !== 'all') {
+        const k = rowMediaKinds(g);
+        if (libraryMediaFilter === 'noCover' ? k.has('boxart') : !k.has(libraryMediaFilter)) continue;
       }
       if (libraryGroupMembership && !passesGroupFilter(g.id, libraryGroupMembership, deferredGroupFilter)) {
         continue;
@@ -1806,7 +1955,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     });
 
     return filtered;
-  }, [enrichedGamesSource, activeSidebarFilterKey, sidebarGroupBy, deferredSearchQuery, librarySortBy, libraryModFilter, libraryGroupMembership, deferredGroupFilter, t, activeCollator]);
+  }, [enrichedGamesSource, activeSidebarFilterKey, sidebarGroupBy, deferredSearchQuery, librarySortBy, libraryModFilter, libraryMediaFilter, rowMediaKinds, libraryGroupMembership, deferredGroupFilter, t, activeCollator]);
 
   // В редакторе (таблица файлов) нужны все файлы, поэтому там коллекции не сворачиваются.
   // Внутри одной консоли сворачивание тоже работает (регионы, ревизии, хаки, части серии).
@@ -1816,40 +1965,61 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
   const groupedLibraryView = React.useMemo(() => {
     if (!collectionsActive) return null;
-    const badges = new Map<string, LibraryCollectionBadge>();
     const leadOf = new Map<string, string>();
-    const membersByLead = new Map<string, typeof filteredGames>();
     const labelByLead = new Map<string, string>();
     if (libraryGrouping === 'series') {
       const series = buildSeries(filteredGames);
       const games: typeof filteredGames = [];
       for (const s of series) {
         const multi = s.games.length > 1;
-        if (multi) {
-          badges.set(s.lead.id, { count: s.games.length, consoles: s.consoles, kind: 'series', label: s.label });
-          labelByLead.set(s.lead.id, s.label);
-        } else if (s.members.length > 1) {
-          badges.set(s.lead.id, { count: s.members.length, consoles: s.consoles });
-        }
-        membersByLead.set(s.lead.id, s.members);
+        if (multi) labelByLead.set(s.lead.id, s.label);
         for (const m of s.members) leadOf.set(m.id, s.lead.id);
         // На карточке серии — название серии. / A series card shows the series name.
         games.push(multi ? { ...s.lead, title: s.label } : s.lead);
       }
-      return { mode: 'series' as const, games, badges, leadOf, membersByLead, labelByLead, nameByLead: new Map<string, string>() };
+      return { mode: 'series' as const, games, leadOf, labelByLead };
     }
     const cols = buildCollections(filteredGames);
-    const nameByLead = new Map<string, string>();
-    for (const c of cols) {
-      badges.set(c.lead.id, { count: c.members.length, consoles: c.consoles });
-      membersByLead.set(c.lead.id, c.members);
-      for (const m of c.members) leadOf.set(m.id, c.lead.id);
-      if (c.label) nameByLead.set(c.lead.id, c.label);
-    }
+    for (const c of cols) for (const m of c.members) leadOf.set(m.id, c.lead.id);
     // Ручная коллекция показывает своё название. / A manual collection shows its own name.
     const games = cols.map((c) => (c.label && c.members.length > 1 ? { ...c.lead, title: c.label } : c.lead));
-    return { mode: 'collections' as const, games, badges, leadOf, membersByLead, labelByLead, nameByLead };
+    return { mode: 'collections' as const, games, leadOf, labelByLead };
   }, [collectionsActive, libraryGrouping, filteredGames]);
+
+  // Коллекции и серии по всей Библиотеке: значки на карточках, окно выбора рома и инспектор.
+  // Значок есть в любом режиме (без группировки, внутри одной консоли) и у ручных групп.
+  // Library-wide collections and series: card badges, the ROM picker and the inspector.
+  // The badge shows in every mode (ungrouped, inside one console) and for manual groups.
+  const libraryGroups = React.useMemo(() => indexLibraryGroups(enrichedGamesSource), [enrichedGamesSource]);
+  const groupBadgesOf = useCallback(
+    (id: string): LibraryGroupBadges | undefined => {
+      const c = libraryGroups.collectionOf.get(id);
+      const sr = libraryGroups.seriesOf.get(id);
+      const out: LibraryGroupBadges = {};
+      const seriesCard = groupedLibraryView?.mode === 'series' && groupedLibraryView.labelByLead.has(id);
+      if (!seriesCard && c && hasCollectionBadge(c)) {
+        out.collection = { count: c.members.length, consoles: c.consoles, label: c.label };
+      }
+      if (sr && hasSeriesBadge(sr)) {
+        out.series = { count: sr.games.length, consoles: sr.consoles, label: sr.label };
+      }
+      // Свёрнутая карточка стоит за всю группу: показываем все её консоли.
+      // A collapsed card stands for the whole group: show all of its consoles.
+      if (seriesCard && sr) out.groupConsoles = sr.consoles;
+      else if (groupedLibraryView && c) out.groupConsoles = c.consoles;
+      return out.collection || out.series || out.groupConsoles ? out : undefined;
+    },
+    [libraryGroups, groupedLibraryView]
+  );
+  const groupModalData = React.useMemo(() => {
+    if (!groupModal) return null;
+    if (groupModal.kind === 'series') {
+      const sr = libraryGroups.seriesOf.get(groupModal.id);
+      return sr ? { kind: 'series' as const, title: sr.label, members: sr.members } : null;
+    }
+    const c = libraryGroups.collectionOf.get(groupModal.id);
+    return c ? { kind: 'collection' as const, title: c.label || c.lead.title, members: c.members } : null;
+  }, [groupModal, libraryGroups]);
 
   // Индекс по всей библиотеке для правой панели (не зависит от фильтров).
   // Whole-library index for the right panel (does not depend on filters).
@@ -2084,10 +2254,15 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         return updated;
       });
       onAddLog?.(mediaRefreshText('done', { covers, videos, manuals, count: hydrated.length }));
+      setGameMediaRev((n) => n + 1);
     } finally {
       setMediaRefreshBusy(false);
     }
   };
+  // Свежая версия для фоновой операции «Упорядочить медиа» (она завершается позже рендера, который её запустил).
+  // The latest version for the background "Tidy media" run, which ends after the render that started it.
+  const mediaRefreshRef = useRef(handleRefreshFolderMedia);
+  mediaRefreshRef.current = handleRefreshFolderMedia;
   const activePct = isAnyProcessRunning ? Math.max(progressPct, 5) : simRunning ? simProgress : 0;
 
   const latestLogLine =
@@ -2580,6 +2755,32 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     </select>
                   </div>
 
+                  {/* Фильтр по медиа (виды Skraper). / Media filter (Skraper kinds). */}
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <span className="text-slate-500 dark:text-slate-400 font-semibold">{lang === 'ru' ? 'Медиа:' : 'Media:'}</span>
+                    <select
+                      value={libraryMediaFilter}
+                      onChange={(e) => setLibraryMediaFilter(e.target.value as any)}
+                      data-testid="library-media-filter"
+                      title={
+                        lang === 'ru'
+                          ? 'Фон, карты, картридж и другие виды появляются после «Найти медиа в папках» (Инструменты → Библиотека) или при открытии игры'
+                          : 'Fan art, maps, cartridge and other kinds appear after "Find media in folders" (Tools → Library) or when a game is opened'
+                      }
+                      className="h-8 max-w-[11rem] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100"
+                    >
+                      <option value="all">{lang === 'ru' ? 'Все' : 'All'}</option>
+                      <option value="noCover">
+                        {lang === 'ru' ? 'Без обложки' : 'No cover'} ({libraryMediaCounts.noCover})
+                      </option>
+                      {GAME_MEDIA_KINDS.filter((k) => (libraryMediaCounts.counts.get(k) || 0) > 0 || libraryMediaFilter === k).map((k) => (
+                        <option key={k} value={k}>
+                          {(lang === 'ru' ? 'Есть: ' : 'Has: ') + GAME_MEDIA_LABELS[lang === 'ru' ? 'ru' : 'en'][k]} ({libraryMediaCounts.counts.get(k) || 0})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
                   <div className="relative w-full sm:w-52">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
@@ -2733,8 +2934,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                 selectedGameId={
                   (selectedGame && groupedLibraryView?.leadOf.get(selectedGame.id)) || selectedGame?.id || ''
                 }
-                collections={groupedLibraryView?.badges}
-                onOpenCollection={setCollectionModalLeadId}
+                groupBadgesOf={groupBadgesOf}
+                onOpenGroup={openGroupModal}
                 onAddToGroup={onCardAddToGroup}
                 mediaPrefs={libraryMediaPrefs}
                 checkedGameIds={checkedGameIds}
@@ -2882,7 +3083,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       type="button"
                       onClick={() => setMediaTidyOpen(true)}
                       disabled={activeRunning || mediaRefreshBusy}
-                      title={lang === 'ru' ? 'Перенести media/* Skraper в images, marquees, videos, manuals под имена ромов' : 'Move Skraper media/* into images, marquees, videos, manuals named after the ROMs'}
+                      title={lang === 'ru' ? 'Перенести все папки media/* Skraper (обложки, фон, карты, картриджи, Steam grid, видео, мануалы…) в images, marquees, videos, manuals под имена ромов. Идёт в фоне.' : 'Move every Skraper media/* folder (covers, fan art, maps, cartridges, Steam grid, videos, manuals…) into images, marquees, videos, manuals named after the ROMs. Runs in the background.'}
                       className="w-full bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 px-3 py-2 rounded-lg font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <Wand2 className="w-3.5 h-3.5 shrink-0" />
@@ -2890,13 +3091,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     </button>
                     </div>
                     <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{mediaRefreshText('hint')}</p>
-                    {mediaTidyOpen && (
-                      <MediaTidyModal
-                        onClose={() => setMediaTidyOpen(false)}
-                        onAddLog={onAddLog}
-                        onApplied={() => void handleRefreshFolderMedia()}
-                      />
-                    )}
                   </div>
 
                   {/* Проверка ромов: сразу под папкой библиотеки, чтобы её было видно. / ROM check: right below the library folder so it is easy to find. */}
@@ -2907,6 +3101,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     report={romCheckReport}
                     onRun={onCheckRoms ? (deep) => openScope('romCheck', (ids) => onCheckRoms(ids, deep)) : undefined}
                     onStop={onStopRomCheck}
+                    onAction={onRomCheckAction}
+                    actionBusy={romCheckActionBusy}
                   />
 
                   {/* Данные игр: CSV / XML туда и обратно. / Game data: CSV / XML out and back in. */}
@@ -3365,19 +3561,16 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         onChange={(e) => onChangeSdFirmwareId?.(e.target.value)}
                         className="w-full bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 rounded-lg px-3 py-2 font-bold text-slate-900 dark:text-slate-100"
                       >
-                        <option value="r36s_arkos">{t('tools.sd.fw.r36s_arkos')}</option>
-                        <option value="anbernic_muos">{t('tools.sd.fw.anbernic_muos')}</option>
-                        <option value="anbernic_knulli">{t('tools.sd.fw.anbernic_knulli')}</option>
-                        <option value="rocknix">{t('tools.sd.fw.rocknix')}</option>
-                        <option value="miyoo_onion">{t('tools.sd.fw.miyoo_onion')}</option>
-                        <option value="trimui_crossmix">{t('tools.sd.fw.trimui_crossmix')}</option>
+                        {SD_REPAIR_FIRMWARE_IDS.map((id) => (
+                          <option key={id} value={id}>{t(`tools.sd.fw.${id}`)}</option>
+                        ))}
                       </select>
                     </div>
 
                     <button data-tool="sdRepair"
                       type="button"
                       onClick={() => {
-                        if (onRepairSdCard && (canRunOps || sdTargetFolderName)) {
+                        if (onRepairSdCard) {
                           onRepairSdCard(sdFirmwareId);
                         } else {
                           startSimulatedProgressTask(`${t('tools.sd.repairTitle')} (${sdFirmwareId})`, [
@@ -3393,6 +3586,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <Wrench className="w-4 h-4 shrink-0" />
                       <span>{t('tools.sd.repairBtn')}</span>
                     </button>
+                    <p className="text-xs text-amber-900/80 dark:text-amber-200/80">{t('tools.sd.repairHint')}</p>
                   </div>
                 </div>
               )}
@@ -3823,6 +4017,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               onPortMasterCatalogLoaded={setPortMasterCatalog}
               libraryPortSlugs={libraryPortSlugs}
               onAddPortToLibrary={handleAddPortMasterToLibrary}
+              installedPorts={installedPorts}
+              onPortInstalled={handlePortMasterInstalled}
               libraryPath={effectiveLibraryPath}
               initialSubTab={envInitialSubTab}
             />
@@ -3992,12 +4188,41 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                   romFileName: qtFileName,
                   relativePath: (qtDisc ? qtDisc.relativePath : selectedGame.relativePath) || '',
                   consoleCode: selectedGame.consoleShort,
-                  libraryPath: effectiveLibraryPath || '',
+                  // Имя папки из браузера не путь на диске: в своём окне берём абсолютный.
+                  // A browser folder name is not a disk path: the native window gives the absolute one.
+                  libraryPath: libraryDiskPath || effectiveLibraryPath || '',
                   sdCardPath: selectedFolderName || '',
                 }
               : null;
             const handleQuickTest = async () => {
               if (!qtCore) return;
+              const src = qtDisc || selectedGame;
+              let romRef = romDiskRef;
+              let file: File | undefined | null = src.fileObj;
+              let cueText = src.cueText;
+              let companions = src.companionFiles;
+              // Игра из базы без скана: файла в сеансе нет, берём его по пути из базы.
+              // A database game without a scan: no session file, take it by the database path.
+              if (!file && onResolveRomForLaunch) {
+                const relPath = src.relativePath || '';
+                const found = await onResolveRomForLaunch({
+                  relativePath: relPath || qtFileName,
+                  altNames: [src.cleanFile, src.oldFile].filter((n): n is string => Boolean(n)),
+                  parentHandle: src.parentHandle,
+                });
+                if (found) {
+                  // В своём окне знаем точный путь на диске: по нему же и сохранения.
+                  // In the native window the exact disk path is known: saves use it too.
+                  const diskPath = nativePathOf(found.file);
+                  if (diskPath && romRef) romRef = { ...romRef, relativePath: diskPath };
+                  file = found.file;
+                  cueText = found.cueText;
+                  companions = found.companionFiles;
+                }
+              }
+              if (file && fileExt(file.name) === 'cue') {
+                file = pickCueDataTrack(cueText, companions);
+              }
               // BIOS из раздела «BIOS»: только проверенные по MD5. Запрос доступа к папке
               // допустим только по клику, поэтому берём их здесь, а не в окне теста.
               let biosFile: File | null = null;
@@ -4009,12 +4234,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                   biosFile = null;
                 }
               }
-              const src = qtDisc || selectedGame;
-              let file: File | undefined | null = src.fileObj;
-              if (file && fileExt(file.name) === 'cue') {
-                file = pickCueDataTrack(src.cueText, src.companionFiles);
-              }
-              const romRef = romDiskRef;
               setQuickTestReq({
                 title: selectedGame.title,
                 consoleShort: selectedGame.consoleShort,
@@ -4076,6 +4295,26 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       }}
                     />
                   )}
+
+                  {/* Все медиа игры (Skraper: фон, карты, картридж, Steam grid, советы…). */}
+                  {/* Every media file of the game (Skraper: fan art, maps, cartridge, Steam grid, tips…). */}
+                  <GameMediaGallery
+                    gameKey={`${selectedGame.id}|${mediaVersionsRev}|${gameMediaRev}`}
+                    title={selectedGame.title}
+                    load={async () => {
+                      const viaHandles = onLoadGameMedia ? await onLoadGameMedia(selectedGame).catch(() => null) : null;
+                      if (viaHandles && viaHandles.length) return viaHandles;
+                      if (romDiskRef) {
+                        try {
+                          const r = await fetch(`/api/native/fs/game-media?${nativeRomQuery(romDiskRef)}`, { cache: 'no-store' });
+                          const data = await r.json();
+                          if (data?.ok && Array.isArray(data.items)) return data.items as GameMediaItem[];
+                        } catch {}
+                      }
+                      return viaHandles || [];
+                    }}
+                    onKinds={(kinds) => patchRowMediaKinds(selectedGame.id, kinds)}
+                  />
 
                   <div>
                     <h3 className="text-lg font-bold leading-snug text-slate-900 dark:text-slate-100">
@@ -4151,21 +4390,52 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                   </div>
 
                   {/* Versions, series and description */}
-                  <button
-                    type="button"
-                    onClick={() => openAddToGroup(selectedGame.id, true)}
-                    className="w-full h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
-                  >
-                    <FolderPlus className="w-3.5 h-3.5" />
-                    {t('atg.button')}
-                  </button>
+                  {(() => {
+                    const ib = groupBadgesOf(selectedGame.id);
+                    const pill =
+                      'h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer transition min-w-0';
+                    return (
+                      <div className="flex items-stretch gap-1.5">
+                        {ib?.collection && (
+                          <button
+                            type="button"
+                            onClick={() => openGroupModal(selectedGame.id, 'collection')}
+                            title={ib.collection.label || undefined}
+                            className={pill}
+                          >
+                            <Layers className="w-3.5 h-3.5 shrink-0" />
+                            <span className="tabular-nums">{ib.collection.count}</span>
+                          </button>
+                        )}
+                        {ib?.series && (
+                          <button
+                            type="button"
+                            onClick={() => openGroupModal(selectedGame.id, 'series')}
+                            title={ib.series.label || undefined}
+                            className={pill}
+                          >
+                            <LibraryBig className="w-3.5 h-3.5 shrink-0" />
+                            <span className="tabular-nums">{ib.series.count}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openAddToGroup(selectedGame.id, true)}
+                          className="flex-1 min-w-0 h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
+                        >
+                          <FolderPlus className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{t('atg.button')}</span>
+                        </button>
+                      </div>
+                    );
+                  })()}
 
                   <GameRelationsPanel
                     game={selectedGame}
-                    versions={
-                      libraryCollectionIndex.byKey.get(libraryCollectionIndex.keyOfId.get(selectedGame.id) || '')?.members || [selectedGame]
-                    }
-                    series={seriesSiblings(libraryCollectionIndex, selectedGame.id)}
+                    versions={libraryGroups.collectionOf.get(selectedGame.id)?.members || [selectedGame]}
+                    series={(libraryGroups.seriesOf.get(selectedGame.id)?.games || []).filter(
+                      (c) => !c.members.some((m) => m.id === selectedGame.id)
+                    )}
                     libraryLeadByKey={libraryLeadByKey}
                     onSelect={handleSelectGame}
                   />
@@ -4452,36 +4722,31 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         />
       )}
 
-      {collectionModalLeadId && groupedLibraryView?.membersByLead.get(collectionModalLeadId) && (
+      {groupModal && groupModalData && (
         <CollectionModal
-          mode={groupedLibraryView.labelByLead.has(collectionModalLeadId) ? 'series' : 'collection'}
-          title={
-            groupedLibraryView.labelByLead.get(collectionModalLeadId) ||
-            groupedLibraryView.nameByLead.get(collectionModalLeadId) ||
-            groupedLibraryView.membersByLead.get(collectionModalLeadId)!.find((m) => m.id === collectionModalLeadId)?.title ||
-            ''
-          }
-          members={groupedLibraryView.membersByLead.get(collectionModalLeadId)!}
+          mode={groupModalData.kind}
+          title={groupModalData.title}
+          members={groupModalData.members}
           selectedId={selectedGame?.id || ''}
           onPick={(id) => {
             handleSelectGame(id);
-            setCollectionModalLeadId(null);
+            setGroupModal(null);
           }}
-          onClose={() => setCollectionModalLeadId(null)}
+          onClose={() => setGroupModal(null)}
           onRemove={(id) => {
             // Ручная группа — убрать из неё; автоматическая — вынуть игру из группы.
             // Manual group: remove from it; automatic group: take the game out.
             const row = enrichedGamesSource.find((g) => g.id === id);
             if (!row) return;
             const key = gameKeyOf(row);
-            const isSeries = groupedLibraryView.labelByLead.has(collectionModalLeadId);
+            const isSeries = groupModalData.kind === 'series';
             const manual = isSeries ? row.manualSeries : row.manualCollection;
             const prefix = isSeries ? 'm:s:' : 'm:c:';
             if (manual && manual.startsWith(prefix)) removeFromManualGroup(manual.slice(prefix.length), [key]);
             else setDetached(isSeries ? 'series' : 'collection', [key], true);
           }}
           onOpenManager={() => {
-            setCollectionModalLeadId(null);
+            setGroupModal(null);
             setManualGroupsTab('groups');
           }}
         />
@@ -4793,6 +5058,17 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         onApplyLibrarySync={handleApplyLibrarySyncEntries}
         onAddLog={onAddLog}
       />
+
+      {/* «Упорядочить медиа» в фоне: окно и плашка прогресса живут вне вкладки «Инструменты».
+          "Tidy media" in the background: the window and progress panel live outside the Tools tab. */}
+      {mediaTidyOpen && (
+        <MediaTidyModal
+          onClose={() => setMediaTidyOpen(false)}
+          onAddLog={onAddLog}
+          onApplied={() => void mediaRefreshRef.current()}
+        />
+      )}
+      <MediaTidyRunPanel windowOpen={mediaTidyOpen} onOpen={() => setMediaTidyOpen(true)} />
     </div>
   );
 };

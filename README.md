@@ -11,7 +11,7 @@ Tidies up your collection, removes duplicates, downloads box art and builds a re
 
 [Download](https://github.com/wirgylle/AegisROM/releases) · [Features](#features) · [Installation](#installation) · [Quick start](#quick-start) · [FAQ](#faq) · [Roadmap](#roadmap)
 
-![Version](https://img.shields.io/badge/version-0.6.2_beta-orange)
+![Version](https://img.shields.io/badge/version-0.6.4_beta-orange)
 ![Platform](https://img.shields.io/badge/Windows_11-x64-blue)
 ![macOS](https://img.shields.io/badge/macOS-beta-lightgrey)
 ![Languages](https://img.shields.io/badge/UI_languages-9-green)
@@ -70,12 +70,17 @@ The app scans your collection and identifies games by checksums and disc serial 
 - **Hacks and translations** `beta`: detected by name tags (`[T+Rus]`, `[h1]`, `(Hack)`), by DAT hash and by patches in `patch/`. 1G1R doesn't delete them as duplicates but offers to move them to `hackroms/`. The game card shows how a ROM differs from the original. Status filter and sort, "Russian translations only" and "No hacks" builds.
 - **ROM patcher** `beta`: IPS, UPS, BPS and xdelta. Adds a `[T+Rus]` or `[Hack]` tag, puts the result in `hackroms/` and the patch in `patch/`. Details: [docs/hacks.en.md](docs/hacks.en.md) · [Русский](docs/hacks.md).
 - **Cleanup** of junk: `._*` files, stray images, empty service folders.
-- **SD card repair** for your firmware: restores the folder structure and clears the Dirty Bit flag for **ArkOS, AmberELEC, ROCKNIX, OnionOS, GarlicOS, muOS, Batocera / Knulli, EmuELEC, RetroDeck**.
+- **SD card repair** for your firmware: checks the folders the firmware needs (BIOS, themes, Tools, saves, music…) and the console folders, shows a plan and creates only what is missing. Nothing is deleted or overwritten. Warns when firmware parts are gone (for example ThemeMaster on dArkOS, `.tmp_update` on Onion) and links to where to get them. Profiles: **ArkOS, dArkOS, muOS, KNULLI, Batocera, ROCKNIX, AmberELEC, EmuELEC, Onion OS, spruceOS, CrossMix OS, MinUI**. Themes can be downloaded right there: the ThemeMaster gallery for ArkOS/dArkOS (filtered for the R36S screen) the official Onion theme repository and the spruceOS gallery, each theme into its own new folder. Details: [docs/sd-repair.md](docs/sd-repair.md).
 - **Combine**: drop new ROMs into a buffer folder, and the app identifies, renames and sorts them into console folders by itself.
 
 <p align="center"><img src="docs/screenshots/tools.png" alt="Tools" width="900" /></p>
 
 <p align="center"><img src="docs/screenshots/scope-scraper.png" alt="Scraper: scope, sources and media types" width="900" /></p>
+
+| Repair plan | Download themes |
+|---|---|
+| <img src="docs/screenshots/sd-repair-plan-en.png" alt="SD card repair: plan for dArkOS" /> | <img src="docs/screenshots/sd-repair-themes-en.png" alt="Downloading themes for ArkOS / dArkOS" /> |
+
 
 ### 📦 Builds
 - Ready-made themed collections: by age (6+, 10+, 14+, 18+), by mood, by genre and bitness. Or your own build via filters.
@@ -94,10 +99,17 @@ The app scans your collection and identifies games by checksums and disc serial 
 - Auto-detection of emulators installed on the PC and launching a game right from its card `beta`.
 - Checking PortMaster ports on the PC before copying them to the console `beta`.
 - **BIOS**: a beginner guide to what each console needs, MD5 check against the libretro database and copying BIOS files into a build.
+- **Themes & tools** `beta` (0.6.4): put together a kit for your firmware and copy it to the card with one button, no scripts. Themes come from the same catalogs as in SD card repair (ArkOS/dArkOS, Onion, spruceOS). Tools and apps with a stable download (ThemeMaster, Background Music Player, Onion Speed Test and Time Quick Fix, MinUI Terminal, Syncthing and Grout) are downloaded into the app first and then laid out into the right firmware folders (`tools/`, `App/`, `Tools/<device>/`…). Everything else (PortMaster, Onion community apps, Batocera/KNULLI and muOS themes) comes as a step-by-step instruction with a link to the source. Nothing on the card is overwritten. Details: [docs/extras.md](docs/extras.md).
 
 <p align="center"><img src="docs/screenshots/environment.png" alt="Emulator environment" width="900" /></p>
 
 <p align="center"><img src="docs/screenshots/bios.png" alt="BIOS section" width="900" /></p>
+
+<p align="center"><img src="docs/screenshots/extras-kit-en.png" alt="Themes & tools: a kit for ArkOS" width="900" /></p>
+
+| Themes for the kit | Copied to the card |
+|---|---|
+| <img src="docs/screenshots/extras-themes-en.png" alt="Choosing themes for the kit" /> | <img src="docs/screenshots/extras-upload-en.png" alt="Kit copied to the card" /> |
 
 ### ⚙️ Settings
 The Settings button in the header: theme (light, dark or same as system), language, start section and library view, sorting, 1G1R priority, rename on sort, scraper, duplicate deletion, combine and SD card. These values apply on every start; switches inside sections change only the current session.
@@ -128,7 +140,6 @@ The macOS version (one `.dmg` for Intel and Apple Silicon) is new in 0.6.0 and h
 | `AegisROM-Setup-vX.Y.Z-Win11-x64.exe` | **Installer.** Recommended. Installs to `C:\Program Files\AegisROM`, creates shortcuts, removes old copies, migrates settings. |
 | `AegisROM-Portable-Win11-x64.exe` | **Portable version** in a single file, no installation. |
 | `AegisROM-vX.Y.Z-Win11-x64.zip` | Full archive with all components. |
-| `aegis-scanner-win11-x64.exe` | Standalone command-line scanner for advanced users. |
 | `AegisROM-vX.Y.Z-macOS-universal.dmg` | **macOS** `beta`, Intel and Apple Silicon. Drag AegisROM to Applications. |
 
 3. Run the installer and follow the wizard.
@@ -144,7 +155,7 @@ You can uninstall the app via "Settings → Apps" or the uninstaller in the inst
 3. **Rename files** with the file name builder if you want consistent naming.
 4. **Run the scraper** to download box art and videos.
 5. **Build your SD card.** "Builds" → create a build for your card size, add games with the `+` button in the library and export to the SD card.
-6. If the console doesn't see the card or reports errors, use **"SD card repair"** with your firmware's profile.
+6. If the console lost themes, the Tools menu or settings, or doesn't see your games, run **"SD card repair"** with your firmware's profile.
 
 ## FAQ
 
@@ -173,6 +184,7 @@ Open an [Issue](https://github.com/wirgylle/AegisROM/issues) and describe what y
 
 | Version | What's coming |
 |---|---|
+| **0.6.4** (released) | Themes & tools: a kit of themes and apps for your firmware, copied to the card with one button `beta`. SD card repair creates the system folders of 12 firmwares, with a plan shown before applying. Collection and series badges across the library. All Skraper media folders, background "Tidy media", a media gallery and filter. Games launch without asking for the file path. One "Install" button for PortMaster, ROM check can fix, delete and show in folder. Sharp own window on high-DPI screens. |
 | **0.6.2** (released) | WebDAV upload and save sync over Wi-Fi. The app's own window by default on Windows (Edge as the fallback). ROM check and CHD for R36S, "Find media in folders" and "Tidy media" for Skraper folders, image versions with a default pick. Compressed xdelta patches and patches for ROMs over 16 MB. Builds take media from the same sources as the Library. PortMaster catalog fixed. |
 | **0.6.0** (released) | Saves next to the ROM with history, saves follow renames and go with builds. Upload over Wi-Fi (SFTP / SMB). macOS version `beta`. Your own collections and series with suggestions, studio grouping, game data in CSV / XML. Scraper source choice (Libretro, ScreenScraper, Skraper / ES-DE folder), settings window and system theme, faster build export with media and `gamelist.xml`. |
 | **0.5.6** (released) | Hacks and patches module with an IPS/UPS/BPS/xdelta patcher, BIOS section with MD5 check, playing games in the app window, first-run setup wizard and tour, library collections, settings stored on disk. |
