@@ -11,7 +11,7 @@ Tidies up your collection, removes duplicates, downloads box art and builds a re
 
 [Download](https://github.com/wirgylle/AegisROM/releases) · [Features](#features) · [Installation](#installation) · [macOS](#running-on-macos) · [Quick start](#quick-start) · [FAQ](#faq) · [Roadmap](#roadmap)
 
-![Version](https://img.shields.io/badge/version-0.6.4_beta-orange)
+![Version](https://img.shields.io/badge/version-0.7.1_beta-orange)
 ![Platform](https://img.shields.io/badge/Windows_11-x64-blue)
 ![macOS](https://img.shields.io/badge/macOS-beta-lightgrey)
 ![Languages](https://img.shields.io/badge/UI_languages-9-green)
@@ -37,10 +37,10 @@ The app scans your collection and identifies games by checksums and disc serial 
 - Grouping by console, generation (8-bit, 16-bit, 32/64-bit, 128-bit+), genre and year.
 - **Multi-disc games** (Final Fantasy VII, Metal Gear Solid, etc.) are shown as one game: discs go into a shared folder and an `.m3u` playlist is created.
 - Game card with box art and video preview.
-- **Full game view** `0.7.0`: double-click a game in Tiles or List and everything about it opens in the middle of the window: box art and all media (screenshots, videos, maps, manuals), collections and series, hacks and patches, where it runs (built-in player, your emulator, BIOS it needs, handhelds and firmware), saves, achievements and soundtrack, file details. `Esc` takes you back to the same place in the list. The right panel now keeps only the essentials: box art, title, Play, Add to Build and "Show everything about the game".
-- **ROM actions in the game view** `0.7.0`: edit the title, description and details; rename the file on disk (tracks of a `.cue`, media, saves and copies follow it); move it to a folder, show it in Explorer, check or delete it; make a copy for a device in advance (for example `.iso` → `.chd` for R36S with chdman) so the build copies it instead of converting; list, add, delete and check the game's media files.
-- **Achievements** `0.7.0` `beta`: "Check RetroAchievements" tells whether this exact file supports achievements, the same way emulators check it (by the ROM hash; Hasheous by CRC for discs). A translation or a different revision with its own hash is reported as "needs another version of the file". With your RetroAchievements name and Web API key the list of achievements with your progress is shown.
-- **Soundtrack** `0.7.0` `beta`: a mini player for music files you keep next to the ROM (`music/`, `ost/`, `soundtrack/` folders). Nothing is downloaded.
+- **Full game view** `0.7.1`: double-click a game in Tiles or List and everything about it opens in the middle of the window: box art and all media (screenshots, videos, maps, manuals), collections and series, hacks and patches, where it runs (built-in player, your emulator, BIOS it needs, handhelds and firmware), saves, achievements and soundtrack, file details. `Esc` takes you back to the same place in the list. The right panel now keeps only the essentials: box art, title, Play, Add to Build and "Show everything about the game".
+- **ROM actions in the game view** `0.7.1`: edit the title, description and details; rename the file on disk (tracks of a `.cue`, media, saves and copies follow it); move it to a folder, show it in Explorer, check or delete it; make a copy for a device in advance (for example `.iso` → `.chd` for R36S with chdman) so the build copies it instead of converting; list, add, delete and check the game's media files.
+- **Achievements** `0.7.1` `beta`: "Check RetroAchievements" tells whether this exact file supports achievements, the same way emulators check it (by the ROM hash; Hasheous by CRC for discs). A translation or a different revision with its own hash is reported as "needs another version of the file". With your RetroAchievements name and Web API key the list of achievements with your progress is shown.
+- **Soundtrack** `0.7.1` `beta`: a mini player for music files you keep next to the ROM (`music/`, `ost/`, `soundtrack/` folders). Nothing is downloaded.
 - Add a game to a build with a single `+` button.
 - Save and open the library database so you don't have to rescan your drives.
 - **Collections**: one game released on several consoles is shown as one group; the game card shows a description from Wikidata.
@@ -69,7 +69,7 @@ The app scans your collection and identifies games by checksums and disc serial 
 > Features marked `beta` are already in the app but still in development: they may not always work, or may not work as expected. If something is wrong, please report it in [Issues](https://github.com/wirgylle/AegisROM/issues).
 
 ### 🛠 Tools
-Since `0.7.0` the Tools section looks like the Library: the **Library**, **Flash drive / Folder** and **Combine** sections are stacked, each with a row of portrait box-art cards. Similar tools share one card (Database, Media, Checks & titles, Order & cleanup; in Combine also Buffer, Bulk and Hacks & patches). Hover shows what is inside; a click opens a centered window with a tab for each tool of the group.
+Since `0.7.1` the Tools section looks like the Library: the **Library**, **Flash drive / Folder** and **Combine** sections are stacked, each with a row of portrait box-art cards. Similar tools share one card (Database, Media, Checks & titles, Order & cleanup; in Combine also Buffer, Bulk and Hacks & patches). Hover shows what is inside; a click opens a centered window with a tab for each tool of the group.
 
 - **Scanning** with identification by CRC32 (including headerless ROMs) and disc serial codes (`SLUS`, `SCES`, `SLPS`). BIOS folders (`bios`, `PSX BIOS`…) and known BIOS files are skipped, so they no longer show up as unknown games; a badge in the Library removes such entries left from older scans.
 - **1G1R (one game, one ROM):** out of all versions of a game, the best one by your region priority is kept, for example `Russia → USA → Europe → Japan`.
@@ -125,7 +125,7 @@ Since `0.7.0` the Tools section looks like the Library: the **Library**, **Flash
 ### ⚙️ Settings
 The Settings button in the header: theme (light, dark or same as system), language, start section and library view, sorting, 1G1R priority, rename on sort, scraper, duplicate deletion, combine and SD card. These values apply on every start; switches inside sections change only the current session.
 
-**Storage** `0.7.0` `beta`: choose how your files are kept. **Separate folders** works as before: you pick the library file, ROM folder, BIOS and the rest one by one. **Single folder**: you pick one root and AegisROM lays it out itself: `roms/`, `media/` (same tree as `roms/`), `bios/`, `emuls/`, `base/` (library file), `data/` (DAT files), `export/` (builds), `themes/`. The same choice is on the second step of the setup wizard. Moving an existing library into a single folder is not done yet. Details: [docs/storage-layout.md](docs/storage-layout.md).
+**Storage** `0.7.1` `beta`: choose how your files are kept. **Separate folders** works as before: you pick the library file, ROM folder, BIOS and the rest one by one. **Single folder**: you pick one root and AegisROM lays it out itself: `roms/`, `media/` (same tree as `roms/`), `bios/`, `emuls/`, `base/` (library file), `data/` (DAT files), `export/` (builds), `themes/`. The same choice is on the second step of the setup wizard. Moving an existing library into a single folder is not done yet. Details: [docs/storage-layout.md](docs/storage-layout.md).
 
 | Settings | Storage |
 |---|---|
@@ -246,7 +246,7 @@ AegisROM does not host media or game databases itself. It uses these open projec
 
 | Version | What's coming |
 |---|---|
-| **0.7.0** (in dev builds, testing) | Full game view on double click with all information about the game and every action on the ROM (edit, rename and move the file, device copies, media); a lighter right panel. Tools as picture cards in groups. Achievements (RetroAchievements + Hasheous) and soundtrack player in the game view; PDF manuals and maps in the media gallery. "Single folder" storage mode. "Update from library" for a build already written to the card. The scan skips BIOS folders and files. Studio filter removed. |
+| **0.7.1** (released) | Full game view on double click with all information about the game and every action on the ROM (edit, rename and move the file, device copies, media); a lighter right panel. Tools as picture cards in groups. Achievements (RetroAchievements + Hasheous) and soundtrack player in the game view; PDF manuals and maps in the media gallery. "Single folder" storage mode. "Update from library" for a build already written to the card. The scan skips BIOS folders and files. Studio filter removed. Hacks & patches moved to Combine; full buffer list with a keep / replace / keep both choice. The setup wizard no longer hangs at 90 % and carries media, BIOS, themes and emulators. The Windows installer in 9 languages, the own window follows the system language. |
 | **0.7.x** | Moving an existing library into the single folder (plan before applying). Achievements check for the whole library with a badge and filter. Cheats in the game view. Checking achievements, the single folder and build update on real devices. |
 | **0.6.4** (released) | Themes & tools: a kit of themes and apps for your firmware, copied to the card with one button `beta`. SD card repair creates the system folders of 12 firmwares, with a plan shown before applying. Collection and series badges across the library. All Skraper media folders, background "Tidy media", a media gallery and filter. Games launch without asking for the file path. One "Install" button for PortMaster, ROM check can fix, delete and show in folder. Sharp own window on high-DPI screens. |
 | **0.6.2** (released) | WebDAV upload and save sync over Wi-Fi. The app's own window by default on Windows (Edge as the fallback). ROM check and CHD for R36S, "Find media in folders" and "Tidy media" for Skraper folders, image versions with a default pick. Compressed xdelta patches and patches for ROMs over 16 MB. Builds take media from the same sources as the Library. PortMaster catalog fixed. |
