@@ -17,6 +17,8 @@ import {
   type ThemeEntry,
 } from '../utils/themeCatalog';
 import { fetchWithProgress, pctOf } from '../utils/portMasterInstall';
+import { kitKeyFor } from '../utils/extrasKit';
+import { readThemeCache, writeThemeCache } from '../utils/storageLayout';
 
 // Окно «Скачать темы» из починки флешки: каталог с превью, скачивание с прогрессом,
 // установка только в новую папку внутри папки тем.
@@ -105,7 +107,11 @@ export const ThemeDownloadModal: React.FC<ThemeDownloadModalProps> = ({ catalog,
     const set = (j: Job) => setJobs((prev) => ({ ...prev, [entry.id]: j }));
     set({ phase: 'download', done: 0, total: 0 });
     try {
-      const zip = await fetchWithProgress(themeDownloadUrl(entry.downloadUrl), (done, total) => set({ phase: 'download', done, total }));
+      // Единая папка: тема берётся из themes/, а скачанная кладётся туда. / Single folder: reuse themes/, store new downloads there.
+      const cacheKey = kitKeyFor(entry.downloadUrl);
+      const cached = await readThemeCache(cacheKey);
+      const zip = cached || (await fetchWithProgress(themeDownloadUrl(entry.downloadUrl), (done, total) => set({ phase: 'download', done, total })));
+      if (!cached) await writeThemeCache(cacheKey, entry.name, zip);
       set({ phase: 'unpack', done: 0, total: 0 });
       const r = await installThemeBytes(themesDir, zip, entry, (done, total) => set({ phase: 'unpack', done, total }));
       set({ phase: 'done', files: r.files });

@@ -4,6 +4,8 @@
 // Title lookup by hash in No-Intro / Redump DATs through the Go API (/api/dat/*).
 // Hashes are computed here, in the browser, over the whole file; DATs live and are searched in Go.
 
+import { layoutDir } from './storageLayout';
+
 export type DatSource = 'no-intro' | 'redump' | 'tosec' | 'other';
 
 export interface DatInfo {
@@ -306,6 +308,13 @@ export async function reloadDats(): Promise<DatStatus> {
 }
 
 export async function importDatFile(file: File): Promise<DatStatus> {
+  const st = await postDatFile(file);
+  // Единая папка: копия в data/. / Single folder: keep a copy in data/.
+  await writeDatToLayout(file.name, file).catch(() => false);
+  return st;
+}
+
+async function postDatFile(file: File): Promise<DatStatus> {
   const resp = await fetch(`/api/dat/import?name=${encodeURIComponent(file.name)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },
@@ -340,6 +349,8 @@ export async function fetchLibretroDats(systems: string[], force = false): Promi
   });
   if (!resp.ok) throw new Error((await resp.text()).trim() || `HTTP ${resp.status}`);
   const data = await resp.json();
+  // Скачанные DAT копируются в data/ единой папки. / Downloaded DATs are copied into data/ of the single folder.
+  if ((data.fetched || []).length > 0 && layoutDir('data')) await syncDatsWithLayout().catch(() => null);
   return {
     fetched: data.fetched || [],
     skipped: data.skipped || [],
@@ -429,4 +440,60 @@ export async function lookupTitlesByHash(
   await flush();
   opts.onProgress?.(inputs.length, inputs.length, '');
   return results;
+}
+
+// ---------- data/ единой папки / data/ of the single folder ----------
+
+const DAT_FILE_RE = /\.(dat|xml|zip)$/i;
+
+/** Пишет DAT в data/, если там нет файла того же имени и размера. / Writes a DAT into data/ unless the same name and size is there. */
+async function writeDatToLayout(name: string, blob: Blob): Promise<boolean> {
+  const dir = layoutDir('data');
+  const base = String(name).split(/[\\/]/).pop() || '';
+  if (!dir || !base || !DAT_FILE_RE.test(base)) return false;
+  try {
+    const existing = await (await dir.getFileHandle(base)).getFile();
+    if (existing.size === blob.size) return false;
+  } catch {}
+  const fh = await dir.getFileHandle(base, { create: true });
+  const w = await fh.createWritable();
+  await w.write(blob);
+  await w.close();
+  return true;
+}
+
+/**
+ * Сверяет data/ единой папки с папкой DAT приложения: новые файлы из data/ загружаются,
+ * а DAT, которых нет в data/ (например скачанные из libretro), копируются туда.
+ * Syncs data/ of the single folder with the app DAT folder: new files from data/ are loaded,
+ * DATs missing from data/ (for example downloaded from libretro) are copied there.
+ */
+export async function syncDatsWithLayout(): Promise<{ imported: number; exported: number }> {
+  const dir = layoutDir('data');
+  const out = { imported: 0, exported: 0 };
+  if (!dir) return out;
+  const status = await fetchDatStatus();
+  if (!status) return out;
+  const loaded = new Set(status.dats.map((d) => (d.file.split('/').pop() || '').toLowerCase()));
+  const inData = new Set<string>();
+  try {
+    for await (const entry of dir.values()) {
+      if (entry.kind !== 'file' || entry.name.startsWith('.') || !DAT_FILE_RE.test(entry.name)) continue;
+      inData.add(entry.name.toLowerCase());
+      if (loaded.has(entry.name.toLowerCase())) continue;
+      try {
+        await postDatFile(await entry.getFile());
+        out.imported++;
+      } catch {}
+    }
+  } catch {}
+  for (const d of status.dats) {
+    const base = d.file.split('/').pop() || '';
+    if (!base || d.error || inData.has(base.toLowerCase())) continue;
+    try {
+      const resp = await fetch(`/api/dat/file?name=${encodeURIComponent(d.file)}`, { cache: 'no-store' });
+      if (resp.ok && (await writeDatToLayout(base, await resp.blob()))) out.exported++;
+    } catch {}
+  }
+  return out;
 }
