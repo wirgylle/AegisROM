@@ -541,7 +541,11 @@ export interface SetupRunState {
   finished: boolean;
   stopped: boolean;
   gamesCount?: number;
+  /** Вопрос перед копированием: ромы уже есть в хранилище. / Question before copying: ROMs already in the storage. */
+  ask?: { same: number; differ: number; examples: string[] };
 }
+
+export type ExistingAnswer = 'replace' | 'keep_old' | 'keep_both';
 
 export type TourTarget = {
   tab: 'library' | 'tools' | 'builds' | 'env';
@@ -572,6 +576,7 @@ interface SetupRunPanelProps {
   onDismissRun: () => void;
   onStop: () => void;
   onNavigate: (target: TourTarget) => void;
+  onAnswerExisting?: (answer: ExistingAnswer) => void;
 }
 
 const stageIcon = (status: SetupStageStatus) => {
@@ -596,6 +601,7 @@ export const SetupRunPanel: React.FC<SetupRunPanelProps> = ({
   onDismissRun,
   onStop,
   onNavigate,
+  onAnswerExisting,
 }) => {
   const { t, tf } = useI18n();
   const [tourIdx, setTourIdx] = useState(0);
@@ -684,6 +690,42 @@ export const SetupRunPanel: React.FC<SetupRunPanelProps> = ({
               </li>
             ))}
           </ol>
+          {run.ask && !run.finished && !run.stopped && (
+            <div
+              className="mt-3 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 p-3"
+              role="alertdialog"
+              aria-label={t('buf.ask.title')}
+            >
+              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                {tf('buf.ask.title', { count: run.ask.differ })}
+              </div>
+              <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
+                {tf('buf.ask.desc', { same: run.ask.same })}
+              </p>
+              {run.ask.examples.length > 0 && (
+                <p className="mt-1 text-[11px] font-mono text-slate-500 dark:text-slate-400 break-words">
+                  {run.ask.examples.join(' · ')}
+                </p>
+              )}
+              <div className="mt-2 grid gap-1.5">
+                {(['replace', 'keep_old', 'keep_both'] as ExistingAnswer[]).map((a) => (
+                  <button
+                    key={a}
+                    type="button"
+                    onClick={() => onAnswerExisting?.(a)}
+                    className={`text-left rounded-lg px-2.5 py-1.5 text-xs cursor-pointer transition ${
+                      a === 'keep_old'
+                        ? 'bg-accent hover:bg-accent-hover text-white font-semibold'
+                        : 'border border-slate-200 dark:border-slate-700 hover:bg-white dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100'
+                    }`}
+                  >
+                    <span className="block font-semibold">{t(`buf.ask.${a}`)}</span>
+                    <span className="block text-[11px] opacity-80">{t(`buf.ask.${a}Desc`)}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {run.finished && !tourOpen && (
             <button
               type="button"

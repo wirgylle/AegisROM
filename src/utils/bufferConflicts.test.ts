@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   bufferActionKind,
+  countLibraryMatches,
+  isSameRomContent,
   indexLibraryMatches,
   resolveExistingPolicy,
   summarizeBufferActions,
@@ -47,4 +49,27 @@ test('свободное имя рядом / free sibling name', () => {
   assert.equal(uniqueSiblingName('Tekken 3 (USA).chd', (n) => names.has(n)), 'Tekken 3 (USA) (3).chd');
   assert.equal(uniqueSiblingName('Other.chd', (n) => names.has(n)), 'Other.chd');
   assert.equal(uniqueSiblingName('noext', (n) => n === 'noext'), 'noext (2)');
+});
+
+test('тот же файл: CRC и размер, у многодисковой все диски / same file: CRC + size, every disc', () => {
+  assert.equal(isSameRomContent({ headerlessCrc32: 'AB', fileSize: 10 }, { headerlessCrc32: 'ab', fileSize: 10 }), true);
+  assert.equal(isSameRomContent({ headerlessCrc32: 'ab', fileSize: 10 }, { headerlessCrc32: 'ab', fileSize: 11 }), false);
+  assert.equal(isSameRomContent({ headerlessCrc32: '', fileSize: 10 }, { headerlessCrc32: '', fileSize: 10 }), false);
+  const d = (c: string) => ({ headerlessCrc32: c, fileSize: 700 });
+  assert.equal(isSameRomContent({ isMultiDisc: true, discs: [d('1'), d('2')] }, { isMultiDisc: true, discs: [d('2'), d('1')] }), true);
+  assert.equal(isSameRomContent({ isMultiDisc: true, discs: [d('1'), d('2')] }, { isMultiDisc: true, discs: [d('1'), d('3')] }), false);
+  assert.equal(isSameRomContent({ isMultiDisc: true, discs: [d('1'), d('2')] }, { isMultiDisc: true, discs: [d('1')] }), false);
+});
+
+test('совпадения с хранилищем: одинаковые и отличающиеся / storage matches: same and differing', () => {
+  const lib = [
+    { id: 'a', consoleCode: 'nes', comparisonKey: 'contra', status: 'verified', headerlessCrc32: '11', fileSize: 1 },
+    { id: 'b', consoleCode: 'nes', comparisonKey: 'zelda', status: 'verified', headerlessCrc32: '22', fileSize: 1 },
+  ];
+  const inc = [
+    { id: 'x', consoleCode: 'nes', comparisonKey: 'contra', status: 'verified', headerlessCrc32: '11', fileSize: 1, fileName: 'Contra.nes' },
+    { id: 'y', consoleCode: 'nes', comparisonKey: 'zelda', status: 'verified', headerlessCrc32: '99', fileSize: 1, fileName: 'Zelda (Rev 1).nes' },
+    { id: 'z', consoleCode: 'nes', comparisonKey: 'metroid', status: 'verified', headerlessCrc32: '33', fileSize: 1, fileName: 'Metroid.nes' },
+  ];
+  assert.deepEqual(countLibraryMatches(inc, lib), { same: 1, differ: 1, examples: ['Zelda (Rev 1).nes'] });
 });

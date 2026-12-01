@@ -99,3 +99,57 @@ export function uniqueSiblingName(name: string, taken: (lowerName: string) => bo
   }
   return `${stem} (${Date.now()})${ext}`;
 }
+
+export interface RomIdentity {
+  headerlessCrc32?: string;
+  crc32?: string;
+  fileSize?: number;
+  isMultiDisc?: boolean;
+  discs?: readonly RomIdentity[];
+}
+
+const crcOf = (r: RomIdentity) => String(r.headerlessCrc32 || r.crc32 || '').toLowerCase();
+
+/**
+ * Тот же ли это файл: совпали CRC (без заголовка) и размер; у многодисковой — все диски.
+ * Такой ром уже лежит в хранилище, копировать его не нужно.
+ * Whether it is the same file: CRC (headerless) and size match; for multi-disc, every disc.
+ * Such a ROM is already in the storage and needs no copy.
+ */
+export function isSameRomContent(a: RomIdentity, b: RomIdentity): boolean {
+  const discsA = a.isMultiDisc && a.discs && a.discs.length > 0 ? a.discs : null;
+  const discsB = b.isMultiDisc && b.discs && b.discs.length > 0 ? b.discs : null;
+  if (discsA || discsB) {
+    const la = discsA || [a];
+    const lb = discsB || [b];
+    if (la.length !== lb.length) return false;
+    const keys = (l: readonly RomIdentity[]) => l.map((d) => `${crcOf(d)}:${d.fileSize || 0}`).sort();
+    const ka = keys(la);
+    const kb = keys(lb);
+    return ka.every((k, i) => k === kb[i] && !k.startsWith(':'));
+  }
+  const ca = crcOf(a);
+  return Boolean(ca) && ca === crcOf(b) && (a.fileSize || 0) === (b.fileSize || 0);
+}
+
+/** Сколько ромов уже лежит как есть и сколько отличаются от того, что в хранилище. / Same vs differing matches. */
+export function countLibraryMatches<T extends LibraryMatchCandidate & RomIdentity>(
+  incoming: readonly (LibraryMatchCandidate & RomIdentity & { fileName?: string })[],
+  library: readonly T[]
+): { same: number; differ: number; examples: string[] } {
+  const idx = indexLibraryMatches(library);
+  let same = 0;
+  let differ = 0;
+  const examples: string[] = [];
+  for (const r of incoming) {
+    if (r.status !== 'verified') continue;
+    const m = idx.get(libraryMatchKey(r));
+    if (!m) continue;
+    if (isSameRomContent(r, m)) same++;
+    else {
+      differ++;
+      if (examples.length < 3 && r.fileName) examples.push(r.fileName);
+    }
+  }
+  return { same, differ, examples };
+}

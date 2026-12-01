@@ -34,7 +34,7 @@ Roadmap item 0.5.8. Code: `src/components/SetupWizard.tsx` (wizard, progress pan
 | library | `handleUpdateDbState`, создаёт `aegisrom_db.json`, если его нет |
 | scanStorage | `scanDirectoryHandleRecursively(storage, 'replace')` |
 | scanOwn | `walkBufferDirHandle` + `inspectBufferEntries` (вынесены из Комбайна / extracted from Combain) |
-| transfer | `handleRunBufferAutoProcess({ sourceList, targetHandle, moveMode, filenameConfig })`: раскладка по консолям, переименование, дубли в `_Duplicates_1G1R`, битые в `_BadDumps_Junk` |
+| transfer | `handleRunBufferAutoProcess({ sourceList, targetHandle, moveMode, filenameConfig, carryMedia: true, resume: true })`: раскладка по консолям, переименование, дубли в `_Duplicates_1G1R`, битые в `_BadDumps_Junk`; медиа рома из своей папки → папка медиа назначения; затем BIOS → `bios/` (единая папка) |
 | save | пишет `aegisrom_db.json` в папку библиотеки / writes the library file |
 
 Стоп в панели прогресса вызывает общий `handleEmergencyStop`. / Stop calls the shared `handleEmergencyStop`.
@@ -54,3 +54,21 @@ Steps live in `TOUR_STEPS`: `{ id, target? }`. Strings: `tour.<id>.title` / `tou
 
 - Relies on the File System Access API (Edge, Chrome, the app window). Without it the wizard shows only the language step. When folder picking moves to Go (Wails stage 3), only `handleSetupPickFolder` needs replacing.
 - ROMs already in the storage are not renamed or moved; the wizard only adds them to the library.
+
+## Медиа, BIOS и повторный запуск / Media, BIOS and re-runs
+
+Код: `src/utils/setupCarry.ts` (+ тесты), группировка по папке `src/utils/dirGroups.ts`. Проверка целиком: `npx vite --port 5179`, затем `node scripts/setup-wizard-check.cjs 3000 [папка скриншотов]` (OPFS, единая папка, свои ромы с медиа и BIOS, два запуска подряд).
+
+- **Медиа.** Для каждой исходной папки один раз строится индекс `buildLocalConsoleIndex` (images/, marquees/, videos/, Skraper `media/*`, gamelist.xml). Файлы рома копируются в папку медиа назначения (`mediaHomeFor`, в единой папке `media/<путь консоли>`) с именами скраппера: `<имя>-image`, `-thumb`, `-marquee`, `-video`. Для многодисковых имя — папка игры. В режиме «Переместить» медиа копируется, исходники не удаляются.
+- **BIOS, темы, эмуляторы.** `planServiceCarry` / `applyServiceCarry`: папки BIOS (`isBiosDirName`) → `bios/`, `themes`/`es-themes` → `themes/`, `emulators`/`emuls` → `emuls/` (со структурой), отдельные известные BIOS-файлы (имя + размер из базы libretro) → `bios/`. Только в единой папке.
+- **Уже есть в хранилище.** После скана своей папки ромы сверяются со сканом хранилища (`countLibraryMatches`, `isSameRomContent`: CRC без заголовка и размер, у многодисковых все диски), служебные файлы — по размеру и содержимому. Одинаковые не копируются (у рома докладывается недостающее медиа). Если есть отличающиеся, в панели прогресса один раз спрашивается: «Заменить» / «Не трогать» (по умолчанию) / «Сделать копию» («Имя (2)»). Ответ действует на ромы, медиа (копия для медиа = не трогать) и служебные файлы.
+- **Повторный запуск.** На время переноса `streamWriteFileToDir` пропускает файл, если в папке назначения уже есть файл с тем же именем и размером (FS API записывает файл только при `close`, поэтому оборванная копия не выглядит целой). То же для медиа и BIOS. В журнале: «Уже на месте с прошлого запуска…».
+- **После последнего файла** (90→99 %): gamelist.xml по папкам `[i/N]`, «Добавление игр в библиотеку», «Поиск обложек в сети». Каждый шаг пишет в журнал время, у каждого предел (gamelist: минута на папку + секунда на 20 ромов; библиотека 10 мин; обложки 3 мин). Не уложился — предупреждение «нет ответа N мин, шаг пропущен» и переход дальше.
+- **Причина зависания на 90 % (декабрь 2026).** Папку консоли получали заново на каждый ром (`getDirectoryHandle` → новый объект), а gamelist.xml группировали `Map` по объекту. Получалась группа на каждый ром: gamelist.xml переписывался по разу на ром и каждый раз проверял наличие всех прошлых записей. На 3000 ромах это 1400 перезаписей и 3,5 мин, на 13 400 — часы. Теперь папки кешируются по пути, а группы собираются `groupByDirHandle` (`isSameEntry`).
+
+- **Media.** One `buildLocalConsoleIndex` per source folder; a ROM's files are copied into the destination media home with scraper names (`-image`, `-thumb`, `-marquee`, `-video`); multi-disc games use the game folder name. Move mode copies media and leaves the source media alone.
+- **BIOS, themes, emulators.** BIOS folders, `themes`, `emulators` (with structure) and loose known BIOS files → `bios/`, `themes/`, `emuls/`, single-folder mode only.
+- **Already in the storage.** Own ROMs are matched against the storage scan (headerless CRC + size, every disc), service files by size and bytes. Identical ones are not copied. If some differ, the progress panel asks once: Replace / Leave as is (default) / Make a copy.
+- **Re-run.** During the transfer `streamWriteFileToDir` skips a file already present with the same name and size (FS API commits only on `close`, so a cut copy never looks complete). Same for media and BIOS.
+- **After the last file** (90→99 %): per-folder gamelist.xml `[i/N]`, adding to the library, online cover lookup; each logs its time and has a limit, after which it is skipped with a warning.
+- **Why it hung at 90 %.** Console folder handles were fetched per ROM (a new object each time) and gamelist.xml was grouped by a `Map` keyed by the object, so it was rewritten once per ROM, each time checking all earlier entries: 1,400 rewrites and 3.5 min on 3,000 ROMs, hours on 13,400. Folders are now cached by path and grouped with `groupByDirHandle` (`isSameEntry`).
