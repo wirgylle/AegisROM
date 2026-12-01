@@ -3,6 +3,7 @@ import { CircleAlert, Folder, FolderOpen, FolderTree, Loader2 } from 'lucide-rea
 import { useI18n } from '../i18n/translations';
 import { APP_SETTINGS_CHOICES, type CatalogMode, type StorageModeSetting as StorageMode } from '../utils/appSettings';
 import { ensureStorageLayout, LAYOUT_DIR_IDS, type ActiveStorageLayout } from '../utils/storageLayout';
+import { effectiveCatalogMode } from '../utils/catalogLayout';
 
 // Выбор режима хранения: «Отдельные папки» или «Единая папка» с созданием структуры.
 // Используется в «Настройки → Хранение» и в мастере первоначальной настройки.
@@ -140,12 +141,14 @@ export function StorageModeSetting({
 
           <label className="block">
             <span className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">{t('storage.naming')}</span>
+            {/* В единой папке «Organized → …» совпадает с «Поколение → …»: один пункт. /
+                In single-folder mode "Organized → …" equals "Generation → …": one entry. */}
             <select
-              value={catalogMode}
+              value={effectiveCatalogMode(catalogMode, true)}
               onChange={(e) => onCatalogModeChange(e.target.value as CatalogMode)}
               className={selectCls}
             >
-              {APP_SETTINGS_CHOICES.catalogMode.map((v) => (
+              {APP_SETTINGS_CHOICES.catalogMode.filter((v) => v !== 'gen_then_console').map((v) => (
                 <option key={v} value={v}>
                   {t(catalogModeLabelKey(v))}
                 </option>

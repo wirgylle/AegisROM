@@ -4,6 +4,7 @@ import {
   resolveDarkMode,
   subscribeAppSettings,
   updateAppSettings,
+  type CatalogMode,
   type AppSettings,
   type LibraryViewMode,
 } from './utils/appSettings';
@@ -32,6 +33,16 @@ import {
   setActiveStorageLayout,
   subscribeStorageLayout,
 } from './utils/storageLayout';
+import {
+  applyRelayout,
+  catalogSegments,
+  countPlanFiles,
+  emptyRelayoutResult,
+  findConsoleDirs,
+  planRelayout,
+  pruneEmptyWrappers,
+  type RelayoutItem,
+} from './utils/catalogLayout';
 import {
   FolderOpen,
   Download,
@@ -5743,40 +5754,34 @@ export function App() {
     }
   };
 
-  const resolveFolderPathForCatalogMode = (
-    consoleCode: string,
-    generationFolder: string,
-    mode: 'gen_then_console' | 'r36s_gen_direct' | 'r36s_flat_console' = catalogMode
-  ): string => {
-    if (mode === 'gen_then_console') {
-      return `Organized/${generationFolder}/${consoleCode}`;
-    }
-    if (mode === 'r36s_gen_direct') {
-      return `${generationFolder}/${consoleCode}`;
-    }
-    return consoleCode;
-  };
+  // Схема папок консолей: одна функция для ромов и медиа (utils/catalogLayout.ts). Режим читается
+  // из настроек в момент вызова: мастер меняет его прямо перед переносом, а замыкание держало
+  // старое значение (ромы ложились по старой схеме). В «Единой папке» обёртки Organized нет.
+  // Console folder layout: one function for ROMs and media (utils/catalogLayout.ts). The mode is
+  // read from settings at call time: the wizard changes it right before the transfer, and the
+  // closure held the old value. No Organized wrapper in single-folder mode.
+  const consoleFolderSegments = (consoleCode: string, generationFolder: string, mode?: CatalogMode): string[] =>
+    catalogSegments(
+      mode || loadAppSettings().catalogMode,
+      consoleCode,
+      generationFolder || (CONSOLE_CATALOG[consoleCode] || CONSOLE_CATALOG.psx).generationFolder,
+      Boolean(getActiveStorageLayout())
+    );
+
+  const resolveFolderPathForCatalogMode = (consoleCode: string, generationFolder: string, mode?: CatalogMode): string =>
+    consoleFolderSegments(consoleCode, generationFolder, mode).join('/');
 
   const resolveConsoleTargetDirHandle = async (
     baseRootHandle: any,
     r: ScannedRomFile
   ): Promise<{ dirHandle: any; subPath: string }> => {
-    if (catalogMode === 'gen_then_console') {
-      const orgRoot = await baseRootHandle.getDirectoryHandle('Organized', { create: true });
-      const genHandle = await orgRoot.getDirectoryHandle(r.generationFolder, { create: true });
-      const dirHandle = await genHandle.getDirectoryHandle(r.consoleCode, { create: true });
-      return { dirHandle, subPath: `Organized/${r.generationFolder}/${r.consoleCode}` };
-    }
-    if (catalogMode === 'r36s_gen_direct') {
-      const genHandle = await baseRootHandle.getDirectoryHandle(r.generationFolder, { create: true });
-      const dirHandle = await genHandle.getDirectoryHandle(r.consoleCode, { create: true });
-      return { dirHandle, subPath: `${r.generationFolder}/${r.consoleCode}` };
-    }
-    if (baseRootHandle.name.toLowerCase() === r.consoleCode) {
+    const segs = consoleFolderSegments(r.consoleCode, r.generationFolder);
+    if (segs.length === 1 && baseRootHandle.name.toLowerCase() === r.consoleCode) {
       return { dirHandle: baseRootHandle, subPath: r.consoleCode };
     }
-    const dirHandle = await baseRootHandle.getDirectoryHandle(r.consoleCode, { create: true });
-    return { dirHandle, subPath: r.consoleCode };
+    let dirHandle = baseRootHandle;
+    for (const seg of segs) dirHandle = await dirHandle.getDirectoryHandle(seg, { create: true });
+    return { dirHandle, subPath: segs.join('/') };
   };
 
   const handleSelectSortTargetFolder = async () => {
@@ -6319,7 +6324,7 @@ export function App() {
       const consoleDirCache = new Map<string, { dirHandle: any; subPath: string }>();
 
       const getCachedConsoleDir = async (r: ScannedRomFile) => {
-        const cacheKey = `${catalogMode}::${r.generationFolder}::${r.consoleCode}`;
+        const cacheKey = `${r.generationFolder}::${r.consoleCode}`;
         const hit = consoleDirCache.get(cacheKey);
         if (hit) return hit;
         const resolved = await resolveConsoleTargetDirHandle(activeRoot, r);
@@ -6969,7 +6974,7 @@ export function App() {
       const { releaseYear } = inferGenreAndYear(r.cleanTitle, r.consoleCode);
       const proposedName = computeCanonicalNameForRom(r, filenameConfig);
       const targetFolder = combineSortFolders
-        ? resolveFolderPathForCatalogMode(r.consoleCode, meta.generationFolder, catalogMode)
+        ? resolveFolderPathForCatalogMode(r.consoleCode, meta.generationFolder)
         : t('cat.rootFolder');
 
       const libMatch = isFromBuffer ? libraryIndex.get(libraryMatchKey(r)) : undefined;
@@ -7059,7 +7064,7 @@ export function App() {
           .trim();
         const m3uName = `${folderName}.m3u`;
         const destBase = combineSortFolders
-          ? resolveFolderPathForCatalogMode(r.consoleCode, meta.generationFolder, catalogMode).replace(/\//g, '\\')
+          ? resolveFolderPathForCatalogMode(r.consoleCode, meta.generationFolder).replace(/\//g, '\\')
           : '.';
         const gameDir = destBase === '.' ? folderName : `${destBase}\\${folderName}`;
         lines.push(`if not exist "${gameDir}" mkdir "${gameDir}"`);
@@ -7086,7 +7091,7 @@ export function App() {
 
       const newName = computeCanonicalNameForRom(r, filenameConfig);
       const destDir = combineSortFolders
-        ? resolveFolderPathForCatalogMode(r.consoleCode, meta.generationFolder, catalogMode).replace(/\//g, '\\')
+        ? resolveFolderPathForCatalogMode(r.consoleCode, meta.generationFolder).replace(/\//g, '\\')
         : '.';
       if (destDir !== '.') {
         lines.push(`if not exist "${destDir}" mkdir "${destDir}"`);
@@ -7286,6 +7291,7 @@ export function App() {
     resumeSkipPlacedRef.current = Boolean(override?.resume);
     const destDirCache = new Map<string, any>();
     const destMediaCache = new Map<string, any>();
+    const sameMediaCache = new Map<any, any>();
 
     try {
       for (let i = 0; i < sourceList.length; i++) {
@@ -7354,8 +7360,41 @@ export function App() {
 
         const meta = CONSOLE_CATALOG[r.consoleCode] || CONSOLE_CATALOG.psx;
         const relFolder = combineSortFolders
-          ? resolveFolderPathForCatalogMode(r.consoleCode, meta.generationFolder, catalogMode)
+          ? resolveFolderPathForCatalogMode(r.consoleCode, meta.generationFolder)
           : '';
+
+        // Тот же файл уже в хранилище — не копируем, только докладываем недостающее медиа.
+        // Медиа идёт туда, где ром лежит на самом деле, а не в папку новой схемы: иначе ром
+        // оставался в roms/<консоль>, а медиа уезжало в media/Organized/… (и пустые папки).
+        // The same file is already in the storage: no copy, only missing media is added. Media goes
+        // where the ROM really is, not into the new layout's folder: before, the ROM stayed in
+        // roms/<console> while media went to media/Organized/… (plus empty folders).
+        if (sameInStorage && libMatch) {
+          alreadySame++;
+          const multi = Boolean(libMatch.isMultiDisc && libMatch.multiDiscFolderName);
+          const libDir = libMatch.targetDirHandle || libMatch.parentHandle;
+          let home = libDir ? sameMediaCache.get(libDir) : undefined;
+          if (libDir && !home) {
+            home = await mediaHomeFor(libDir, { create: true });
+            sameMediaCache.set(libDir, home);
+          }
+          if (!home) {
+            // Папка рома неизвестна — по схеме. / ROM folder unknown: by the layout.
+            let d = activeTargetHandle;
+            for (const seg of relFolder.split('/').filter(Boolean)) d = await d.getDirectoryHandle(seg, { create: true });
+            home = await mediaHomeFor(d, { create: true });
+          }
+          await carryMediaFor(
+            (r.isMultiDisc && r.discs?.[0]?.parentHandle) || r.parentHandle,
+            romStem((r.isMultiDisc && r.discs?.[0]?.fileName) || r.fileName),
+            r.cleanTitle,
+            home,
+            multi ? libMatch.multiDiscFolderName! : romStem(libMatch.fileName)
+          );
+          continue;
+        }
+
+
         // Одна и та же папка консоли — один и тот же объект: по нему ниже группируется gamelist.xml.
         // Раньше на каждый ром получался новый объект папки, и gamelist.xml переписывался по разу
         // на каждый ром с проверкой всех прошлых записей — на 13 тыс. ромов это часы на 90 %.
@@ -7375,21 +7414,6 @@ export function App() {
           await destMediaHome.getDirectoryHandle('videos', { create: true });
           destDirCache.set(relFolder, destDirHandle);
           destMediaCache.set(relFolder, destMediaHome);
-        }
-
-        // Тот же файл уже в хранилище — не копируем, только докладываем недостающее медиа.
-        // The same file is already in the storage: no copy, only missing media is added.
-        if (sameInStorage && libMatch) {
-          alreadySame++;
-          const multi = Boolean(libMatch.isMultiDisc && libMatch.multiDiscFolderName);
-          await carryMediaFor(
-            (r.isMultiDisc && r.discs?.[0]?.parentHandle) || r.parentHandle,
-            romStem((r.isMultiDisc && r.discs?.[0]?.fileName) || r.fileName),
-            r.cleanTitle,
-            destMediaHome,
-            multi ? libMatch.multiDiscFolderName! : romStem(libMatch.fileName)
-          );
-          continue;
         }
 
         if (r.isMultiDisc && Array.isArray(r.discs) && r.discs.length > 1) {
@@ -7778,6 +7802,7 @@ export function App() {
   const handleSetupStop = () => {
     handleEmergencyStop();
     setupAskResolveRef.current?.(null);
+    setupRelayoutResolveRef.current?.(null);
     setSetupRun((prev) =>
       prev
         ? {
@@ -7802,6 +7827,74 @@ export function App() {
    * library file -> scan ROM storage -> scan own ROMs -> copy/move + sort + rename -> save.
    * Runs in the background while the tour is shown.
    */
+  const setupRelayoutResolveRef = useRef<((yes: boolean | null) => void) | null>(null);
+
+  /** Перенос уже разложенного в схему мастера (roms/ и media/). / Move existing content into the wizard's layout. */
+  const runSetupRelayout = async (result: SetupWizardResult, storage: any, stopped: () => boolean) => {
+    const unified = result.storageMode === 'unified' && Boolean(result.layout);
+    const mode: CatalogMode = unified ? result.catalogMode : loadAppSettings().catalogMode;
+    const gens = [...new Set(Object.values(CONSOLE_CATALOG).map((m) => m.generationFolder))];
+    const consoleOf = (name: string) => (CONSOLE_CATALOG[name.toLowerCase()] ? name.toLowerCase() : null);
+    const target = (code: string) =>
+      catalogSegments(mode, code, (CONSOLE_CATALOG[code] || CONSOLE_CATALOG.psx).generationFolder, unified);
+    const roots: { label: string; dir: any }[] = [{ label: 'roms', dir: storage }];
+    if (unified && result.layout?.dirs.media) roots.push({ label: 'media', dir: result.layout.dirs.media });
+    updateSetupStage('relayout', { status: 'running' });
+    try {
+      const plans: { label: string; dir: any; plan: RelayoutItem[] }[] = [];
+      let files = 0;
+      const examples: string[] = [];
+      for (const r of roots) {
+        const plan = planRelayout(await findConsoleDirs(r.dir, consoleOf, gens), target);
+        if (plan.length === 0) continue;
+        plans.push({ ...r, plan });
+        files += await countPlanFiles(r.dir, plan);
+        for (const it of plan) {
+          if (examples.length < 3) examples.push(`${r.label}/${it.from.join('/')} → ${r.label}/${it.to.join('/')}`);
+        }
+      }
+      if (plans.length === 0) {
+        // Пустые остатки старой схемы (Organized/ без файлов) убираем молча. / Empty leftovers go silently.
+        for (const r of roots) await pruneEmptyWrappers(r.dir, gens);
+        updateSetupStage('relayout', { status: 'skipped' });
+        return;
+      }
+      const folders = plans.reduce((n, p) => n + p.plan.length, 0);
+      setCurrentActionText(tf('setup.relayout.title', { folders }));
+      const yes = await new Promise<boolean | null>((resolve) => {
+        setupRelayoutResolveRef.current = resolve;
+        setSetupRun((prev) => (prev ? { ...prev, relayout: { folders, files, examples } } : prev));
+      });
+      setupRelayoutResolveRef.current = null;
+      setSetupRun((prev) => (prev ? { ...prev, relayout: undefined } : prev));
+      if (yes === null || stopped()) return;
+      if (!yes) {
+        addLog(tf('setup.relayout.keptLog', { folders }));
+        updateSetupStage('relayout', { status: 'skipped' });
+        return;
+      }
+      const res = emptyRelayoutResult();
+      for (const p of plans) {
+        setCurrentActionText(tf('setup.relayout.running', { dir: `${p.label}/` }));
+        await applyRelayout(p.dir, p.plan, res, stopped, gens);
+      }
+      addLog(
+        tf('setup.relayout.doneLog', {
+          moved: res.moved,
+          dups: res.dupDropped,
+          conflicts: res.conflicts,
+        })
+      );
+      if (res.conflicts > 0) addLog(tf('setup.relayout.conflictsLog', { list: res.conflictExamples.join(', ') }));
+      updateSetupStage('relayout', {
+        status: 'done',
+        detail: tf('setup.relayout.detail', { moved: res.moved, dups: res.dupDropped, conflicts: res.conflicts }),
+      });
+    } catch (e: any) {
+      updateSetupStage('relayout', { status: 'error', detail: String(e?.message || e) });
+    }
+  };
+
   const runInitialSetupPipeline = async (result: SetupWizardResult) => {
     if (setupRunningRef.current) return;
     let { library, storage } = setupHandlesRef.current;
@@ -7829,6 +7922,7 @@ export function App() {
     setSetupRun({
       stages: [
         { id: 'library', status: 'pending' },
+        { id: 'relayout', status: 'pending' },
         { id: 'scanStorage', status: 'pending' },
         { id: 'scanOwn', status: own ? 'pending' : 'skipped' },
         { id: 'transfer', status: own ? 'pending' : 'skipped' },
@@ -7879,6 +7973,13 @@ export function App() {
       } catch (e) {
         updateSetupStage('library', { status: 'error', detail: errText(e) });
       }
+      if (stopped()) return;
+
+      // 1b. Уже разложенное по другой схеме (повторный запуск, смена «по консолям» ↔ «битность → консоль»,
+      //     остатки Organized/): спрашиваем и переносим ромы и медиа в выбранную схему без дублей.
+      // 1b. Content laid out by another scheme (re-run, flat ↔ generation, Organized/ leftovers): ask,
+      //     then move ROMs and media into the chosen layout without duplicates.
+      await runSetupRelayout(result, storage, stopped);
       if (stopped()) return;
 
       // 2. Scan the ROM storage (ROMs already there become the library)
@@ -11067,11 +11168,7 @@ export function App() {
       const baseNoExt = safeNewName.replace(/\.[^/.]+$/, '');
 
       const folder =
-        catalogMode === 'gen_then_console'
-          ? `Organized\\${r.generationFolder}\\${r.consoleCode}`
-          : catalogMode === 'r36s_gen_direct'
-          ? `${r.generationFolder}\\${r.consoleCode}`
-          : `${r.consoleCode}`;
+        resolveFolderPathForCatalogMode(r.consoleCode, r.generationFolder).replace(/\//g, '\\');
 
       lines.push(`if not exist "${folder}\\images" mkdir "${folder}\\images"`);
       lines.push(`if not exist "${folder}\\marquees" mkdir "${folder}\\marquees"`);
@@ -11415,7 +11512,10 @@ export function App() {
         onUndo={handleUndo}
         canUndo={undoStack.length > 0}
         catalogMode={catalogMode}
-        onChangeCatalogMode={setCatalogMode}
+        onChangeCatalogMode={(m) => {
+          setCatalogMode(m);
+          updateAppSettings({ catalogMode: m });
+        }}
         priorityPreset={priorityPreset}
         onChangePriorityPreset={handlePriorityChange}
         autoScrapeAfterSort={autoScrapeAfterSort}
@@ -11654,6 +11754,7 @@ export function App() {
         onStop={handleSetupStop}
         onNavigate={handleTourNavigate}
         onAnswerExisting={(p) => setupAskResolveRef.current?.(p)}
+        onAnswerRelayout={(yes) => setupRelayoutResolveRef.current?.(yes)}
       />
 
       {/* R36S (ArkOS / DarkOS) Media Preview Modal */}
