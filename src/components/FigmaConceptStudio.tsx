@@ -177,6 +177,7 @@ import { DonateModal } from './DonateModal';
 import { RomSavesPanel } from './RomSavesPanel';
 import { ManualButton } from './ManualViewer';
 import { AchievementsPanel } from './AchievementsPanel';
+import { OstPlayer } from './OstPlayer';
 import { MediaTidyModal, MediaTidyRunPanel } from './MediaTidyModal';
 import { SettingsModal } from './SettingsModal';
 import { loadAppSettings, subscribeAppSettings } from '../utils/appSettings';
@@ -4647,6 +4648,11 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                   romRef={romDiskRef}
                   onAddLog={onAddLog}
                 />
+                )}
+
+                {/* Саундтрек из локальных файлов (music/ рядом с ромом). / Local soundtrack (music/ next to the ROM). */}
+                {!selectedGame.portMasterSlug && (
+                  <OstPlayer gameKey={selectedGame.id} title={selectedGame.title} romRef={romDiskRef} />
                 )}
               </>
             );
