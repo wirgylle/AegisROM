@@ -151,6 +151,8 @@ func RegisterManualRoutes(mux *http.ServeMux, touch func()) {
 	}
 	// Галерея медиа игры (gamemedia.go). / The game media gallery (gamemedia.go).
 	RegisterGameMediaRoutes(mux, touch)
+	// Саундтрек игры (ost.go). / The game soundtrack (ost.go).
+	registerOstRoutes(mux, touch)
 	mux.HandleFunc("/api/native/fs/manual", func(w http.ResponseWriter, r *http.Request) {
 		touch()
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
