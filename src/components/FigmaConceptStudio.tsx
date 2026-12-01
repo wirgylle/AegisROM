@@ -178,6 +178,8 @@ import { QuickTestModal, type QuickTestRequest } from './QuickTestModal';
 import { DonateModal } from './DonateModal';
 import { RomSavesPanel } from './RomSavesPanel';
 import { ManualButton } from './ManualViewer';
+import { AchievementsPanel } from './AchievementsPanel';
+import { OstPlayer } from './OstPlayer';
 import { MediaTidyModal, MediaTidyRunPanel } from './MediaTidyModal';
 import { BiosCleanupBadge } from './BiosCleanupBadge';
 import { isBiosRow } from '../utils/biosFilter';
@@ -2930,16 +2932,34 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           })()
         }
         saves={
-          <RomSavesPanel
-            romRef={romDiskRef}
-            title={selectedGame.title}
-            emulatorPaths={Array.from(
-              new Set([resolvedEmu.exePath, ...Object.values(emulatorCustomPaths || {})].filter(Boolean))
+          <div className="space-y-3">
+            <RomSavesPanel
+              romRef={romDiskRef}
+              title={selectedGame.title}
+              emulatorPaths={Array.from(
+                new Set([resolvedEmu.exePath, ...Object.values(emulatorCustomPaths || {})].filter(Boolean))
+              )}
+              scanCount={selectedGame.saveCount}
+              refreshKey={quickTestReq ? 'playing' : 'idle'}
+              onAddLog={onAddLog}
+            />
+            {/* Достижения RetroAchievements и саундтрек из локальных файлов (0.7.0). */}
+            {/* RetroAchievements and the local soundtrack (0.7.0). */}
+            {!selectedGame.portMasterSlug && (
+              <>
+                <AchievementsPanel
+                  gameKey={selectedGame.id}
+                  title={selectedGame.title}
+                  consoleCode={selectedGame.consoleShort}
+                  crc32={selectedGame.crc32}
+                  file={selectedGame.fileObj}
+                  romRef={romDiskRef}
+                  onAddLog={onAddLog}
+                />
+                <OstPlayer gameKey={selectedGame.id} title={selectedGame.title} romRef={romDiskRef} />
+              </>
             )}
-            scanCount={selectedGame.saveCount}
-            refreshKey={quickTestReq ? 'playing' : 'idle'}
-            onAddLog={onAddLog}
-          />
+          </div>
         }
         builtInCore={qtCore ? qtCore.label : null}
         priorityEmulatorId={resolvedEmu.option.id}
