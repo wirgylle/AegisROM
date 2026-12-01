@@ -967,6 +967,7 @@ func runHybridModernDesktopApp() bool {
 	// 4–5. Библиотека, сборки, PortMaster и скрапер: общие для всех оболочек (aegisapi).
 	aegisapi.RegisterLibraryRoutes(mux, appDir, touch)
 	aegisapi.RegisterStorageRoutes(mux, appDir, touch)
+	aegisapi.RegisterSystemLangRoute(mux)
 	aegisapi.RegisterVFSRoutes(mux, appDir, touch, aegisapi.VFSOptions{
 		PickFolder: func(title string) (string, error) { return promptSelectFolderDialog(title, "") },
 		// Только пока страница в своём окне: в Edge остаётся API браузера.

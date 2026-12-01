@@ -1,7 +1,7 @@
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
-import {I18nProvider} from './i18n/translations';
-import {hydrateFromNativeStorage} from './utils/nativeStorage';
+import {I18nProvider, setSystemLanguageHints} from './i18n/translations';
+import {fetchSystemLanguages, hydrateFromNativeStorage} from './utils/nativeStorage';
 import {installNativeFsIfNeeded} from './utils/nativeFs';
 import {loadMultiDbsFromIndexedDB, saveMultiDbsToIndexedDB} from './utils/persistentHandles';
 import './index.css';
@@ -16,6 +16,8 @@ void Promise.all([
     save: saveMultiDbsToIndexedDB,
   }),
   installNativeFsIfNeeded(),
+  // Язык ОС для первого запуска (своё окно, macOS). / OS language for the first launch (native window, macOS).
+  fetchSystemLanguages().then(setSystemLanguageHints),
 ]).finally(async () => {
   // Служебный запуск старого окна Edge: данные уже выгружены на диск, сообщаем и закрываемся.
   // Internal launch of the old Edge window: data is on disk now, report and close.
