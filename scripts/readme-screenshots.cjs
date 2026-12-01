@@ -31,6 +31,9 @@ const out = process.argv[2] || 'docs/screenshots';
   const shot = async (n) => { await p.waitForTimeout(2500); await p.screenshot({ path: `${out}/${n}.png` }); console.log('ok', n); };
   const click = async (txt, opts={}) => { await p.getByRole('button', { name: txt, exact: true, ...opts }).first().click(); };
   await shot('library');
+  // Полный вид игры по двойному щелчку (0.7.0) / Full game view on double click (0.7.0).
+  await p.getByText('Chrono Trigger', { exact: true }).first().dblclick();
+  await shot('game-detail-en'); await p.keyboard.press('Escape'); await p.waitForTimeout(800);
   await click('List'); await shot('compact');
   await click('Editor'); await shot('editor');
   await click('Tiles');
@@ -47,7 +50,9 @@ const out = process.argv[2] || 'docs/screenshots';
   // Окна новых функций / Dialogs of newer features (0.6.0).
   const esc = async () => { await p.keyboard.press('Escape'); await p.waitForTimeout(600); };
   await click(/^Library/, {exact:false}); await p.waitForTimeout(800);
-  await p.getByRole('button', { name: /^Settings$/ }).first().click(); await shot('settings'); await esc();
+  await p.getByRole('button', { name: /^Settings$/ }).first().click(); await shot('settings');
+  // Вкладка «Хранение» с режимом «Единая папка» (0.7.0) / Storage tab with the single-folder mode (0.7.0).
+  await p.getByRole('dialog').getByRole('button', { name: /^Storage$/ }).first().click().catch(() => {}); await shot('settings-storage-en'); await esc();
   await p.getByRole('button', { name: /^Media/ }).first().click(); await shot('library-media'); await esc();
   await p.getByRole('button', { name: /^Groups/ }).first().click(); await shot('library-groups'); await esc();
   // Предложения ручных коллекций и серий / Manual collection and series suggestions.
@@ -65,6 +70,8 @@ const out = process.argv[2] || 'docs/screenshots';
   const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.getByRole('button', { name: /Open DB/ }).click()]);
   await fc.setFiles(dbPath); await p.waitForTimeout(2500);
   await click(/^Tools/, {exact:false}); await p.waitForTimeout(800);
-  await p.locator('[data-tool="scraper"]').first().click(); await shot('scope-scraper'); await esc();
+  // С 0.7.0 инструменты открываются карточкой в окне / Since 0.7.0 tools open from a card in a window.
+  await p.locator('[data-hub-tool="scraper"]').first().click(); await p.waitForTimeout(800);
+  await p.locator('[role="dialog"] [data-tool="scraper"]').first().click(); await shot('scope-scraper'); await esc();
   await b.close();
 })().catch(e => { console.error(e.message); process.exit(1); });
