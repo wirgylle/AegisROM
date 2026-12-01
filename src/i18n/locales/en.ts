@@ -1200,6 +1200,7 @@ export const EN = {
   'builds.conv.copyingTrack': '[{i}/{total}] Copying track {ti}/{tn}: {file} ({pct}%)',
   'builds.conv.copyingBundle': '[{i}/{total}] Copying set {file} ({pct}%)',
   'builds.conv.copyingOrig': '[{i}/{total}] Copying: {file} ({pct}%)',
+  'builds.conv.preparedCopy': 'Prepared copy used, no conversion: {name}',
   'builds.conv.errMissingDataBin': 'No data image (.bin/.img/.mdf) found alongside "{file}" ({size} B)! Blocked empty descriptor copy.',
   'builds.conv.errFileTooSmall': 'File "{file}" ({size} B) is too small for disc image.',
   'builds.conv.sectorToIsoProg': '[{i}/{total}] Sector conversion {file} ➔ .iso ({pct}%)',

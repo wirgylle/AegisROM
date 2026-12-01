@@ -1202,6 +1202,7 @@ export const SR: TranslationDict = {
   'builds.conv.copyingTrack': '[{i}/{total}] Kopiranje staze {ti}/{tn}: {file} ({pct}%)',
   'builds.conv.copyingBundle': '[{i}/{total}] Kopiranje kompleta {file} ({pct}%)',
   'builds.conv.copyingOrig': '[{i}/{total}] Kopiranje: {file} ({pct}%)',
+  'builds.conv.preparedCopy': 'Korišćena pripremljena kopija, bez konverzije: {name}',
   'builds.conv.errMissingDataBin': 'Nema fajla podataka (.bin/.img/.mdf) pored "{file}" ({size} B)! Prazan opisnik blokiran.',
   'builds.conv.errFileTooSmall': 'Fajl "{file}" ({size} B) je premali za sliku diska.',
   'builds.conv.sectorToIsoProg': '[{i}/{total}] Sektorska konverzija {file} ➔ .iso ({pct}%)',

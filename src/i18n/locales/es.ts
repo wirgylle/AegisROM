@@ -1202,6 +1202,7 @@ export const ES: TranslationDict = {
   'builds.conv.copyingTrack': '[{i}/{total}] Copiando pista {ti}/{tn}: {file} ({pct}%)',
   'builds.conv.copyingBundle': '[{i}/{total}] Copiando conjunto {file} ({pct}%)',
   'builds.conv.copyingOrig': '[{i}/{total}] Copiando: {file} ({pct}%)',
+  'builds.conv.preparedCopy': 'Copia preparada usada, sin conversión: {name}',
   'builds.conv.errMissingDataBin': 'No se halló imagen de datos (.bin/.img/.mdf) junto a «{file}» ({size} B).',
   'builds.conv.errFileTooSmall': 'El archivo «{file}» ({size} B) es demasiado pequeño para imagen de disco.',
   'builds.conv.sectorToIsoProg': '[{i}/{total}] Conversión de sectores {file} ➔ .iso ({pct}%)',

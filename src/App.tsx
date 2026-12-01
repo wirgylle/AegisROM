@@ -130,7 +130,7 @@ import {
   MEDIA_CONTAINER_DIRS,
   renameRomMediaInContainers,
 } from './utils/skraperMedia';
-import { isNonCoverMediaFile, listGameMediaInDir } from './utils/gameMediaKinds';
+import { isNonCoverMediaFile, listGameMediaInDir, type GameMediaKind } from './utils/gameMediaKinds';
 import type { GameMediaItem } from './components/GameMediaGallery';
 import {
   findGamelistEntry,
@@ -238,7 +238,29 @@ import {
 import { computeRomCrc } from './utils/patchRunner';
 import { isPatchFileName, readPatchInfo } from './utils/romPatcher';
 import { runRomCheck, type ChdVerifyAnswer, type NamedBlob, type RomCheckAction, type RomCheckReport, type RomCheckTarget } from './utils/romCheck';
-import { nativePathOf, isNativeFsEnabled } from './utils/nativeFs';
+import { nativePathOf, nativeReadUrl, isNativeFsEnabled } from './utils/nativeFs';
+import {
+  COPIES_DIR,
+  companionNewName,
+  extOf,
+  listPreparedCopies,
+  mediaTargetFor,
+  removePreparedCopy,
+  removeRelFile,
+  renamePreparedCopies,
+  renameRomInDir,
+  sanitizeFileStem,
+  stemOf,
+  writeMediaFile,
+  type PreparedCopy,
+  type RomActionResult,
+  type RomActionsApi,
+  type RomMediaAddResult,
+  type RomMediaFile,
+  type RomRowActionResult,
+} from './utils/romActions';
+import { describeFormatConversion } from './utils/buildsAndConverterEngine';
+import { makeCartridgeCopy } from './utils/romCopyTargets';
 import { filesToDelete, planFixes, runFix, type FixOutcome } from './utils/romCheckActions';
 import { locateRomFile, nativeDirPath, type LocatedRom } from './utils/romLocate';
 import { BIOS_HANDLE_KEY, loadBiosScanCache } from './utils/biosScan';
@@ -9669,6 +9691,435 @@ export function App() {
     }
   };
 
+  // ---------- Действия над одним ромом (полный вид игры) / Single-ROM actions (full game view) ----------
+  // Ром сеанса или, без скана, найденный по записи базы (только эта запись, сеанс не меняется).
+  // The session ROM or, without a scan, the one found by the database record (only this record; the session is untouched).
+  const resolveRomForRow = async (row: UnifiedGameRow): Promise<{ rom: ScannedRomFile; inSession: boolean } | null> => {
+    const session = romsRef.current.find((r) => r.id === row.id);
+    if (session && (session.fileObj || session.discs?.length)) return { rom: session, inSession: true };
+    const root = await resolveLibraryRootWithPermission();
+    if (!root) return null;
+    try {
+      const { roms: found } = await hydrateRomsFromDbRows(root, [row]);
+      const rom = found.find((r) => r.id === row.id) || found[0];
+      return rom ? { rom, inSession: false } : null;
+    } finally {
+      setCurrentActionText('');
+      setProgressPct(100);
+    }
+  };
+
+  // Файлы рома по дискам (у многодисковой игры — каждый диск). / The ROM's files per disc (each disc for multi-disc).
+  const romUnits = (r: ScannedRomFile): ScannedRomFile[] =>
+    r.isMultiDisc && r.discs && r.discs.length > 1 ? r.discs : [r];
+
+  const replaceSessionRom = (id: string, next: ScannedRomFile | null) => {
+    if (!romsRef.current.some((r) => r.id === id)) return;
+    const updated = next
+      ? romsRef.current.map((r) => (r.id === id ? next : r))
+      : romsRef.current.filter((r) => r.id !== id);
+    romsRef.current = updated;
+    setRoms(updated);
+  };
+
+  const handleRomRenameFile = async (row: UnifiedGameRow, rawStem: string): Promise<RomRowActionResult> => {
+    if (isAnyProcessRunning) return { ok: false, code: 'busy' };
+    const newStem = sanitizeFileStem(rawStem);
+    if (!newStem) return { ok: false, code: 'renameEmpty' };
+    const found = await resolveRomForRow(row);
+    if (!found) return { ok: false, code: 'noFile' };
+    const r = found.rom;
+    if (r.isMultiDisc && r.discs && r.discs.length > 1) return { ok: false, code: 'renameMulti' };
+    const dir = r.parentHandle;
+    if (!dir || !r.fileName) return { ok: false, code: 'noFolder' };
+    const oldStem = stemOf(r.fileName);
+    const companions = (r.companionFiles || []).map((f) => f.name);
+    setIsOrganizing(true);
+    try {
+      const res = await renameRomInDir(dir, r.fileName, companions, newStem);
+      if (!res.ok || !res.newName) return res;
+      const newName = res.newName;
+      await renameMediaAndSavesForRom(dir, dir, oldStem, newStem);
+      await renamePreparedCopies(dir, oldStem, newStem);
+      let fileObj = r.fileObj;
+      try {
+        fileObj = await (await dir.getFileHandle(newName)).getFile();
+      } catch {}
+      const companionFiles: File[] = [];
+      for (const c of companions) {
+        try {
+          companionFiles.push(await (await dir.getFileHandle(companionNewName(c, oldStem, newStem))).getFile());
+        } catch {}
+      }
+      let cueText = r.cueText;
+      if (extOf(newName) === '.cue' && fileObj) {
+        try {
+          cueText = await fileObj.text();
+        } catch {}
+      }
+      const cut = Math.max(r.relativePath.lastIndexOf('/'), r.relativePath.lastIndexOf('\\'));
+      const relativePath = (cut >= 0 ? r.relativePath.slice(0, cut + 1) : '') + newName;
+      replaceSessionRom(r.id, {
+        ...r,
+        fileName: newName,
+        canonicalName: newName,
+        relativePath,
+        fileObj,
+        companionFiles: companions.length ? companionFiles : r.companionFiles,
+        cueText,
+      });
+      addLog(`✏ ${r.fileName} → ${newName}`);
+      return { ...res, rowPatch: { oldFile: newName, cleanFile: newName, relativePath } };
+    } catch (e: any) {
+      return { ok: false, code: 'error', params: { msg: String(e?.message || e) } };
+    } finally {
+      setIsOrganizing(false);
+    }
+  };
+
+  // Перенос в выбранную папку: ром, дорожки, медиа, сохранения и готовые копии.
+  // Move into a chosen folder: the ROM, its tracks, media, saves and prepared copies.
+  const handleRomMove = async (row: UnifiedGameRow): Promise<RomRowActionResult> => {
+    if (isAnyProcessRunning) return { ok: false, code: 'busy' };
+    const win = window as any;
+    if (typeof win.showDirectoryPicker !== 'function') return { ok: false, code: 'noPicker' };
+    let dest: any;
+    try {
+      dest = await win.showDirectoryPicker({ mode: 'readwrite' });
+    } catch {
+      return { ok: false, code: 'cancelled' };
+    }
+    const found = await resolveRomForRow(row);
+    if (!found) return { ok: false, code: 'noFile' };
+    const r = found.rom;
+    setIsOrganizing(true);
+    try {
+      let next: ScannedRomFile;
+      if (r.isMultiDisc && r.discs && r.discs.length > 1) {
+        next = await writeMultiDiscSetToConsoleDir(r, dest, dest.name, true, false);
+      } else {
+        if (!r.fileObj || !r.parentHandle) return { ok: false, code: 'noFile' };
+        if (await isSameDirHandle(r.parentHandle, dest)) return { ok: false, code: 'moveSame' };
+        const stem = stemOf(r.fileName);
+        await writeRomWithCompanionsToDir(r, dest, r.fileName, true);
+        await renameMediaAndSavesForRom(r.parentHandle, dest, stem, stem);
+        for (const c of await listPreparedCopies(r.parentHandle, [stem])) {
+          try {
+            const src = await r.parentHandle.getDirectoryHandle(COPIES_DIR);
+            const f: File = await (await src.getFileHandle(c.name)).getFile();
+            await streamWriteFileToDir(f, await dest.getDirectoryHandle(COPIES_DIR, { create: true }), c.name);
+            await src.removeEntry(c.name);
+          } catch {}
+        }
+        let fileObj = r.fileObj;
+        try {
+          fileObj = await (await dest.getFileHandle(r.fileName)).getFile();
+        } catch {}
+        next = {
+          ...r,
+          fileObj,
+          sourceSubfolder: dest.name,
+          relativePath: `${dest.name}/${r.fileName}`,
+          parentHandle: dest,
+          targetDirHandle: dest,
+        };
+      }
+      replaceSessionRom(r.id, next);
+      addLog(tf('app.mass.moveDone', { folder: dest.name, count: 1 }));
+      return {
+        ok: true,
+        code: 'moved',
+        params: { folder: dest.name },
+        rowPatch: { relativePath: next.relativePath, oldFile: next.fileName || r.fileName },
+      };
+    } catch (e: any) {
+      return { ok: false, code: 'error', params: { msg: String(e?.message || e) } };
+    } finally {
+      setIsOrganizing(false);
+    }
+  };
+
+  // Удаление с диска: в своём окне — в корзину, иначе через папку. Затем ром уходит из базы.
+  // Delete from disk: to the Recycle Bin in the own window, otherwise through the folder. Then the ROM leaves the database.
+  const handleRomDelete = async (row: UnifiedGameRow): Promise<RomRowActionResult> => {
+    if (isAnyProcessRunning) return { ok: false, code: 'busy' };
+    const found = await resolveRomForRow(row);
+    if (!found) return { ok: false, code: 'noFile' };
+    const r = found.rom;
+    const toTarget = (x: ScannedRomFile): RomCheckTarget => ({
+      id: x.id,
+      title: x.cleanTitle || x.fileName,
+      console: String(x.consoleCode || '').toLowerCase(),
+      relativePath: x.relativePath,
+      file: (x.fileObj as unknown as NamedBlob) || null,
+      companions: x.companionFiles as unknown as NamedBlob[] | undefined,
+      cueText: x.cueText,
+      parentHandle: x.parentHandle,
+      discs: x.isMultiDisc && x.discs && x.discs.length > 1 ? x.discs.map(toTarget) : undefined,
+    });
+    const files = await filesToDelete(toTarget(r));
+    if (files.length === 0) return { ok: false, code: 'noFile' };
+    setIsOrganizing(true);
+    try {
+      const paths = files.map((f) => (f.file ? nativePathOf(f.file) : null));
+      let done = false;
+      let trash = false;
+      if (paths.every(Boolean)) {
+        try {
+          const resp = await fetch('/api/native/romcheck/trash', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ paths }),
+          });
+          done = resp.ok;
+          trash = resp.ok;
+        } catch {}
+      }
+      if (!done) {
+        for (const f of files) {
+          if (!f.dir) continue;
+          try {
+            await f.dir.removeEntry(f.name);
+          } catch (e: any) {
+            if (e?.name !== 'NotFoundError') throw e;
+          }
+        }
+        done = true;
+      }
+      replaceSessionRom(r.id, null);
+      addLog(`🗑 ${r.cleanTitle || r.fileName}: ${files.length}`);
+      return { ok: true, code: trash ? 'deletedTrash' : 'deleted', params: { n: files.length }, removed: true };
+    } catch (e: any) {
+      return { ok: false, code: 'error', params: { msg: String(e?.message || e) } };
+    } finally {
+      setIsOrganizing(false);
+    }
+  };
+
+  const handleRomReveal = async (row: UnifiedGameRow): Promise<RomActionResult> => {
+    const found = await resolveRomForRow(row);
+    const unit = found ? romUnits(found.rom)[0] : null;
+    const path = unit?.fileObj ? nativePathOf(unit.fileObj) : null;
+    if (!path) return { ok: false, code: 'revealNoPath' };
+    try {
+      const resp = await fetch('/api/native/romcheck/reveal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path }),
+      });
+      return resp.ok ? { ok: true, code: 'revealed' } : { ok: false, code: 'revealNoPath' };
+    } catch {
+      return { ok: false, code: 'revealNoPath' };
+    }
+  };
+
+  // Готовые копии: без поиска файла рома, только папка по записи базы. / Prepared copies: no ROM lookup, just the folder by the record.
+  const handleRomListCopies = async (row: UnifiedGameRow): Promise<PreparedCopy[] | null> => {
+    const session = romsRef.current.find((r) => r.id === row.id);
+    const places: Array<{ dir: any; stems: string[] }> = [];
+    if (session) {
+      for (const u of romUnits(session)) if (u.parentHandle && u.fileName) places.push({ dir: u.parentHandle, stems: [stemOf(u.fileName)] });
+    } else {
+      const loc = await resolveRowMediaDir(row).catch(() => null);
+      if (!loc) return null;
+      const multi = Boolean(row.discs && row.discs.length > 1);
+      if (multi) {
+        const parts = String(row.relativePath || '').split(/[\\/]/).filter(Boolean);
+        const stems = (row.discs || []).map((d) => stemOf(d.oldFile || '')).filter(Boolean);
+        try {
+          places.push({ dir: await loc.dir.getDirectoryHandle(parts[parts.length - 2]), stems });
+        } catch {
+          places.push({ dir: loc.dir, stems });
+        }
+      } else {
+        const fileStem = stemOf(String(row.relativePath || row.oldFile || '').split(/[\\/]/).pop() || '');
+        places.push({ dir: loc.dir, stems: Array.from(new Set([fileStem, ...loc.stems].filter(Boolean))) });
+      }
+    }
+    const out: PreparedCopy[] = [];
+    for (const p of places) out.push(...(await listPreparedCopies(p.dir, p.stems)));
+    return out;
+  };
+
+  const handleRomDeleteCopy = async (row: UnifiedGameRow, name: string): Promise<RomActionResult> => {
+    const found = await resolveRomForRow(row);
+    if (!found) return { ok: false, code: 'noFile' };
+    for (const u of romUnits(found.rom)) {
+      if (u.parentHandle && (await removePreparedCopy(u.parentHandle, name))) {
+        addLog(`🗑 ${COPIES_DIR}/${name}`);
+        return { ok: true, code: 'copyDeleted', params: { name } };
+      }
+    }
+    return { ok: false, code: 'noFile' };
+  };
+
+  // Копия рома в формате устройства: chdman (CD → .chd) или встроенная правка картриджа.
+  // A device-format copy of the ROM: chdman (CD → .chd) or the built-in cartridge fix.
+  const handleRomCreateCopy = async (row: UnifiedGameRow, targetExt: string): Promise<RomActionResult> => {
+    if (isAnyProcessRunning) return { ok: false, code: 'busy' };
+    const ext = targetExt.toLowerCase();
+    if (ext === '.chd') {
+      if (!isNativeDesktopHost) return { ok: false, code: 'copyNeedsApp' };
+      try {
+        const st = await (await fetch('/api/native/converter/status', { cache: 'no-store' })).json();
+        if (!st?.chdmanAvailable) return { ok: false, code: 'copyNoChdman' };
+      } catch {
+        return { ok: false, code: 'copyNeedsApp' };
+      }
+    }
+    const found = await resolveRomForRow(row);
+    if (!found) return { ok: false, code: 'noFile' };
+    const r = found.rom;
+    const units = romUnits(r);
+    setIsOrganizing(true);
+    setProgressPct(2);
+    try {
+      let made = 0;
+      let bytes = 0;
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        const file = u.fileObj;
+        const dir = u.parentHandle;
+        if (!file || !dir) continue;
+        const stem = stemOf(file.name);
+        setCurrentActionText(`${stem}${ext} (${i + 1}/${units.length})`);
+        setProgressPct(Math.round(((i + 0.5) / units.length) * 100));
+        if (ext === '.chd') {
+          const copiesDir = await dir.getDirectoryHandle(COPIES_DIR, { create: true });
+          const form = new FormData();
+          form.append('targetExt', '.chd');
+          form.append('baseName', stem);
+          form.append('console', String(r.consoleCode || '').toLowerCase());
+          form.append('entryFile', file, file.name);
+          for (const cf of u.companionFiles || []) form.append('companionFiles', cf, cf.name);
+          // Своё окно: Go кладёт CHD сразу в папку копий. / Own window: Go puts the CHD straight into the copies folder.
+          const diskOut = copiesDir?.__aegisNativeFs && typeof copiesDir.path === 'string' ? copiesDir.path : '';
+          if (diskOut) form.append('outDir', diskOut);
+          const resp = await fetch('/api/native/converter/chd', { method: 'POST', body: form });
+          if (!resp.ok) {
+            const txt = (await resp.text().catch(() => '')).slice(0, 400);
+            return { ok: false, code: 'error', params: { msg: txt || String(resp.status) } };
+          }
+          const notes = resp.headers.get('X-Converter-Notes');
+          if (notes) {
+            try {
+              addLog(`${stem}: ${decodeURIComponent(notes)}`);
+            } catch {}
+          }
+          if (resp.headers.get('X-Output-Mode') === 'disk') {
+            await resp.json().catch(() => null);
+          } else {
+            const blob = await resp.blob();
+            const fh = await copiesDir.getFileHandle(`${stem}.chd`, { create: true });
+            const w = await fh.createWritable();
+            await blob.stream().pipeTo(w);
+          }
+          try {
+            bytes += (await (await copiesDir.getFileHandle(`${stem}.chd`)).getFile()).size || 0;
+          } catch {}
+          made++;
+        } else {
+          const rule = describeFormatConversion(r.consoleCode.toUpperCase(), extOf(file.name), ext);
+          if (!(rule.conversionKind === 'builtin_binary' && rule.actionType === 'cart_header_fix')) {
+            return { ok: false, code: 'copyAtBuild' };
+          }
+          bytes += await makeCartridgeCopy(dir, file, ext);
+          made++;
+        }
+      }
+      if (made === 0) return { ok: false, code: 'noFile' };
+      const mb = (bytes / (1024 * 1024)).toFixed(1);
+      addLog(`📦 ${r.cleanTitle || r.fileName}: ${COPIES_DIR}/*${ext} × ${made} (${mb} MB)`);
+      return { ok: true, code: 'copyMade', params: { ext, n: made, mb } };
+    } catch (e: any) {
+      return { ok: false, code: 'error', params: { msg: String(e?.message || e) } };
+    } finally {
+      setIsOrganizing(false);
+      setCurrentActionText('');
+      setProgressPct(100);
+    }
+  };
+
+  // Медиа рома: папка рома и, при отдельной папке медиа, она тоже. / The ROM's media: its folder and the separate media home, if any.
+  const romMediaBases = async (row: UnifiedGameRow): Promise<{ bases: any[]; stems: string[] } | null> => {
+    const loc = await resolveRowMediaDir(row).catch(() => null);
+    if (!loc) return null;
+    const bases = [loc.dir];
+    try {
+      const home = await mediaHomeFor(loc.dir);
+      if (home && home !== loc.dir) bases.push(home);
+    } catch {}
+    return { bases, stems: Array.from(new Set([...loc.stems, row.title].filter(Boolean))) };
+  };
+
+  const romMediaUrlsRef = useRef<string[]>([]);
+  const handleRomListMedia = async (row: UnifiedGameRow): Promise<RomMediaFile[] | null> => {
+    for (const u of romMediaUrlsRef.current) URL.revokeObjectURL(u);
+    romMediaUrlsRef.current = [];
+    const loc = await romMediaBases(row);
+    if (!loc) return null;
+    const out: RomMediaFile[] = [];
+    for (let b = 0; b < loc.bases.length; b++) {
+      const items = await listGameMediaInDir<any>(loc.bases[b], loc.stems);
+      for (const it of items) {
+        let url = '';
+        if (it.file instanceof Blob) {
+          url = URL.createObjectURL(it.file);
+          romMediaUrlsRef.current.push(url);
+        } else {
+          const p = nativePathOf(it.file);
+          if (p) url = nativeReadUrl(p);
+        }
+        out.push({ key: `${b}:${it.rel}`, kind: it.kind, name: it.name, rel: it.rel, size: Number(it.file?.size || 0), url });
+      }
+    }
+    return out;
+  };
+
+  const handleRomDeleteMedia = async (row: UnifiedGameRow, key: string): Promise<RomActionResult> => {
+    const loc = await romMediaBases(row);
+    const i = key.indexOf(':');
+    const base = loc?.bases[Number(key.slice(0, i))];
+    const rel = key.slice(i + 1);
+    if (!base || !(await removeRelFile(base, rel))) return { ok: false, code: 'noFile' };
+    addLog(`🗑 ${rel}`);
+    return { ok: true, code: 'mediaDeleted', params: { name: rel } };
+  };
+
+  const handleRomAddMedia = async (row: UnifiedGameRow, kind: GameMediaKind, file: File): Promise<RomMediaAddResult> => {
+    const loc = await resolveRowMediaDir(row).catch(() => null);
+    if (!loc) return { ok: false, code: 'noFolder' };
+    const stem = loc.stems[0] || stemOf(row.oldFile || row.title);
+    const target = mediaTargetFor(kind, stem, file.name);
+    try {
+      const home = await mediaHomeFor(loc.dir, { create: true });
+      await writeMediaFile(home, target, file);
+      addLog(`🖼 ${target.dir}/${target.name}`);
+      return {
+        ok: true,
+        code: 'mediaAdded',
+        params: { name: `${target.dir}/${target.name}` },
+        field: target.field,
+        path: `./${target.dir}/${target.name}`,
+      };
+    } catch (e: any) {
+      return { ok: false, code: 'error', params: { msg: String(e?.message || e) } };
+    }
+  };
+
+  const romActionsApi: RomActionsApi = {
+    renameFile: handleRomRenameFile,
+    move: handleRomMove,
+    remove: handleRomDelete,
+    reveal: handleRomReveal,
+    listCopies: handleRomListCopies,
+    createCopy: handleRomCreateCopy,
+    deleteCopy: handleRomDeleteCopy,
+    listMedia: handleRomListMedia,
+    deleteMedia: handleRomDeleteMedia,
+    addMedia: handleRomAddMedia,
+  };
+
   const handleMassSplitRoms = async (
     splitMode: 'by_console' | 'alphabetical' | 'disc_vs_cartridge' | 'multidisc_subfolders'
   ) => {
@@ -10502,6 +10953,7 @@ export function App() {
         onChangeSdFirmwareId={(fw) => setSdFirmwareId(fw as any)}
         onMassDeleteRoms={(ids: string[]) => void runWithSessionRoms('handleMassDeleteRoms', ids)}
         onMassMoveRoms={(ids: string[]) => void runWithSessionRoms('handleMassMoveRoms', ids)}
+        romActions={romActionsApi}
         onEditorWriteGamelist={(ids) => void runWithSessionRoms('handleEditorWriteGamelist', ids)}
         onEditorScrapeMedia={(ids) => void runWithSessionRoms('handleEditorScrapeMedia', ids)}
         onMassSplitRoms={(mode) => void runWithSessionRoms('handleMassSplitRoms', mode)}

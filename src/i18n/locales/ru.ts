@@ -1202,6 +1202,7 @@ export const RU: TranslationDict = {
   'builds.conv.copyingTrack': '[{i}/{total}] Копирование трека {ti}/{tn}: {file} ({pct}%)',
   'builds.conv.copyingBundle': '[{i}/{total}] Копирование комплекта {file} ({pct}%)',
   'builds.conv.copyingOrig': '[{i}/{total}] Копирование: {file} ({pct}%)',
+  'builds.conv.preparedCopy': 'Взята готовая копия, без конвертации: {name}',
   'builds.conv.errMissingDataBin': 'В папке с «{file}» ({size} Б) не найден файл данных (.bin/.img/.mdf)! Проверено, чтобы не записать пустой дескриптор.',
   'builds.conv.errFileTooSmall': 'Файл «{file}» ({size} Б) слишком мал для образа диска.',
   'builds.conv.sectorToIsoProg': '[{i}/{total}] Секторная конвертация {file} ➔ .iso ({pct}%)',

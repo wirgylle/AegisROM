@@ -1202,6 +1202,7 @@ export const FR: TranslationDict = {
   'builds.conv.copyingTrack': '[{i}/{total}] Copie piste {ti}/{tn} : {file} ({pct}%)',
   'builds.conv.copyingBundle': '[{i}/{total}] Copie ensemble {file} ({pct}%)',
   'builds.conv.copyingOrig': '[{i}/{total}] Copie : {file} ({pct}%)',
+  'builds.conv.preparedCopy': 'Copie préparée utilisée, sans conversion : {name}',
   'builds.conv.errMissingDataBin': 'Aucune image de données (.bin/.img/.mdf) près de « {file} » ({size} o) ! Copie vide bloquée.',
   'builds.conv.errFileTooSmall': 'Le fichier « {file} » ({size} o) est trop petit pour une image disque.',
   'builds.conv.sectorToIsoProg': '[{i}/{total}] Conversion secteurs {file} ➔ .iso ({pct}%)',

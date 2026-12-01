@@ -1202,6 +1202,7 @@ export const ZH: TranslationDict = {
   'builds.conv.copyingTrack': '[{i}/{total}] 复制音轨 {ti}/{tn}: {file} ({pct}%)',
   'builds.conv.copyingBundle': '[{i}/{total}] 复制镜像套件 {file} ({pct}%)',
   'builds.conv.copyingOrig': '[{i}/{total}] 正在复制: {file} ({pct}%)',
+  'builds.conv.preparedCopy': '使用已准备的副本，无需转换: {name}',
   'builds.conv.errMissingDataBin': '在“{file}”（{size} B）旁未找到数据镜像（.bin/.img/.mdf），已阻止空文件写入。',
   'builds.conv.errFileTooSmall': '文件“{file}”（{size} B）过小，无法作为光盘镜像处理。',
   'builds.conv.sectorToIsoProg': '[{i}/{total}] 扇区转换 {file} ➔ .iso ({pct}%)',

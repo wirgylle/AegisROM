@@ -30,6 +30,7 @@ import {
   OctagonX,
 } from 'lucide-react';
 import { BuildBiosStrip } from './BuildBiosStrip';
+import { findPreparedCopy } from '../utils/romActions';
 import { BuildContentsModal } from './BuildContentsModal';
 import { copyBiosIntoBuild, loadBuildCopyBiosPref, saveBuildCopyBiosPref } from '../utils/biosScan';
 import { UnifiedGameRow } from './FigmaConceptStudio';
@@ -1503,7 +1504,9 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
           srcFile: File,
           companionTracks: File[],
           cueText: string | undefined,
-          unitSourceExt: string
+          unitSourceExt: string,
+          // Папка исходного рома: там может лежать готовая копия (.aegis-copies). / The source ROM folder: a prepared copy may be there.
+          srcDir?: any
         ): Promise<{ writtenRelPath: string; entryFileName: string; resultStatus: string }> => {
           const writeBytesToDest = async (fileName: string, data: BufferSource | string) => {
             const fh = await destDirHandle.getFileHandle(fileName, { create: true });
@@ -1612,6 +1615,28 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
             item.targetExt === '.bin+.cue'
               ? `${stemWithRegion}.cue`
               : `${stemWithRegion}${item.targetExt}`;
+
+          // 0. Готовая копия из полного вида игры: копируем её вместо конвертации.
+          // 0. A prepared copy made in the full game view: copy it instead of converting.
+          if (item.rule.conversionKind !== 'copy' && item.targetExt !== '.bin+.cue' && srcDir) {
+            const prepared = await findPreparedCopy(srcDir, srcFile.name, item.targetExt);
+            if (prepared) {
+              const outcome = await copyFileToDir(prepared, destDirHandle, singleOutName, {
+                ...copyOpts,
+                onProgress: (p) =>
+                  progressText(
+                    tf('builds.conv.copyingOrig', { i: idx + 1, total: totalItems, file: singleOutName, pct: p })
+                  ),
+              });
+              countCopy([outcome]);
+              onAddLog?.(tf('builds.conv.preparedCopy', { name: singleOutName }));
+              return {
+                writtenRelPath: `${destFolderRelPath}/${singleOutName}`,
+                entryFileName: singleOutName,
+                resultStatus: 'prepared_copy',
+              };
+            }
+          }
 
           // 1. REAL .bin+.cue / .img+.cue / .ccd+.img / .mdf+.mds / .gdi -> .iso
           if (item.rule.actionType === 'optical_bin_cue_to_iso') {
@@ -1938,7 +1963,8 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
                     discFile,
                     disc.companionFiles || [],
                     disc.cueText,
-                    disc.sourceExt || item.sourceExt
+                    disc.sourceExt || item.sourceExt,
+                    disc.parentHandle || item.game.parentHandle
                   );
                 const res = await guarded(runDisc, (discFile.size || 0) / (1024 * 1024));
                 m3uEntries.push(res.entryFileName);
@@ -1992,7 +2018,8 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
                 fileObj,
                 item.game.companionFiles || [],
                 item.game.cueText,
-                item.sourceExt
+                item.sourceExt,
+                item.game.parentHandle
               );
             const res = await guarded(runRom, item.game.sizeMB || (fileObj.size || 0) / (1024 * 1024));
             writtenRelativePath = res.writtenRelPath;

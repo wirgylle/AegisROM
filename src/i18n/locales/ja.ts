@@ -1202,6 +1202,7 @@ export const JA: TranslationDict = {
   'builds.conv.copyingTrack': '[{i}/{total}] トラック {ti}/{tn} をコピー中: {file} ({pct}%)',
   'builds.conv.copyingBundle': '[{i}/{total}] セット {file} をコピー中 ({pct}%)',
   'builds.conv.copyingOrig': '[{i}/{total}] コピー中: {file} ({pct}%)',
+  'builds.conv.preparedCopy': '準備済みのコピーを使用（変換なし）: {name}',
   'builds.conv.errMissingDataBin': '「{file}」（{size} B）の隣にデータ本体（.bin/.img/.mdf）が見つかりません。空コピーを防止しました。',
   'builds.conv.errFileTooSmall': 'ファイル「{file}」（{size} B）はディスクイメージとして小さすぎます。',
   'builds.conv.sectorToIsoProg': '[{i}/{total}] セクタ変換 {file} ➔ .iso ({pct}%)',
