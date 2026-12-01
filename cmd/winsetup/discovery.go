@@ -13,9 +13,9 @@ import (
 	"strings"
 )
 
-// AppVersion: базовая версия из package.json; dev-сборки CI подменяют её через -ldflags -X (0.7.1+коммит).
-// AppVersion: base version from package.json; CI dev builds override it via -ldflags -X (0.7.1+commit).
-var AppVersion = "0.7.1"
+// AppVersion: базовая версия из package.json; dev-сборки CI подменяют её через -ldflags -X (0.7.2-dev+коммит).
+// AppVersion: base version from package.json; CI dev builds override it via -ldflags -X (0.7.2-dev+commit).
+var AppVersion = "0.7.2-dev"
 
 type FoundInstallation struct {
 	Dir              string `json:"dir"`
