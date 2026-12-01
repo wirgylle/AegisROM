@@ -172,6 +172,7 @@ import {
   collapseMultiDiscUnifiedRows,
 } from '../utils/multiDiscEngine';
 import { WorkbenchContextPanel, type HoveredTool } from './WorkbenchContextPanel';
+import { HUB_MODE_ICONS, ToolGroups, ToolWindow, ToolsModeTabs, hubGroups, hubTool, hubToolCount, type HubMode, type HubModeId } from './ToolsHub';
 import { QuickTestModal, type QuickTestRequest } from './QuickTestModal';
 import { DonateModal } from './DonateModal';
 import { RomSavesPanel } from './RomSavesPanel';
@@ -862,9 +863,13 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     () => loadAppSettings().startSection
   );
   const [toolsMode, setToolsMode] = useState<'library' | 'sd_folder' | 'combine'>('library');
+  // Открытый инструмент (окно по центру). / The open tool (centered window).
+  const [openTool, setOpenTool] = useState<string | null>(null);
+  const closeTool = useCallback(() => setOpenTool(null), []);
   useEffect(() => {
     if (!navigateRequest) return;
     setPreviewTab(navigateRequest.target.tab);
+    setOpenTool(null);
     if (navigateRequest.target.toolsMode) setToolsMode(navigateRequest.target.toolsMode);
   }, [navigateRequest?.nonce]);
   const [renameOnSortRules, setRenameOnSortRules] = useState<boolean>(() => loadAppSettings().renameOnSort);
@@ -2297,12 +2302,24 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   useEffect(() => {
     setHoveredTool(null);
   }, [previewTab, toolsMode]);
+  const hubGroupsNow = useMemo(() => hubGroups(t, toolsMode), [t, toolsMode]);
+  const hubModes = useMemo<HubMode<HubModeId>[]>(
+    () =>
+      (['library', 'sd_folder', 'combine'] as HubModeId[]).map((id) => ({
+        id,
+        label: t(id === 'library' ? 'tools.tab.library' : id === 'sd_folder' ? 'tools.tab.sdFolder' : 'tools.tab.combine'),
+        desc: t(id === 'library' ? 'hub.mode.library.desc' : id === 'sd_folder' ? 'hub.mode.sd.desc' : 'hub.mode.combine.desc'),
+        icon: HUB_MODE_ICONS[id],
+        count: hubToolCount(t, id),
+      })),
+    [t]
+  );
   const handleToolHover = (e: React.SyntheticEvent) => {
     const el = (e.target as HTMLElement).closest?.('[data-tool]') as HTMLElement | null;
     if (!el) return;
     const id = el.dataset.tool || '';
     if (hoveredTool?.id === id) return;
-    const label = (el.textContent || el.getAttribute('title') || '').trim();
+    const label = (el.dataset.toolLabel || el.textContent || el.getAttribute('title') || '').trim();
     setHoveredTool({ id, label });
   };
   const contextStats = React.useMemo(() => {
@@ -2954,48 +2971,31 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           {/* ============================================================ */}
           {previewTab === 'tools' && (
             <div className="space-y-4" onMouseOver={handleToolHover} onFocus={handleToolHover}>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-                <div>
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                    {t('tools.title')}
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    {t('tools.subtitle')}
-                  </p>
+              <div className="space-y-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+                <div className="flex flex-wrap items-end justify-between gap-2">
+                  <div>
+                    <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100">{t('tools.title')}</h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{t('tools.subtitle')}</p>
+                  </div>
+                  {canUndo && onUndo && (
+                    <button data-tool="undo"
+                      type="button"
+                      onClick={onUndo}
+                      className="py-1.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Undo2 className="w-3.5 h-3.5" />
+                      <span>{t('hub.undo')}</span>
+                    </button>
+                  )}
                 </div>
-
-                <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-                  <button
-                    onClick={() => setToolsMode('library')}
-                    className={`px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer transition ${
-                      toolsMode === 'library'
-                        ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-2xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                    }`}
-                  >
-                    {t('tools.tab.library')}
-                  </button>
-                  <button
-                    onClick={() => setToolsMode('sd_folder')}
-                    className={`px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer transition ${
-                      toolsMode === 'sd_folder'
-                        ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-2xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                    }`}
-                  >
-                    {t('tools.tab.sdFolder')}
-                  </button>
-                  <button
-                    onClick={() => setToolsMode('combine')}
-                    className={`px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer transition ${
-                      toolsMode === 'combine'
-                        ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-2xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                    }`}
-                  >
-                    {t('tools.tab.combine')}
-                  </button>
-                </div>
+                <ToolsModeTabs
+                  modes={hubModes}
+                  value={toolsMode}
+                  onChange={(m) => {
+                    setOpenTool(null);
+                    setToolsMode(m);
+                  }}
+                />
               </div>
 
               {/* ======================================================== */}
@@ -3003,6 +3003,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               {/* ======================================================== */}
               {toolsMode === 'library' && (
                 <div className="space-y-4">
+<ToolGroups groups={hubGroupsNow} onOpen={setOpenTool} />
+<ToolWindow tool={hubTool(hubGroupsNow, 'scan')} open={openTool === 'scan'} onClose={closeTool}>
                   {/* Location & Scanning + Import/Export */}
                   <div className="bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl p-3.5 space-y-2.5 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3068,6 +3070,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       </button>
                     </div>
 
+</div>
+</ToolWindow>
+<ToolWindow tool={hubTool(hubGroupsNow, 'mediaFolders')} open={openTool === 'mediaFolders'} onClose={closeTool}>
+<div className="space-y-2">
                     <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <button data-tool="refreshMedia"
                       type="button"
@@ -3092,7 +3098,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     </div>
                     <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{mediaRefreshText('hint')}</p>
                   </div>
+</ToolWindow>
 
+<ToolWindow tool={hubTool(hubGroupsNow, 'romCheck')} open={openTool === 'romCheck'} onClose={closeTool}>
                   {/* Проверка ромов: сразу под папкой библиотеки, чтобы её было видно. / ROM check: right below the library folder so it is easy to find. */}
                   <RomCheckPanel
                     disabled={activeRunning}
@@ -3104,7 +3112,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     onAction={onRomCheckAction}
                     actionBusy={romCheckActionBusy}
                   />
+</ToolWindow>
 
+<ToolWindow tool={hubTool(hubGroupsNow, 'gameData')} open={openTool === 'gameData'} onClose={closeTool}>
                   {/* Данные игр: CSV / XML туда и обратно. / Game data: CSV / XML out and back in. */}
                   <GameDataPanel
                     games={enrichedGamesSource}
@@ -3119,7 +3129,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     }
                     onAddLog={onAddLog}
                   />
+</ToolWindow>
 
+<ToolWindow tool={hubTool(hubGroupsNow, 'scraper')} open={openTool === 'scraper'} onClose={closeTool}>
                   {/* Smart Media Scraper Banner (~1.5KB placeholder check) */}
                   <div className="bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
                     <div className="min-w-0 flex-1 space-y-0.5">
@@ -3159,22 +3171,27 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         } else if (step === 'retry') {
                           onScrapeMedia?.();
                         } else {
-                          document
-                            .querySelector('[data-tool="screenscraper"]')
-                            ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                          setOpenTool('screenscraper');
                         }
                       }}
                     />
                   )}
+</ToolWindow>
 
+<ToolWindow tool={hubTool(hubGroupsNow, 'dat')} open={openTool === 'dat'} onClose={closeTool}>
                   <DatFilesPanel disabled={activeRunning} systems={datSystems} />
+</ToolWindow>
 
+<ToolWindow tool={hubTool(hubGroupsNow, 'screenscraper')} open={openTool === 'screenscraper'} onClose={closeTool}>
                   <ScreenScraperPanel disabled={activeRunning} />
+</ToolWindow>
 
+<ToolWindow tool={hubTool(hubGroupsNow, 'patcher')} open={openTool === 'patcher'} onClose={closeTool}>
                   <PatcherPanel disabled={activeRunning} />
+</ToolWindow>
 
                   {/* Core Library Action Grid: 1G1R, Online Rename, XML Rename, Phantom Cleanup, Multi-Disc .M3U */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+<ToolWindow tool={hubTool(hubGroupsNow, 'g1r')} open={openTool === 'g1r'} onClose={closeTool}>
                     <button data-tool="g1r"
                       type="button"
                       onClick={() => {
@@ -3194,7 +3211,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <Layers className="w-4 h-4 shrink-0" />
                       <span>{t('tools.lib.run1G1R')}</span>
                     </button>
+</ToolWindow>
 
+<ToolWindow tool={hubTool(hubGroupsNow, 'onlineRename')} open={openTool === 'onlineRename'} onClose={closeTool}>
                     <button data-tool="onlineRename"
                       type="button"
                       onClick={() => {
@@ -3214,7 +3233,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <Globe className="w-4 h-4 shrink-0" />
                       <span>{t('tools.lib.onlineRename')}</span>
                     </button>
+</ToolWindow>
 
+<ToolWindow tool={hubTool(hubGroupsNow, 'xmlRename')} open={openTool === 'xmlRename'} onClose={closeTool}>
                     <div className="flex items-center gap-1.5">
                       <button data-tool="xmlRename"
                         type="button"
@@ -3234,7 +3255,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         <Download className="w-4 h-4" />
                       </button>
                     </div>
+</ToolWindow>
 
+<ToolWindow tool={hubTool(hubGroupsNow, 'cleanup')} open={openTool === 'cleanup'} onClose={closeTool}>
                     <button data-tool="cleanup"
                       type="button"
                       onClick={() => {
@@ -3253,7 +3276,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <FolderSearch className="w-4 h-4 shrink-0" />
                       <span>{t('tools.lib.cleanupPhantom')}</span>
                     </button>
+</ToolWindow>
 
+<ToolWindow tool={hubTool(hubGroupsNow, 'multiDisc')} open={openTool === 'multiDisc'} onClose={closeTool}>
                     <button data-tool="multiDisc"
                       type="button"
                       onClick={() => {
@@ -3282,18 +3307,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       />
                       <span>{t('tools.lib.autoMultiDiscLabel')}</span>
                     </label>
-                  </div>
+</ToolWindow>
 
-                  {canUndo && onUndo && (
-                    <button data-tool="undo"
-                      onClick={onUndo}
-                      className="w-full py-2 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-800 dark:text-slate-200 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <Undo2 className="w-3.5 h-3.5" />
-                      <span>{t('tools.lib.undoBtn')}</span>
-                    </button>
-                  )}
 
+<ToolWindow tool={hubTool(hubGroupsNow, 'nameBuilder')} open={openTool === 'nameBuilder'} onClose={closeTool}>
                   {/* Filename Constructor (Used by Online Rename, XML Rename, and Fast Sorting) */}
                   <FilenameConstructorCard
                     config={filenameConfig}
@@ -3305,7 +3322,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     sampleConsole={selectedGame?.consoleShort || 'PSX'}
                     sampleExt={selectedGame?.sourceExt || '.chd'}
                   />
+</ToolWindow>
 
+<ToolWindow tool={hubTool(hubGroupsNow, 'sortRules')} open={openTool === 'sortRules'} onClose={closeTool}>
                   {/* Fast Sorting & Folder Organization Rules Card */}
                   <div className="space-y-3 bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 rounded-xl p-4 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3412,6 +3431,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       </span>
                     </button>
                   </div>
+</ToolWindow>
                 </div>
               )}
 
@@ -3420,6 +3440,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               {/* ======================================================== */}
               {toolsMode === 'sd_folder' && (
                 <div className="space-y-4 text-xs">
+<ToolGroups groups={hubGroupsNow} onOpen={setOpenTool} />
+<ToolWindow tool={hubTool(hubGroupsNow, 'sdCard')} open={openTool === 'sdCard'} onClose={closeTool}>
                   {/* SD Card / Folder Location + Scan + Diff Sync */}
                   <div className="bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl p-3.5 space-y-2.5">
                     <div className="font-semibold text-slate-900 dark:text-slate-100">
@@ -3460,9 +3482,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       </button>
                     </div>
                   </div>
+</ToolWindow>
 
                   {/* SD Card Maintenance Tools Grid */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+<ToolWindow tool={hubTool(hubGroupsNow, 'scraper')} open={openTool === 'scraper'} onClose={closeTool}>
                     <button data-tool="scraper"
                       type="button"
                       onClick={() => {
@@ -3478,7 +3501,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <Sparkles className="w-4 h-4 shrink-0" />
                       <span>{t('tools.sd.scraperBtn')}</span>
                     </button>
+</ToolWindow>
 
+<ToolWindow tool={hubTool(hubGroupsNow, 'g1r')} open={openTool === 'g1r'} onClose={closeTool}>
                     <button data-tool="g1r"
                       type="button"
                       onClick={() => {
@@ -3497,7 +3522,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <Layers className="w-4 h-4 shrink-0" />
                       <span>{t('tools.sd.dedupBtn')}</span>
                     </button>
+</ToolWindow>
 
+<ToolWindow tool={hubTool(hubGroupsNow, 'onlineRename')} open={openTool === 'onlineRename'} onClose={closeTool}>
                     <button data-tool="onlineRename"
                       type="button"
                       onClick={() => {
@@ -3515,7 +3542,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <Globe className="w-4 h-4 shrink-0" />
                       <span>{t('tools.sd.onlineRenameBtn')}</span>
                     </button>
+</ToolWindow>
 
+<ToolWindow tool={hubTool(hubGroupsNow, 'xmlRename')} open={openTool === 'xmlRename'} onClose={closeTool}>
                     <button data-tool="xmlRename"
                       type="button"
                       onClick={onOpenXmlModal}
@@ -3525,7 +3554,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <FileCode2 className="w-4 h-4 shrink-0" />
                       <span>{t('tools.sd.xmlRenameBtn')}</span>
                     </button>
+</ToolWindow>
 
+<ToolWindow tool={hubTool(hubGroupsNow, 'cleanup')} open={openTool === 'cleanup'} onClose={closeTool}>
                     <button data-tool="cleanup"
                       type="button"
                       onClick={() => {
@@ -3543,8 +3574,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <FolderSearch className="w-4 h-4 shrink-0" />
                       <span>{t('tools.sd.cleanupBtn')}</span>
                     </button>
-                  </div>
+</ToolWindow>
 
+<ToolWindow tool={hubTool(hubGroupsNow, 'sdRepair')} open={openTool === 'sdRepair'} onClose={closeTool}>
                   {/* Multi-Console SD Card Repair Card */}
                   <div className="bg-amber-50/70 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 rounded-xl p-4 space-y-3">
                     <div className="font-semibold text-amber-950 dark:text-amber-200 flex items-center gap-2">
@@ -3588,6 +3620,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     </button>
                     <p className="text-xs text-amber-900/80 dark:text-amber-200/80">{t('tools.sd.repairHint')}</p>
                   </div>
+</ToolWindow>
                 </div>
               )}
 
@@ -3596,6 +3629,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               {/* ======================================================== */}
               {toolsMode === 'combine' && (
                 <div className="space-y-4">
+<ToolGroups groups={hubGroupsNow} onOpen={setOpenTool} />
+<ToolWindow tool={hubTool(hubGroupsNow, 'buffer')} open={openTool === 'buffer'} onClose={closeTool} wide>
                   {/* Clear human explanation */}
                   <div className="bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-xl p-3.5 text-xs space-y-1 aegis-ctx-inline">
                     <div className="text-sm font-semibold text-blue-950 dark:text-blue-200">
@@ -3788,8 +3823,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <span>.CMD</span>
                     </button>
                   </div>
+</ToolWindow>
 
                   {/* ======================================================== */}
+<ToolWindow tool={hubTool(hubGroupsNow, 'mass')} open={openTool === 'mass'} onClose={closeTool} wide>
                   {/* MASS FILE OPERATIONS CARD (Delete / Move / Split)        */}
                   {/* ======================================================== */}
                   <div className="bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl p-4 space-y-3 text-xs">
@@ -3964,6 +4001,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       </button>
                     </div>
                   </div>
+</ToolWindow>
                 </div>
               )}
             </div>
@@ -4791,13 +4829,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                 onOpenScreenScraper={() => {
                   setScopeRequest(null);
                   // Блок логина ScreenScraper — в «Инструментах». / The ScreenScraper login block is in Tools.
-                  setTimeout(
-                    () =>
-                      document
-                        .querySelector('[data-tool="screenscraper"]')
-                        ?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
-                    50
-                  );
+                  setPreviewTab('tools');
+                  setToolsMode('library');
+                  setOpenTool('screenscraper');
                 }}
               />
               <div className="border-t border-slate-200 dark:border-slate-800" />
