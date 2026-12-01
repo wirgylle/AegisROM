@@ -63,7 +63,8 @@ const lang = process.argv[3] || 'ru';
   const scan = async () => {
     await click(lang === 'ru' ? /^Инструменты/ : /^Tools/);
     await p.evaluate(() => { window.__pick = 'LIB'; });
-    await click(lang === 'ru' ? /Полное сканирование/ : /Full Scan/);
+    // Кнопка может быть в свёрнутой карточке инструментов. / The button may sit in a collapsed tool card.
+    await p.locator('[data-tool="fullScan"]').first().evaluate((el) => el.click());
     await p.waitForTimeout(6000);
   };
   await scan();

@@ -1,6 +1,6 @@
-// Тексты ручных коллекций/серий, предложений и фильтра по студии.
+// Тексты ручных коллекций/серий и предложений.
 // Отдельный файл, чтобы не конфликтовать с параллельными ветками. Остальные языки берут английский.
-// Manual collections/series, suggestions and studio filter strings.
+// Manual collections/series and suggestions strings.
 // Kept apart to avoid merge conflicts. Other languages fall back to English.
 
 type Dict = Record<string, string>;
@@ -68,10 +68,6 @@ const EN: Dict = {
   'mg.removeHintManual': 'Remove from this group',
   'mg.removeHintAuto': 'Take out of this automatic group',
   'mg.acceptedLog': 'Groups: {text}',
-  'studio.by': 'By studio',
-  'studio.all': 'All studios',
-  'studio.unknown': 'Studio not set',
-  'lib.sort.studio': 'Studio',
 };
 
 const RU: Dict = {
@@ -137,10 +133,6 @@ const RU: Dict = {
   'mg.removeHintManual': 'Убрать из этой группы',
   'mg.removeHintAuto': 'Вынуть из этой автоматической группы',
   'mg.acceptedLog': 'Группы: {text}',
-  'studio.by': 'По студии',
-  'studio.all': 'Все студии',
-  'studio.unknown': 'Студия не указана',
-  'lib.sort.studio': 'Студия',
 };
 
 export const GROUP_STRINGS: Record<string, Dict> = { en: EN, ru: RU };
