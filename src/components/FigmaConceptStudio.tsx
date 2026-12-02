@@ -41,6 +41,9 @@ import {
   Image as ImageIcon,
   Loader2,
   Maximize2,
+  ArrowLeft,
+  ArrowRight,
+  ChevronRight,
 } from 'lucide-react';
 import { GameInspectorCoverVideo } from './GameInspectorCoverVideo';
 import { MediaVersionsPanel, type MediaVersionsView } from './MediaVersionsPanel';
@@ -896,9 +899,14 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     () => loadAppSettings().startSection
   );
   const [toolsMode, setToolsMode] = useState<'library' | 'sd_folder' | 'combine'>('library');
-  // Открытый инструмент (окно по центру). / The open tool (centered window).
+  // Открытый инструмент (страница в средней колонке). / The open tool (a page in the middle column).
   const [openTool, setOpenTool] = useState<string | null>(null);
   const closeTool = useCallback(() => setOpenTool(null), []);
+  // Шаг мастера «Разбор буфера»: 0 папки, 1 правила имён, 2 предпросмотр. / Buffer wizard step.
+  const [bufferStep, setBufferStep] = useState<number>(0);
+  useEffect(() => {
+    if (openTool === 'buffer') setBufferStep(0);
+  }, [openTool]);
   useEffect(() => {
     if (!navigateRequest) return;
     setPreviewTab(navigateRequest.target.tab);
@@ -2478,7 +2486,14 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     },
     [t]
   );
-  const hubNav = useMemo(() => ({ groups: hubGroupsNow, onSwitch: (id: string) => setOpenTool(id) }), [hubGroupsNow]);
+  const hubNav = useMemo(
+    () => ({
+      groups: hubGroupsNow,
+      onSwitch: (id: string) => setOpenTool(id),
+      modeLabel: hubModes.find((m) => m.id === toolsMode)?.label,
+    }),
+    [hubGroupsNow, hubModes, toolsMode]
+  );
   const handleToolHover = (e: React.SyntheticEvent) => {
     const el = (e.target as HTMLElement).closest?.('[data-tool]') as HTMLElement | null;
     if (!el) return;
@@ -3773,6 +3788,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           {/* ============================================================ */}
           {previewTab === 'tools' && (
             <div className="space-y-4" onMouseOver={handleToolHover} onFocus={handleToolHover}>
+              {/* Открытый инструмент занимает всю среднюю колонку вместо карточек (аудит UI 2026-12-02).
+                  An open tool takes the whole middle column instead of the cards (UI audit 2026-12-02). */}
+              {!openTool && (
               <div className="space-y-3 border-b border-slate-200 dark:border-slate-800 pb-4">
                 <div className="flex flex-wrap items-end justify-between gap-2">
                   <div>
@@ -3792,7 +3810,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                 </div>
               </div>
 
-              <ToolSections sections={hubSections} onOpen={openHubGroup} />
+              )}
+              {!openTool && <ToolSections sections={hubSections} onOpen={openHubGroup} />}
               <HubNavContext.Provider value={hubNav}>
 
               {/* ======================================================== */}
@@ -4442,149 +4461,220 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     </p>
                   </div>
 
-                  {/* Step 1: Buffer & Target Folder Pickers */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-3 space-y-2">
-                      <div className="font-semibold text-slate-800 dark:text-slate-200">
-                        {t('tools.comb.bufferFromLabel')}
-                      </div>
-                      <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
-                        {bufferFolderName
-                          ? `📥 ${bufferFolderName} (${bufferPreviewItems.length})`
-                          : '—'}
-                      </div>
-                      <button data-tool="bufferPick"
-                        type="button"
-                        onClick={onSelectBufferFolder}
-                        disabled={activeRunning}
-                        className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 w-full py-2 px-3 rounded-lg font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      >
-                        <FolderInput className="w-3.5 h-3.5" />
-                        <span>{t('tools.comb.bufferPick')}</span>
-                      </button>
-                    </div>
-
-                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-3 space-y-2">
-                      <div className="font-semibold text-slate-800 dark:text-slate-200">
-                        {t('tools.comb.targetToLabel')}
-                      </div>
-                      <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
-                        📁 {combineTargetFolderName || effectiveLibraryPath}
-                      </div>
-                      <button data-tool="targetPick"
-                        type="button"
-                        onClick={onSelectCombineTargetFolder}
-                        disabled={activeRunning}
-                        className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 w-full py-2 px-3 rounded-lg font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      >
-                        <FolderOpen className="w-3.5 h-3.5" />
-                        <span>{t('tools.comb.targetPick')}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Step 2: Filename Constructor */}
-                  <FilenameConstructorCard
-                    config={filenameConfig}
-                    onChange={(next) => onChangeFilenameConfig?.(next)}
-                    sampleTitle={bufferPreviewItems[0]?.cleanTitle || selectedGame?.title || 'Tekken 3'}
-                    sampleYear={bufferPreviewItems[0]?.year || selectedGame?.year || 1998}
-                    sampleRegion={bufferPreviewItems[0]?.region || selectedGame?.region || 'USA'}
-                    sampleBitness={bufferPreviewItems[0]?.bitness || selectedGame?.bitness || '32-bit'}
-                    sampleConsole={bufferPreviewItems[0]?.consoleCode || selectedGame?.consoleShort || 'PSX'}
-                    sampleExt={bufferPreviewItems[0]?.extension || '.chd'}
-                  />
-
-                  {/* Step 3: Folder Sorting + Buffer Mode Options */}
-                  <div className="bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-3 text-xs">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
-                          {t('tools.lib.catalogMode')}
-                        </label>
-                        <select
-                          value={catalogMode}
-                          onChange={(e) => onChangeCatalogMode?.(e.target.value as any)}
-                          className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-semibold"
+                  {/* Мастер из трёх шагов вместо длинной формы (аудит UI 2026-12-02).
+                      A three-step wizard instead of one long form (UI audit 2026-12-02). */}
+                  <ol className="flex flex-wrap items-center gap-2 text-xs" data-buffer-steps>
+                    {(['buf.step.folders', 'buf.step.names', 'buf.step.run'] as const).map((key, i) => (
+                      <li key={key} className="flex items-center gap-2">
+                        {i > 0 && <ChevronRight className="w-3.5 h-3.5 text-slate-400" />}
+                        <button
+                          type="button"
+                          data-buffer-step={i}
+                          aria-current={bufferStep === i ? 'step' : undefined}
+                          onClick={() => setBufferStep(i)}
+                          className={`flex items-center gap-2 rounded-full px-3 py-1.5 font-semibold cursor-pointer transition ${
+                            bufferStep === i
+                              ? 'bg-accent text-white'
+                              : i < bufferStep
+                                ? 'bg-accent-soft/70 text-accent dark:bg-accent-soft-dark dark:text-accent-dark'
+                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                          }`}
                         >
-                          <option value="r36s_flat_console">{t('tools.lib.catalogMode.flat')}</option>
-                          <option value="gen_then_console">{t('tools.lib.catalogMode.organized')}</option>
-                          <option value="r36s_gen_direct">{t('tools.lib.catalogMode.genDirect')}</option>
-                        </select>
-                      </div>
+                          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white/25 text-[11px] tabular-nums">
+                            {i < bufferStep ? <Check className="w-3 h-3" /> : i + 1}
+                          </span>
+                          {t(key)}
+                        </button>
+                      </li>
+                    ))}
+                  </ol>
 
-                      <div>
-                        <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
-                          {t('tools.comb.bufferModeLabel')}
-                        </label>
-                        <select
-                          value={combineMoveMode}
-                          onChange={(e) => onChangeCombineMoveMode?.(e.target.value as 'move' | 'copy')}
-                          className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-semibold"
+                  {bufferStep === 0 && (
+                  <div className="space-y-3">
+                    {/* Step 1: Buffer & Target Folder Pickers */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-3 space-y-2">
+                        <div className="font-semibold text-slate-800 dark:text-slate-200">
+                          {t('tools.comb.bufferFromLabel')}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                          {bufferFolderName
+                            ? `📥 ${bufferFolderName} (${bufferPreviewItems.length})`
+                            : '—'}
+                        </div>
+                        <button data-tool="bufferPick"
+                          type="button"
+                          onClick={onSelectBufferFolder}
+                          disabled={activeRunning}
+                          className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 w-full py-2 px-3 rounded-lg font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                         >
-                          <option value="move">{t('tools.comb.bufferMode.move')}</option>
-                          <option value="copy">{t('tools.comb.bufferMode.copy')}</option>
-                        </select>
+                          <FolderInput className="w-3.5 h-3.5" />
+                          <span>{t('tools.comb.bufferPick')}</span>
+                        </button>
+                      </div>
+
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-3 space-y-2">
+                        <div className="font-semibold text-slate-800 dark:text-slate-200">
+                          {t('tools.comb.targetToLabel')}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                          📁 {combineTargetFolderName || effectiveLibraryPath}
+                        </div>
+                        <button data-tool="targetPick"
+                          type="button"
+                          onClick={onSelectCombineTargetFolder}
+                          disabled={activeRunning}
+                          className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 w-full py-2 px-3 rounded-lg font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <FolderOpen className="w-3.5 h-3.5" />
+                          <span>{t('tools.comb.targetPick')}</span>
+                        </button>
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-x-5 gap-y-2">
-                      <label className="flex items-center gap-2 cursor-pointer font-semibold">
-                        <input
-                          type="checkbox"
-                          checked={combineSortFolders}
-                          onChange={(e) => onChangeCombineSortFolders?.(e.target.checked)}
-                          className="w-3.5 h-3.5 accent-blue-600"
-                        />
-                        <span>{t('tools.comb.sortFolders')}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer font-semibold">
-                        <input
-                          type="checkbox"
-                          checked={combineDedup1G1R}
-                          onChange={(e) => onChangeCombineDedup1G1R?.(e.target.checked)}
-                          className="w-3.5 h-3.5 accent-blue-600"
-                        />
-                        <span>{t('tools.comb.dedup1G1R')}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer font-semibold">
-                        <input
-                          type="checkbox"
-                          checked={combineAddToLibrary}
-                          onChange={(e) => onChangeCombineAddToLibrary?.(e.target.checked)}
-                          className="w-3.5 h-3.5 accent-blue-600"
-                        />
-                        <span>{t('tools.comb.addToLibrary')}</span>
-                      </label>
+                    {/* Step 3: Folder Sorting + Buffer Mode Options */}
+                    <div className="bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-3 text-xs">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                            {t('tools.lib.catalogMode')}
+                          </label>
+                          <select
+                            value={catalogMode}
+                            onChange={(e) => onChangeCatalogMode?.(e.target.value as any)}
+                            className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-semibold"
+                          >
+                            <option value="r36s_flat_console">{t('tools.lib.catalogMode.flat')}</option>
+                            <option value="gen_then_console">{t('tools.lib.catalogMode.organized')}</option>
+                            <option value="r36s_gen_direct">{t('tools.lib.catalogMode.genDirect')}</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                            {t('tools.comb.bufferModeLabel')}
+                          </label>
+                          <select
+                            value={combineMoveMode}
+                            onChange={(e) => onChangeCombineMoveMode?.(e.target.value as 'move' | 'copy')}
+                            className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-semibold"
+                          >
+                            <option value="move">{t('tools.comb.bufferMode.move')}</option>
+                            <option value="copy">{t('tools.comb.bufferMode.copy')}</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-x-5 gap-y-2">
+                        <label className="flex items-center gap-2 cursor-pointer font-semibold">
+                          <input
+                            type="checkbox"
+                            checked={combineSortFolders}
+                            onChange={(e) => onChangeCombineSortFolders?.(e.target.checked)}
+                            className="w-3.5 h-3.5 accent-blue-600"
+                          />
+                          <span>{t('tools.comb.sortFolders')}</span>
+                        </label>
+                        <label className="flex items-center gap-2 cursor-pointer font-semibold">
+                          <input
+                            type="checkbox"
+                            checked={combineDedup1G1R}
+                            onChange={(e) => onChangeCombineDedup1G1R?.(e.target.checked)}
+                            className="w-3.5 h-3.5 accent-blue-600"
+                          />
+                          <span>{t('tools.comb.dedup1G1R')}</span>
+                        </label>
+                        <label className="flex items-center gap-2 cursor-pointer font-semibold">
+                          <input
+                            type="checkbox"
+                            checked={combineAddToLibrary}
+                            onChange={(e) => onChangeCombineAddToLibrary?.(e.target.checked)}
+                            className="w-3.5 h-3.5 accent-blue-600"
+                          />
+                          <span>{t('tools.comb.addToLibrary')}</span>
+                        </label>
+                      </div>
                     </div>
+
                   </div>
+                  )}
 
-                  {/* Step 4: Live Preview & Action Buttons */}
-                  <BufferPreviewList
-                    items={bufferPreviewItems}
-                    totals={bufferActionTotals}
-                    folderLabel={bufferFolderName || effectiveLibraryPath}
-                    policy={combineExistingPolicy}
-                    onChangePolicy={onChangeCombineExistingPolicy}
-                    onChangeItemPolicy={onChangeBufferItemPolicy}
-                  />
-
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <BufferRunButton
-                      replaceCount={bufferActionTotals.replace || 0}
-                      disabled={activeRunning}
-                      onRun={() => onRunBufferAutoProcess?.()}
+                  {bufferStep === 1 && (
+                  <div className="space-y-3">
+                    {/* Step 2: Filename Constructor */}
+                    <FilenameConstructorCard
+                      config={filenameConfig}
+                      onChange={(next) => onChangeFilenameConfig?.(next)}
+                      sampleTitle={bufferPreviewItems[0]?.cleanTitle || selectedGame?.title || 'Tekken 3'}
+                      sampleYear={bufferPreviewItems[0]?.year || selectedGame?.year || 1998}
+                      sampleRegion={bufferPreviewItems[0]?.region || selectedGame?.region || 'USA'}
+                      sampleBitness={bufferPreviewItems[0]?.bitness || selectedGame?.bitness || '32-bit'}
+                      sampleConsole={bufferPreviewItems[0]?.consoleCode || selectedGame?.consoleShort || 'PSX'}
+                      sampleExt={bufferPreviewItems[0]?.extension || '.chd'}
                     />
 
-                    <button
-                      type="button"
-                      onClick={() => onDownloadBufferCmdScript?.()}
-                      disabled={activeRunning || bufferPreviewItems.length === 0}
-                      className="py-2.5 px-3.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      <Download className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>.CMD</span>
-                    </button>
+                  </div>
+                  )}
+
+                  {bufferStep === 2 && (
+                  <div className="space-y-3">
+                    {/* Step 4: Live Preview & Action Buttons */}
+                    <BufferPreviewList
+                      items={bufferPreviewItems}
+                      totals={bufferActionTotals}
+                      folderLabel={bufferFolderName || effectiveLibraryPath}
+                      policy={combineExistingPolicy}
+                      onChangePolicy={onChangeCombineExistingPolicy}
+                      onChangeItemPolicy={onChangeBufferItemPolicy}
+                    />
+
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <BufferRunButton
+                        replaceCount={bufferActionTotals.replace || 0}
+                        disabled={activeRunning}
+                        onRun={() => onRunBufferAutoProcess?.()}
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => onDownloadBufferCmdScript?.()}
+                        disabled={activeRunning || bufferPreviewItems.length === 0}
+                        className="py-2.5 px-3.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <Download className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>.CMD</span>
+                      </button>
+                    </div>
+                  </div>
+                  )}
+
+                  {/* Низ мастера закреплён у края колонки. / The wizard footer sticks to the column edge. */}
+                  <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50/95 dark:bg-slate-950/95 px-1 py-3 backdrop-blur">
+                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">{tf('buf.stepOf', { n: bufferStep + 1 })}</span>
+                    <div className="flex items-center gap-2">
+                      {bufferStep > 0 && (
+                        <button
+                          type="button"
+                          data-buffer-prev
+                          onClick={() => setBufferStep((n) => Math.max(0, n - 1))}
+                          className="py-2 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          <span>{t('buf.prev')}</span>
+                        </button>
+                      )}
+                      {bufferStep < 2 && (
+                        <button
+                          type="button"
+                          data-buffer-next
+                          onClick={() => setBufferStep((n) => Math.min(2, n + 1))}
+                          className="py-2 px-4 rounded-xl bg-accent hover:opacity-90 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <span>{t('buf.next')}</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 </ToolWindow>
 
@@ -4593,15 +4683,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                   {/* MASS FILE OPERATIONS CARD (Delete / Move / Split)        */}
                   {/* ======================================================== */}
                   <div className="bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl p-4 space-y-3 text-xs">
-                    <div>
-                      <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2 text-sm">
-                        <Scissors className="w-4 h-4 text-rose-600 shrink-0" />
-                        <span>{t('tools.comb.massTitle')}</span>
-                      </div>
-                      <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-                        {t('tools.comb.massDesc')}
-                      </p>
-                    </div>
+                    {/* Заголовок «Пакетные действия» уже в шапке страницы. / The title is already in the page header. */}
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">{t('tools.comb.massDesc')}</p>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div>
