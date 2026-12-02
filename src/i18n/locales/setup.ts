@@ -116,7 +116,7 @@ const EN_SETUP = {
     'Click a game to open its card: cover, video preview, file details, checksum and the emulator that launches it.',
   'tour.tools.title': 'Tools: library',
   'tour.tools.body':
-    '1G1R cleanup keeps one best copy of each game, sorting places ROMs into console folders, the name constructor renames files by your pattern.',
+    '1G1R cleanup keeps one best copy of each game, sorting places ROMs into console folders, Naming rules rename files by your pattern.',
   'tour.sd.title': 'Tools: SD card',
   'tour.sd.body':
     'Check a handheld SD card or any folder: find phantom folders, repair the structure for the selected firmware.',
@@ -250,7 +250,7 @@ const RU_SETUP: SetupDict = {
     'Нажмите на игру, чтобы открыть карточку: обложка, видео, данные файла, контрольная сумма и эмулятор для запуска.',
   'tour.tools.title': 'Инструменты: библиотека',
   'tour.tools.body':
-    'Чистка 1G1R оставляет одну лучшую копию каждой игры, сортировка раскладывает ромы по папкам консолей, конструктор имён переименовывает файлы по вашему шаблону.',
+    'Чистка 1G1R оставляет одну лучшую копию каждой игры, сортировка раскладывает ромы по папкам консолей, «Правила имён» переименовывают файлы по вашему шаблону.',
   'tour.sd.title': 'Инструменты: SD-карта',
   'tour.sd.body':
     'Проверка SD-карты приставки или любой папки: поиск пустых папок-фантомов, починка структуры под выбранную прошивку.',
@@ -372,7 +372,7 @@ const DE_SETUP: SetupDict = {
     'Klicke auf ein Spiel, um seine Karte zu öffnen: Cover, Videovorschau, Dateidaten, Prüfsumme und der Emulator zum Starten.',
   'tour.tools.title': 'Werkzeuge: Bibliothek',
   'tour.tools.body':
-    '1G1R behält die beste Kopie jedes Spiels, das Sortieren legt ROMs in Konsolenordner, der Namenskonstruktor benennt Dateien nach deinem Muster um.',
+    '1G1R behält die beste Kopie jedes Spiels, das Sortieren legt ROMs in Konsolenordner, die Namensregeln benennen Dateien nach deinem Muster um.',
   'tour.sd.title': 'Werkzeuge: SD-Karte',
   'tour.sd.body':
     'Prüfe die SD-Karte eines Handhelds oder einen beliebigen Ordner: Phantomordner finden, die Struktur für die gewählte Firmware reparieren.',
@@ -494,7 +494,7 @@ const ES_SETUP: SetupDict = {
     'Haz clic en un juego para abrir su ficha: portada, vista previa en vídeo, datos del archivo, suma de control y el emulador que lo inicia.',
   'tour.tools.title': 'Herramientas: biblioteca',
   'tour.tools.body':
-    'La limpieza 1G1R deja la mejor copia de cada juego, la ordenación coloca las ROMs en carpetas por consola y el constructor de nombres renombra según tu patrón.',
+    'La limpieza 1G1R deja la mejor copia de cada juego, la ordenación coloca las ROMs en carpetas por consola y las Reglas de nombres renombran según tu patrón.',
   'tour.sd.title': 'Herramientas: tarjeta SD',
   'tour.sd.body':
     'Revisa la tarjeta SD de una portátil o cualquier carpeta: busca carpetas fantasma y repara la estructura para el firmware elegido.',
@@ -616,7 +616,7 @@ const FR_SETUP: SetupDict = {
     'Cliquez sur un jeu pour ouvrir sa fiche : jaquette, aperçu vidéo, infos du fichier, somme de contrôle et émulateur de lancement.',
   'tour.tools.title': 'Outils : bibliothèque',
   'tour.tools.body':
-    'Le nettoyage 1G1R garde la meilleure copie de chaque jeu, le tri range les ROMs par dossier de console, le constructeur de noms renomme selon votre modèle.',
+    'Le nettoyage 1G1R garde la meilleure copie de chaque jeu, le tri range les ROMs par dossier de console, les Règles de nommage renomment selon votre modèle.',
   'tour.sd.title': 'Outils : carte SD',
   'tour.sd.body':
     "Vérifiez la carte SD d'une console portable ou n'importe quel dossier : trouvez les dossiers fantômes, réparez la structure pour le firmware choisi.",
@@ -738,7 +738,7 @@ const IT_SETUP: SetupDict = {
     'Clicca un gioco per aprirne la scheda: copertina, anteprima video, dati del file, checksum ed emulatore di avvio.',
   'tour.tools.title': 'Strumenti: libreria',
   'tour.tools.body':
-    'La pulizia 1G1R tiene la copia migliore di ogni gioco, l’ordinamento mette le ROM nelle cartelle per console, il costruttore di nomi rinomina secondo il tuo schema.',
+    'La pulizia 1G1R tiene la copia migliore di ogni gioco, l’ordinamento mette le ROM nelle cartelle per console, le Regole dei nomi rinominano secondo il tuo schema.',
   'tour.sd.title': 'Strumenti: scheda SD',
   'tour.sd.body':
     'Controlla la scheda SD di una console portatile o qualsiasi cartella: trova le cartelle fantasma, ripara la struttura per il firmware scelto.',
@@ -860,7 +860,7 @@ const JA_SETUP: SetupDict = {
     'ゲームをクリックするとカードが開きます。カバー、動画プレビュー、ファイル情報、チェックサム、起動に使うエミュレーター。',
   'tour.tools.title': 'ツール: ライブラリ',
   'tour.tools.body':
-    '1G1R は各ゲームの最良の 1 本だけを残し、整理は ROM を機種別フォルダーに置き、名前コンストラクターはパターンどおりに名前を変えます。',
+    '1G1R は各ゲームの最良の 1 本だけを残し、整理は ROM を機種別フォルダーに置き、命名ルールはパターンどおりに名前を変えます。',
   'tour.sd.title': 'ツール: SD カード',
   'tour.sd.body':
     '携帯機の SD カードや任意のフォルダーを確認し、空のフォルダーを探して、選んだファームウェア向けに構成を修復します。',
@@ -979,7 +979,7 @@ const ZH_SETUP: SetupDict = {
   'tour.inspector.body': '点击游戏打开卡片:封面、视频预览、文件信息、校验和以及用于启动的模拟器。',
   'tour.tools.title': '工具:游戏库',
   'tour.tools.body':
-    '1G1R 清理为每款游戏保留最佳版本,整理功能把 ROM 放进各主机文件夹,命名构造器按你的模板重命名文件。',
+    '1G1R 清理为每款游戏保留最佳版本,整理功能把 ROM 放进各主机文件夹,命名规则按你的模板重命名文件。',
   'tour.sd.title': '工具:SD 卡',
   'tour.sd.body': '检查掌机 SD 卡或任意文件夹:查找空的幽灵文件夹,按所选固件修复目录结构。',
   'tour.combine.title': '工具:新 ROM',
@@ -1097,7 +1097,7 @@ const SR_SETUP: SetupDict = {
     'Kliknite na igru da otvorite karticu: omot, video pregled, podaci fajla, kontrolni zbir i emulator za pokretanje.',
   'tour.tools.title': 'Alati: biblioteka',
   'tour.tools.body':
-    '1G1R čišćenje zadržava najbolju kopiju svake igre, sortiranje raspoređuje ROM-ove po folderima konzola, konstruktor imena preimenuje fajlove po vašem šablonu.',
+    '1G1R čišćenje zadržava najbolju kopiju svake igre, sortiranje raspoređuje ROM-ove po folderima konzola, Pravila imena preimenuju fajlove po vašem šablonu.',
   'tour.sd.title': 'Alati: SD kartica',
   'tour.sd.body':
     'Proverite SD karticu ručne konzole ili bilo koji folder: pronađite fantomske foldere, popravite strukturu za izabrani firmver.',
