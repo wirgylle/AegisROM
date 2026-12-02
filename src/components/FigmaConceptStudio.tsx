@@ -2420,9 +2420,19 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     }
     // Only the Library shows the game inspector; other sections select games without opening it.
     // В полном виде игры панель не выезжает. / Not over the full game view.
-    if (previewTab === 'library' && !gameDetailOpenRef.current) setInspectorOpen(true);
+    // На узком окне панель закрывает колонки таблицы (QA B18): в «Списке» ниже 1024 px и в «Редакторе»
+    // ниже 1280 px щелчок только выбирает строку. Подробности открывает двойной щелчок (полный вид или правка).
+    // On a narrow window the panel covers the table columns (QA B18): in List below 1024 px and in Editor
+    // below 1280 px a click only selects the row. A double click opens the details (full view or edit).
+    const w = typeof window !== 'undefined' ? window.innerWidth : 1500;
+    const tableCovered =
+      (selectedConcept === 'concept_b_split' && w < 1024) || (selectedConcept === 'concept_c_workbench' && w < 1280);
+    if (previewTab === 'library' && !gameDetailOpenRef.current && !tableCovered) setInspectorOpen(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGameId]);
+  useEffect(() => {
+    setInspectorOpen(false);
+  }, [selectedConcept]);
   useEffect(() => {
     setInspectorOpen(false);
     gameDetailOpenRef.current = false;
@@ -3231,7 +3241,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       {/* ==================================================================== */}
       {/* MAIN 12-COLUMN WORKSPACE (Fills remaining height above status bar)   */}
       {/* ==================================================================== */}
-      <div className="aegis-shell flex-1">
+      <div
+        className="aegis-shell flex-1"
+        data-wide-main={previewTab === 'library' && selectedConcept === 'concept_c_workbench' && !gameDetailOpen}
+      >
         {/* LEFT COLUMN: Sidebar — same in every view; collapses to an icon rail below 1280px */}
         {(
           <aside className="aegis-nav bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 px-3 py-3 flex flex-col min-h-0 overflow-hidden gap-4">

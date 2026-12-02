@@ -5,6 +5,7 @@ type Dict = Record<string, string>;
 
 const EN: Dict = {
   'ed.col.titleFile': 'Title · new file',
+  'ed.col.beforeAfter': 'File: before → after',
   'ed.checked': '{count} checked',
   'ed.selectVisible': 'Check all shown',
   'ed.selectNone': 'Uncheck all',
@@ -80,6 +81,7 @@ const EN: Dict = {
 
 const RU: Dict = {
   'ed.col.titleFile': 'Название · новый файл',
+  'ed.col.beforeAfter': 'Файл: было → станет',
   'ed.checked': 'Отмечено: {count}',
   'ed.selectVisible': 'Отметить все видимые',
   'ed.selectNone': 'Снять отметки',
@@ -155,6 +157,7 @@ const RU: Dict = {
 
 const DE: Dict = {
   'ed.col.titleFile': 'Titel · neue Datei',
+  'ed.col.beforeAfter': 'Datei: vorher → nachher',
   'ed.checked': '{count} markiert',
   'ed.selectVisible': 'Alle sichtbaren markieren',
   'ed.selectNone': 'Markierung aufheben',
@@ -230,6 +233,7 @@ const DE: Dict = {
 
 const ES: Dict = {
   'ed.col.titleFile': 'Título · archivo nuevo',
+  'ed.col.beforeAfter': 'Archivo: antes → después',
   'ed.checked': '{count} marcadas',
   'ed.selectVisible': 'Marcar todas las visibles',
   'ed.selectNone': 'Desmarcar todo',
@@ -305,6 +309,7 @@ const ES: Dict = {
 
 const FR: Dict = {
   'ed.col.titleFile': 'Titre · nouveau fichier',
+  'ed.col.beforeAfter': 'Fichier : avant → après',
   'ed.checked': '{count} cochées',
   'ed.selectVisible': 'Cocher toutes les visibles',
   'ed.selectNone': 'Tout décocher',
@@ -380,6 +385,7 @@ const FR: Dict = {
 
 const IT: Dict = {
   'ed.col.titleFile': 'Titolo · nuovo file',
+  'ed.col.beforeAfter': 'File: prima → dopo',
   'ed.checked': '{count} selezionate',
   'ed.selectVisible': 'Seleziona tutte le visibili',
   'ed.selectNone': 'Deseleziona tutto',
@@ -455,6 +461,7 @@ const IT: Dict = {
 
 const JA: Dict = {
   'ed.col.titleFile': 'タイトル · 新しいファイル',
+  'ed.col.beforeAfter': 'ファイル: 変更前 → 変更後',
   'ed.checked': '{count} 件を選択',
   'ed.selectVisible': '表示中をすべて選択',
   'ed.selectNone': '選択を解除',
@@ -530,6 +537,7 @@ const JA: Dict = {
 
 const ZH: Dict = {
   'ed.col.titleFile': '标题 · 新文件',
+  'ed.col.beforeAfter': '文件：之前 → 之后',
   'ed.checked': '已勾选 {count} 个',
   'ed.selectVisible': '勾选全部可见项',
   'ed.selectNone': '取消全部勾选',
@@ -605,6 +613,7 @@ const ZH: Dict = {
 
 const SR: Dict = {
   'ed.col.titleFile': 'Naziv · nova datoteka',
+  'ed.col.beforeAfter': 'Datoteka: prije → poslije',
   'ed.checked': 'Označeno: {count}',
   'ed.selectVisible': 'Označi sve vidljive',
   'ed.selectNone': 'Poništi oznake',
