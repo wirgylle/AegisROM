@@ -25,6 +25,10 @@ type InstallOptions struct {
 // MigrateUserConfigs preserves saved ROM DB, Saved Builds, Emulator Configs, and chdman tools into %APPDATA%\AegisROM
 // before cleaning up any old installation folders under AppData\Local.
 func MigrateUserConfigs(extraDirs []string) {
+	// Отдельный профиль начинается с чистого листа. / A separate profile starts clean.
+	if IsCustomDataDir() {
+		return
+	}
 	dstDir := UserDataAppDir()
 	localApp := GetKnownFolderPath(CSIDL_LOCAL_APPDATA)
 	searchDirs := []string{}

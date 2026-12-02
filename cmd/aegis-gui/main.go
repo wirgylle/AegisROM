@@ -595,6 +595,8 @@ func main() {
 		} else if strings.EqualFold(arg, "--target") && i+1 < len(args) {
 			elevTarget = args[i+1]
 			i++
+		} else if strings.EqualFold(arg, "--data-dir") || strings.EqualFold(arg, "/data-dir") || strings.EqualFold(arg, "-data-dir") {
+			i++ // путь читает winsetup.DataDirOverride / path is read by winsetup.DataDirOverride
 		} else if strings.EqualFold(arg, "--no-prompt") {
 			noPrompt = true
 		} else if strings.EqualFold(arg, "--classic-win32") {
@@ -641,15 +643,19 @@ func main() {
 
 	selfExePath, _ := os.Executable()
 	isPortableExe := strings.Contains(strings.ToLower(filepath.Base(selfExePath)), "portable")
-	if explicitInstall || (!noPrompt && !isPortableExe && !isRunningFromAnyInstalledDir()) {
+	if explicitInstall || (!noPrompt && !isPortableExe && !winsetup.IsCustomDataDir() && !isRunningFromAnyInstalledDir()) {
 		shouldLaunch, _ := runNativeGuiInstallerWizard()
 		if !shouldLaunch {
 			return
 		}
 	}
 
-	// Terminate any stale older AegisROM.exe instances before binding local port
-	winsetup.KillOtherAegisRomProcesses()
+	// Terminate any stale older AegisROM.exe instances before binding local port.
+	// На отдельном профиле (--data-dir) основной экземпляр не трогаем.
+	// On a separate profile (--data-dir) the main instance is left running.
+	if !winsetup.IsCustomDataDir() {
+		winsetup.KillOtherAegisRomProcesses()
+	}
 
 	// By default, launch the modern React 19 + Tailwind CSS Desktop App Window (1-to-1 identical to the AI Studio preview!)
 	if !useClassicWin32 {
