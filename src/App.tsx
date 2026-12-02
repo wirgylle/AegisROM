@@ -385,6 +385,7 @@ import {
   type SdRepairFirmwareId,
   type SdRepairPlan,
 } from './utils/sdLayout';
+import { startToolsDirSync } from './utils/toolsDir';
 import { findBlockingTask, taskLabelKey, type RunningTask, type TaskKind } from './utils/taskConflicts';
 
 // Вид задачи для операций из Studio через runWithSessionRoms (taskConflicts.ts).
@@ -2022,6 +2023,9 @@ export function App() {
   useEffect(() => {
     romsRef.current = roms;
   }, [roms]);
+
+  // tools/ единой папки → серверу, chdman ищется там первым. / Single-folder tools/ → server, chdman looked up there first.
+  useEffect(() => startToolsDirSync(), []);
 
   useEffect(() => {
     filenameConfigRef.current = filenameConfig;
