@@ -11,6 +11,8 @@ import { isBiosDirName, isKnownBiosFile } from './biosFilter.ts';
 import { lookupLocalMedia, readLocalMedia, type LocalConsoleIndex } from './localMediaIndex.ts';
 import type { MediaSlot } from './scrapePlan';
 import { uniqueSiblingName } from './bufferConflicts.ts';
+import { classifyGameMediaFile, gameMediaNameKey, gameMediaTargetPath, type GameMediaKind } from './gameMediaKinds.ts';
+import { fileSizeOf } from './sourceInventory.ts';
 
 // Папки, где служебное не ищем: медиа и карантин. / Folders not searched: media and quarantine.
 const SKIP_DIRS = /^(images|videos|marquees|media|downloaded_media|_duplicates_1g1r|_baddumps_junk)$/i;
@@ -69,13 +71,16 @@ export async function carryRomMedia(
   norm: (name: string) => string,
   destHome: any,
   newStem: string,
-  policy: ExistingFilePolicy = 'keep_old'
+  policy: ExistingFilePolicy = 'keep_old',
+  /** Какие слоты переносить (выбор в мастере); по умолчанию все. / Slots to carry; all by default. */
+  only?: ReadonlySet<MediaSlot>
 ): Promise<CarryMediaResult> {
   const out: CarryMediaResult = { copied: 0, skipped: 0 };
   if (!idx || !destHome || !newStem) return out;
   const slots = lookupLocalMedia(idx, romStem, title, norm);
   if (!slots) return out;
   for (const slot of ['image', 'thumb', 'marquee', 'video'] as MediaSlot[]) {
+    if (only && !only.has(slot)) continue;
     const entry = slots[slot];
     if (!entry) continue;
     try {
@@ -217,10 +222,9 @@ export async function planServiceCarry(
         }
         if (depth < MAX_SERVICE_DEPTH) await walk(e, depth + 1);
       } else {
-        try {
-          const f = await e.getFile();
-          if (isKnownBiosFile(e.name, f.size)) await add('bios', e, []);
-        } catch {}
+        // Размер без чтения файла (в нативном режиме getFile читает его целиком).
+        // Size without reading the file (in native mode getFile reads all of it).
+        if (isKnownBiosFile(e.name, await fileSizeOf(e))) await add('bios', e, []);
       }
     }
   };
@@ -273,4 +277,173 @@ export async function applyServiceCarry(
     } catch {}
   }
   return out;
+}
+
+// ---------- остальные виды медиа: фон, карты, мануалы, 3D-коробка… / other media kinds ----------
+
+interface ExtraMediaEntry {
+  kind: GameMediaKind;
+  handle: any;
+  ext: string;
+}
+
+/** Медиа папки консоли, которое не входит в 4 основных слота. / Console folder media outside the 4 core slots. */
+export interface ExtraMediaIndex {
+  byStem: Map<string, ExtraMediaEntry[]>;
+  byKey: Map<string, ExtraMediaEntry[]>;
+  files: number;
+}
+
+const EXTRA_INDEX_DEPTH = 4;
+
+/**
+ * Индекс фонов, карт, мануалов и т. п. в папке консоли источника (media/<вид>/, images/<ром>-map…).
+ * Index of fan art, maps, manuals etc. in the source console folder.
+ */
+export async function buildExtraMediaIndex(
+  dir: any,
+  kinds: ReadonlySet<GameMediaKind>,
+  shouldStop: () => boolean = () => false
+): Promise<ExtraMediaIndex> {
+  const idx: ExtraMediaIndex = { byStem: new Map(), byKey: new Map(), files: 0 };
+  if (!dir || kinds.size === 0) return idx;
+  const push = (map: Map<string, ExtraMediaEntry[]>, key: string, e: ExtraMediaEntry) => {
+    if (!key) return;
+    const list = map.get(key) || [];
+    list.push(e);
+    map.set(key, list);
+  };
+  const walk = async (d: any, prefix: string, depth: number) => {
+    for await (const e of d.values()) {
+      if (shouldStop()) return;
+      const name = String(e.name || '');
+      if (!name || name.startsWith('.')) continue;
+      if (e.kind === 'directory') {
+        if (/^(_duplicates_1g1r|_baddumps_junk|hackroms|patch)$/i.test(name)) continue;
+        if (depth < EXTRA_INDEX_DEPTH) await walk(e, prefix ? `${prefix}/${name}` : name, depth + 1);
+        continue;
+      }
+      const c = classifyGameMediaFile(name, prefix);
+      if (!c || !kinds.has(c.kind)) continue;
+      const entry: ExtraMediaEntry = { kind: c.kind, handle: e, ext: extOf(name) };
+      push(idx.byStem, c.stem.toLowerCase(), entry);
+      const key = gameMediaNameKey(c.stem);
+      if (key && !/^\d+$/.test(key)) push(idx.byKey, key, entry);
+      idx.files++;
+    }
+  };
+  await walk(dir, '', 0);
+  return idx;
+}
+
+/**
+ * Копирует дополнительное медиа рома под новым именем по раскладке проекта
+ * (images/<ром>-fanart.png, images/<ром>-map.png, manuals/<ром>.pdf …).
+ * Copies a ROM's extra media under the new name, in the project layout.
+ */
+export async function carryExtraMedia(
+  idx: ExtraMediaIndex | null,
+  romStem: string,
+  title: string,
+  destHome: any,
+  newStem: string,
+  policy: ExistingFilePolicy = 'keep_old'
+): Promise<CarryMediaResult> {
+  const out: CarryMediaResult = { copied: 0, skipped: 0 };
+  if (!idx || idx.files === 0 || !destHome || !newStem) return out;
+  let list = idx.byStem.get(romStem.toLowerCase());
+  if (!list) {
+    for (const k of [gameMediaNameKey(romStem), gameMediaNameKey(title)]) {
+      if (!k || /^\d+$/.test(k)) continue;
+      list = idx.byKey.get(k);
+      if (list) break;
+    }
+  }
+  if (!list) return out;
+  // Один файл на вид и расширение (карта PNG и карта PDF — разные файлы). / One file per kind and extension.
+  const seen = new Set<string>();
+  for (const e of list) {
+    const target = gameMediaTargetPath(e.kind, newStem, e.ext);
+    if (seen.has(target.toLowerCase())) continue;
+    seen.add(target.toLowerCase());
+    try {
+      const segs = target.split('/');
+      const name = segs.pop()!;
+      const dir = await subDir(destHome, segs, true);
+      if (!dir) continue;
+      const size = await fileSizeOf(e.handle);
+      if (await fileAlreadyPlaced(dir, name, size)) {
+        out.skipped++;
+        continue;
+      }
+      let exists = false;
+      try {
+        await dir.getFileHandle(name);
+        exists = true;
+      } catch {}
+      if (exists && policy !== 'replace') {
+        out.skipped++;
+        continue;
+      }
+      await writeBytes(dir, name, await e.handle.getFile());
+      out.copied++;
+    } catch {
+      // Один битый файл не останавливает перенос. / One broken file does not stop the transfer.
+    }
+  }
+  return out;
+}
+
+// ---------- патчи и читы: в patch/ и cheats/ папки консоли / patches and cheats ----------
+
+export interface LooseCarryResult {
+  copied: number;
+  same: number;
+  keptOld: number;
+  replaced: number;
+  keptBoth: number;
+  /** Консоль не понятна — не перенесены. / Console unknown: not carried. */
+  unplaced: string[];
+}
+
+export const emptyLooseResult = (): LooseCarryResult => ({ copied: 0, same: 0, keptOld: 0, replaced: 0, keptBoth: 0, unplaced: [] });
+
+/**
+ * Кладёт файл в папку назначения: такой же (размер и байты) пропускается, отличающийся — по правилу.
+ * Writes a file into the destination: the same one is skipped, a different one follows the policy.
+ */
+export async function carryOneFile(
+  srcHandle: any,
+  dir: any,
+  name: string,
+  policy: ExistingFilePolicy,
+  res: LooseCarryResult
+): Promise<void> {
+  const src = await srcHandle.getFile();
+  let existing: Blob | null = null;
+  try {
+    existing = await (await dir.getFileHandle(name)).getFile();
+  } catch {}
+  if (existing) {
+    if (await sameBytes(src, existing)) {
+      res.same++;
+      return;
+    }
+    if (policy === 'keep_old') {
+      res.keptOld++;
+      return;
+    }
+    if (policy === 'keep_both') {
+      const taken = new Set<string>();
+      for await (const e of dir.values()) taken.add(String(e.name).toLowerCase());
+      await writeBytes(dir, uniqueSiblingName(name, (n) => taken.has(n)), src);
+      res.keptBoth++;
+      return;
+    }
+    await writeBytes(dir, name, src);
+    res.replaced++;
+    return;
+  }
+  await writeBytes(dir, name, src);
+  res.copied++;
 }
