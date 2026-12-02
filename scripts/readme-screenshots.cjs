@@ -42,7 +42,7 @@ const out = process.argv[2] || 'docs/screenshots';
   const vb = p.getByRole('button', { name: /View build/ });
   console.log('viewbuild buttons', await vb.count());
   if (await vb.count()) { await vb.first().click(); await shot('build-view'); await p.keyboard.press('Escape'); await p.waitForTimeout(500); }
-  await click(/^Environment/, {exact:false}); await shot('environment');
+  await click(/^Emulators & BIOS/, {exact:false}); await shot('environment');
   const bios = p.getByRole('button', { name: /^BIOS/ });
   console.log('bios', await bios.count());
   if (await bios.count()) { await bios.first().click(); await shot('bios'); }
