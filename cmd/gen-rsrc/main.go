@@ -391,7 +391,7 @@ func win11ManifestXML(dpiSettings string) string {
 const win11ManifestTemplate = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity type="win32" name="AegisROM.Desktop.App" version="0.6.0.0" processorArchitecture="amd64"/>
-  <description>AegisROM — R36S &amp; Retro Console ROM Cataloger &amp; Scraper</description>
+  <description>AegisROM — ROM library manager for retro consoles and handhelds</description>
   <dependency>
     <dependentAssembly>
       <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
