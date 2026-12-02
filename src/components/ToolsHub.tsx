@@ -74,6 +74,8 @@ export interface HubGroup {
   tone: HubTone;
   badge: string;
   tools: HubTool[];
+  /** Text key suffix for the title and hint when it differs from id (hub.group.<label>). */
+  label?: string;
 }
 
 export interface HubMode<M extends string> {
@@ -207,9 +209,9 @@ export function ToolSections<M extends string>({
                   <button
                     key={g.id}
                     type="button"
-                    data-tool={`hubg.${g.id}`}
+                    data-tool={`hubg.${g.label ?? g.id}`}
                     data-hub-group={`${mode.id}.${g.id}`}
-                    data-tool-label={t(`hub.group.${g.id}`)}
+                    data-tool-label={t(`hub.group.${g.label ?? g.id}`)}
                     onClick={() => {
                       setTip(null);
                       onOpen(mode.id, g.id);
@@ -223,7 +225,7 @@ export function ToolSections<M extends string>({
                   >
                     <GroupArt group={g} tools={tools} />
                     <div className="mt-2 truncate text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-accent dark:group-hover:text-accent-dark">
-                      {t(`hub.group.${g.id}`)}
+                      {t(`hub.group.${g.label ?? g.id}`)}
                     </div>
                     <div className="line-clamp-2 text-xs text-slate-500 dark:text-slate-400">
                       {tools.map((x) => t(`hub.tool.${x.id}.title`)).join(' · ')}
@@ -248,9 +250,9 @@ export function ToolSections<M extends string>({
               <span className={`flex h-7 w-7 items-center justify-center rounded-lg ${TONE_ICON[tip.group.tone]}`}>
                 <tip.group.icon className="h-4 w-4" />
               </span>
-              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{t(`hub.group.${tip.group.id}`)}</span>
+              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{t(`hub.group.${tip.group.label ?? tip.group.id}`)}</span>
             </div>
-            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">{t(`hub.group.${tip.group.id}.desc`)}</p>
+            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">{t(`hub.group.${tip.group.label ?? tip.group.id}.desc`)}</p>
             <ul className="mt-2 space-y-1.5">
               {tip.group.tools
                 .filter((x) => !x.hidden)
@@ -338,7 +340,7 @@ export const ToolWindow: React.FC<{
           <div className="min-w-0 flex-1">
             {group && siblings.length > 1 && (
               <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                {t(`hub.group.${group.id}`)}
+                {t(`hub.group.${group.label ?? group.id}`)}
               </div>
             )}
             <h2 id={`hub-w-${tool.id}`} className="text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -420,12 +422,13 @@ const tool = (t: T, id: string, icon: LucideIcon, group: string): HubTool => ({
   badge: t(`hub.badge.${group}`),
 });
 
-const grp = (t: T, id: string, tools: [string, LucideIcon][]): HubGroup => ({
+const grp = (t: T, id: string, tools: [string, LucideIcon][], label?: string): HubGroup => ({
   id,
   icon: GROUP_LOOK[id].icon,
   tone: GROUP_LOOK[id].tone,
   badge: t(`hub.badge.${id}`),
   tools: tools.map(([tid, icon]) => tool(t, tid, icon, id)),
+  ...(label ? { label } : {}),
 });
 
 export function hubGroups(t: T, mode: HubModeId): HubGroup[] {
@@ -446,9 +449,11 @@ export function hubGroups(t: T, mode: HubModeId): HubGroup[] {
   if (mode === 'sd_folder') {
     return [
       grp(t, 'card', [['sdCard', Usb], ['sdRepair', Stethoscope]]),
-      grp(t, 'media', [['scraper', Sparkles]]),
-      grp(t, 'names', [['onlineRename', Globe], ['xmlRename', FileCode2]]),
-      grp(t, 'order', [['g1r', Layers], ['cleanup', FolderSearch]]),
+      // Свои названия, чтобы не путать с одноимёнными плитками Библиотеки.
+      // Own titles so they are not confused with the Library tiles of the same kind.
+      grp(t, 'media', [['scraper', Sparkles]], 'sdMedia'),
+      grp(t, 'names', [['onlineRename', Globe], ['xmlRename', FileCode2]], 'sdNames'),
+      grp(t, 'order', [['g1r', Layers], ['cleanup', FolderSearch]], 'sdOrder'),
     ];
   }
   // Хаки и патчи живут в Комбайне (запрос Valentin 2026-12-01). / Hacks & patches live in Combine.
