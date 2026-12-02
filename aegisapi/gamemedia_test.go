@@ -130,3 +130,63 @@ func TestGameMediaRoutesAndKinds(t *testing.T) {
 		t.Errorf("cover = %s", res[0].BoxArtURL)
 	}
 }
+
+// Единая папка: ром в roms/16bit/snes, медиа в media/16bit/snes (ядро путей). Раньше «Медиа игры» было пустым.
+// Single folder: ROM in roms/16bit/snes, media in media/16bit/snes (path core). "Game media" used to be empty.
+func TestGameMediaSingleFolderMirror(t *testing.T) {
+	root := t.TempDir()
+	romDir := filepath.Join(root, "roms", "2_16bit", "snes")
+	mediaDir := filepath.Join(root, "media", "2_16bit", "snes")
+	for _, d := range []string{romDir, filepath.Join(mediaDir, "images"), filepath.Join(mediaDir, "videos")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "aegisrom-layout.json"), []byte(`{"app":"AegisROM","layout":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rom := filepath.Join(romDir, "Chrono Trigger (USA).sfc")
+	files := map[string]string{
+		rom: "rom",
+		filepath.Join(mediaDir, "images", "Chrono Trigger (USA)-image.png"): "png",
+		filepath.Join(mediaDir, "videos", "Chrono Trigger (USA)-video.mp4"): "mp4",
+	}
+	for p, body := range files {
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := LayoutMediaDirForRomDir(romDir); got != mediaDir {
+		t.Fatalf("LayoutMediaDirForRomDir = %q want %q", got, mediaDir)
+	}
+	if got := LayoutMediaDirForRomDir(filepath.Join(t.TempDir(), "snes")); got != "" {
+		t.Fatalf("outside a single folder: %q", got)
+	}
+	kinds := map[string]bool{}
+	for _, f := range ListGameMedia(rom) {
+		kinds[f.Kind] = true
+	}
+	if !kinds["boxart"] || !kinds["video"] {
+		t.Fatalf("mirror media not found: %v", kinds)
+	}
+
+	mux := http.NewServeMux()
+	RegisterGameMediaRoutes(mux, nil)
+	q := url.Values{"romFileName": {"Chrono Trigger (USA).sfc"}, "consoleCode": {"snes"}, "relativePath": {"2_16bit/snes/Chrono Trigger (USA).sfc"}, "libraryPath": {filepath.Join(root, "roms")}}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/native/fs/game-media?"+q.Encode(), nil))
+	var resp struct {
+		OK    bool `json:"ok"`
+		Items []struct{ Kind, URL string }
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || !resp.OK || len(resp.Items) != 2 {
+		t.Fatalf("list: %v %s", err, rec.Body.String())
+	}
+	for _, it := range resp.Items {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", it.URL, nil))
+		if rec.Code != 200 {
+			t.Errorf("%s: %d", it.URL, rec.Code)
+		}
+	}
+}

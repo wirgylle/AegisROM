@@ -2,11 +2,14 @@ import React, { useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { LucideIcon } from 'lucide-react';
 import {
+  ArrowLeft,
   Boxes,
+  ChevronRight,
   Database,
   Disc3,
   FileCode2,
   FileSpreadsheet,
+  FolderInput,
   FolderSearch,
   FolderTree,
   Globe,
@@ -30,10 +33,10 @@ import { useI18n } from '../i18n/translations';
 /**
  * RU: Раздел «Инструменты» карточками, как обложки в Библиотеке.
  *     Крупные вкладки режима, группы карточек с картинкой, описание при наведении,
- *     и одно окно по центру, в котором открывается выбранный инструмент.
+ *     выбранный инструмент открывается страницей в средней колонке.
  * EN: Card-based Tools section that looks like the Library box art grid.
- *     Big mode tabs, groups of picture cards, a hover description,
- *     and one centered window where the chosen tool opens.
+ *     Big mode tabs, groups of picture cards, a hover description;
+ *     the chosen tool opens as a page in the middle column.
  */
 
 export type HubTone = 'blue' | 'emerald' | 'violet' | 'amber' | 'rose' | 'cyan' | 'slate';
@@ -73,6 +76,8 @@ export interface HubGroup {
   tone: HubTone;
   badge: string;
   tools: HubTool[];
+  /** Text key suffix for the title and hint when it differs from id (hub.group.<label>). */
+  label?: string;
 }
 
 export interface HubMode<M extends string> {
@@ -206,9 +211,9 @@ export function ToolSections<M extends string>({
                   <button
                     key={g.id}
                     type="button"
-                    data-tool={`hubg.${g.id}`}
+                    data-tool={`hubg.${g.label ?? g.id}`}
                     data-hub-group={`${mode.id}.${g.id}`}
-                    data-tool-label={t(`hub.group.${g.id}`)}
+                    data-tool-label={t(`hub.group.${g.label ?? g.id}`)}
                     onClick={() => {
                       setTip(null);
                       onOpen(mode.id, g.id);
@@ -222,7 +227,7 @@ export function ToolSections<M extends string>({
                   >
                     <GroupArt group={g} tools={tools} />
                     <div className="mt-2 truncate text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-accent dark:group-hover:text-accent-dark">
-                      {t(`hub.group.${g.id}`)}
+                      {t(`hub.group.${g.label ?? g.id}`)}
                     </div>
                     <div className="line-clamp-2 text-xs text-slate-500 dark:text-slate-400">
                       {tools.map((x) => t(`hub.tool.${x.id}.title`)).join(' · ')}
@@ -247,9 +252,9 @@ export function ToolSections<M extends string>({
               <span className={`flex h-7 w-7 items-center justify-center rounded-lg ${TONE_ICON[tip.group.tone]}`}>
                 <tip.group.icon className="h-4 w-4" />
               </span>
-              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{t(`hub.group.${tip.group.id}`)}</span>
+              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{t(`hub.group.${tip.group.label ?? tip.group.id}`)}</span>
             </div>
-            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">{t(`hub.group.${tip.group.id}.desc`)}</p>
+            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">{t(`hub.group.${tip.group.label ?? tip.group.id}.desc`)}</p>
             <ul className="mt-2 space-y-1.5">
               {tip.group.tools
                 .filter((x) => !x.hidden)
@@ -272,121 +277,135 @@ export function ToolSections<M extends string>({
 }
 
 /**
- * RU: Окно знает группы текущего раздела, чтобы показать вкладки соседних инструментов группы.
- * EN: The window knows the groups of the current section to show tabs for the group's other tools.
+ * RU: Страница знает группы текущего раздела (вкладки соседних инструментов) и название раздела (крошки).
+ * EN: The page knows the groups of the current section (tabs of sibling tools) and the section name (breadcrumbs).
  */
-export const HubNavContext = React.createContext<{ groups: HubGroup[]; onSwitch: (id: string) => void } | null>(null);
+export const HubNavContext = React.createContext<{
+  groups: HubGroup[];
+  onSwitch: (id: string) => void;
+  modeLabel?: string;
+} | null>(null);
 
 /* ------------------------------------------------------------------ */
-/* Centered tool window                                               */
+/* Tool page in the middle column                                     */
 /* ------------------------------------------------------------------ */
 
 /**
- * RU: Окно инструмента. Содержимое смонтировано всегда (скрыто, пока окно закрыто), чтобы не терялось
- *     состояние панелей (логин ScreenScraper, выбранный патч, ход проверки) при закрытии окна.
- * EN: Tool window. Its content stays mounted (hidden while closed) so panel state (ScreenScraper login,
- *     chosen patch, check progress) survives closing the window.
+ * RU: Инструмент открывается в средней колонке вместо карточек (аудит UI 2026-12-02): сверху «← Инструменты»
+ *     и крошки, затем название группы с коротким описанием и вкладки инструментов группы. Описание самого
+ *     инструмента не повторяется: его показывает карточка внутри. Содержимое смонтировано всегда (скрыто,
+ *     пока страница закрыта), чтобы не терялось состояние панелей (логин ScreenScraper, выбранный патч).
+ * EN: A tool opens in the middle column instead of the cards (UI audit 2026-12-02): "← Tools" and breadcrumbs
+ *     on top, then the group title with a short description and tabs for the group's tools. The tool's own
+ *     description is not repeated: the card inside shows it. Content stays mounted (hidden while closed)
+ *     so panel state (ScreenScraper login, chosen patch) survives.
  */
 export const ToolWindow: React.FC<{
   tool: HubTool;
   open: boolean;
   onClose: () => void;
+  /** Kept for callers; the page always takes the full middle column. */
   wide?: boolean;
   children: React.ReactNode;
-}> = ({ tool, open, onClose, wide, children }) => {
+}> = ({ tool, open, onClose, children }) => {
   const { t } = useI18n();
   const boxRef = useRef<HTMLDivElement>(null);
   const nav = useContext(HubNavContext);
   const group = nav?.groups.find((g) => g.tools.some((x) => x.id === tool.id));
   const siblings = group ? group.tools.filter((x) => !x.hidden) : [];
-  const Icon = tool.icon;
+  const groupKey = group ? `hub.group.${group.label ?? group.id}` : '';
+  const title = group ? t(groupKey) : t(`hub.tool.${tool.id}.title`);
+  const desc = group ? t(`${groupKey}.desc`) : t(`hub.tool.${tool.id}.desc`);
+  const Icon = group?.icon ?? tool.icon;
 
   useEffect(() => {
-    if (open) boxRef.current?.focus();
-  }, [open]);
+    if (!open) return;
+    boxRef.current?.scrollIntoView({ block: 'start' });
+    // Esc возвращает к карточкам, если поверх не открыто окно. / Esc goes back unless a dialog is on top.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.querySelector('[aria-modal="true"]:not([hidden])')) return;
+      onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
-  return createPortal(
+  return (
     <div
+      ref={boxRef}
       hidden={!open}
-      className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[1px]"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      role="region"
+      aria-labelledby={`hub-w-${tool.id}`}
+      data-hub-window={tool.id}
+      className="space-y-4 scroll-mt-4"
     >
-      <div
-        ref={boxRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={`hub-w-${tool.id}`}
-        data-hub-window={tool.id}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.stopPropagation();
-            onClose();
-          }
-        }}
-        className={`flex max-h-[calc(100vh-2rem)] w-full ${
-          wide || siblings.length > 3 ? 'max-w-4xl' : 'max-w-3xl'
-        } flex-col overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl outline-none`}
-      >
-        <div className="flex items-start gap-3 border-b border-slate-200 dark:border-slate-800 px-5 py-4">
-          <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${TONE_ICON[tool.tone]}`}>
-            <Icon className="h-5 w-5" />
-          </span>
-          <div className="min-w-0 flex-1">
-            {group && siblings.length > 1 && (
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                {t(`hub.group.${group.id}`)}
-              </div>
-            )}
-            <h2 id={`hub-w-${tool.id}`} className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              {t(`hub.tool.${tool.id}.title`)}
-            </h2>
-            <p className="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              {t(`hub.tool.${tool.id}.desc`)}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            title={t('hub.close')}
-            aria-label={t('hub.close')}
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100 cursor-pointer"
-          >
-            <X className="h-5 w-5" />
+      <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+        <button
+          type="button"
+          onClick={onClose}
+          data-hub-back
+          className="flex items-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          <span>{t('hub.back')}</span>
+          <kbd className="ml-1 rounded border border-slate-300 dark:border-slate-600 px-1 font-sans text-[10px] font-medium text-slate-500 dark:text-slate-400">Esc</kbd>
+        </button>
+        <nav aria-label={t('hub.crumbs')} className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400">
+          <button type="button" onClick={onClose} className="font-semibold text-accent dark:text-accent-dark hover:underline cursor-pointer">
+            {t('hub.back')}
           </button>
-        </div>
-        {nav && siblings.length > 1 && (
-          <div role="tablist" className="flex flex-wrap gap-1 border-b border-slate-200 dark:border-slate-800 px-3 pt-2">
-            {siblings.map((x) => {
-              const active = x.id === tool.id;
-              const TI = x.icon;
-              return (
-                <button
-                  key={x.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  data-hub-tab={x.id}
-                  onClick={() => nav.onSwitch(x.id)}
-                  className={`flex shrink-0 items-center gap-1.5 rounded-t-lg border-b-2 px-3 py-2 text-xs font-semibold cursor-pointer transition ${
-                    active
-                      ? 'border-accent text-accent dark:text-accent-dark bg-accent-soft/60 dark:bg-accent-soft-dark'
-                      : 'border-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <TI className="h-3.5 w-3.5" />
-                  {t(`hub.tool.${x.id}.title`)}
-                </button>
-              );
-            })}
-          </div>
-        )}
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4 text-xs [&>button]:w-full [&>button]:justify-center [&>button]:py-3">{children}</div>
+          {nav?.modeLabel && (
+            <>
+              <ChevronRight className="h-3.5 w-3.5" />
+              <span>{nav.modeLabel}</span>
+            </>
+          )}
+          <ChevronRight className="h-3.5 w-3.5" />
+          <span className="text-slate-800 dark:text-slate-200">{title}</span>
+        </nav>
       </div>
-    </div>,
-    document.body
+
+      <div className="flex items-start gap-3">
+        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${TONE_ICON[tool.tone]}`}>
+          <Icon className="h-5 w-5" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 id={`hub-w-${tool.id}`} className="text-xl font-semibold leading-tight text-slate-900 dark:text-slate-100">
+            {title}
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{desc}</p>
+        </div>
+      </div>
+
+      {nav && siblings.length > 1 && (
+        <div role="tablist" className="flex flex-wrap gap-1 border-b border-slate-200 dark:border-slate-800">
+          {siblings.map((x) => {
+            const active = x.id === tool.id;
+            const TI = x.icon;
+            return (
+              <button
+                key={x.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-hub-tab={x.id}
+                onClick={() => nav.onSwitch(x.id)}
+                className={`flex shrink-0 items-center gap-1.5 rounded-t-lg border-b-2 px-3 py-2 text-xs font-semibold cursor-pointer transition ${
+                  active
+                    ? 'border-accent text-accent dark:text-accent-dark bg-accent-soft/60 dark:bg-accent-soft-dark'
+                    : 'border-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <TI className="h-3.5 w-3.5" />
+                {t(`hub.tool.${x.id}.title`)}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <div className="space-y-3 text-xs [&>button]:w-full [&>button]:justify-center [&>button]:py-3">{children}</div>
+    </div>
   );
 };
 
@@ -419,19 +438,20 @@ const tool = (t: T, id: string, icon: LucideIcon, group: string): HubTool => ({
   badge: t(`hub.badge.${group}`),
 });
 
-const grp = (t: T, id: string, tools: [string, LucideIcon][]): HubGroup => ({
+const grp = (t: T, id: string, tools: [string, LucideIcon][], label?: string): HubGroup => ({
   id,
   icon: GROUP_LOOK[id].icon,
   tone: GROUP_LOOK[id].tone,
   badge: t(`hub.badge.${id}`),
   tools: tools.map(([tid, icon]) => tool(t, tid, icon, id)),
+  ...(label ? { label } : {}),
 });
 
 export function hubGroups(t: T, mode: HubModeId): HubGroup[] {
   if (mode === 'library') {
     return [
       grp(t, 'base', [['scan', ScanSearch], ['gameData', FileSpreadsheet]]),
-      grp(t, 'media', [['scraper', Sparkles], ['mediaFolders', ImageIcon], ['screenscraper', KeyRound]]),
+      grp(t, 'media', [['scraper', Sparkles], ['mediaFolders', ImageIcon], ['extrasSort', FolderInput], ['screenscraper', KeyRound]]),
       grp(t, 'names', [
         ['romCheck', ShieldCheck],
         ['dat', Database],
@@ -445,14 +465,16 @@ export function hubGroups(t: T, mode: HubModeId): HubGroup[] {
   if (mode === 'sd_folder') {
     return [
       grp(t, 'card', [['sdCard', Usb], ['sdRepair', Stethoscope]]),
-      grp(t, 'media', [['scraper', Sparkles]]),
-      grp(t, 'names', [['onlineRename', Globe], ['xmlRename', FileCode2]]),
-      grp(t, 'order', [['g1r', Layers], ['cleanup', FolderSearch]]),
+      // Свои названия, чтобы не путать с одноимёнными плитками Библиотеки.
+      // Own titles so they are not confused with the Library tiles of the same kind.
+      grp(t, 'media', [['scraper', Sparkles]], 'sdMedia'),
+      grp(t, 'names', [['onlineRename', Globe], ['xmlRename', FileCode2]], 'sdNames'),
+      grp(t, 'order', [['g1r', Layers], ['cleanup', FolderSearch]], 'sdOrder'),
     ];
   }
   // Хаки и патчи живут в Комбайне (запрос Valentin 2026-12-01). / Hacks & patches live in Combine.
   return [
-    grp(t, 'buffer', [['buffer', Inbox]]),
+    grp(t, 'buffer', [['buffer', Inbox], ['extrasSort', FolderInput]]),
     grp(t, 'mass', [['mass', Boxes]]),
     grp(t, 'hacks', [['patcher', Wand2]]),
   ];

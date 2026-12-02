@@ -5,9 +5,10 @@
  */
 
 import { MULTI_DBS_DISK_KEY, writeDiskValue } from './nativeStorage';
-import { reviveNativeHandle } from './nativeFs';
+import { isNativeFsEnabled, reviveNativeHandle } from './nativeFs';
 import { MediaKindIndex, stripBlobMedia, stripMediaSuffix } from './mediaKinds';
 import { isManualFile, isNonCoverDir, manualStem } from './skraperMedia';
+import { ScanMediaIndex } from './scanMediaIndex';
 import { classifyGameMediaFile, gameMediaNameKey, NON_COVER_KINDS, type GameMediaKind } from './gameMediaKinds';
 
 const IDB_NAME = 'AegisROM_FS_Handles_v5';
@@ -19,6 +20,22 @@ export interface StoredDirHandleRecord {
   libraryPathHint?: string;
   updatedAt: string;
   handle: any; // FileSystemDirectoryHandle
+}
+
+/**
+ * RU: Папка из IndexedDB, пригодная сейчас. Когда файлы идут через Go, сохранённая папка браузера
+ * (File System Access API, Edge до 0.7.2) не годится: запись через неё в Edge спрашивает
+ * «Сохранить файл?» на каждый .xml. Такую считаем не выбранной, приложение попросит указать
+ * папку заново (один раз), дальше папка хранится как путь на диске.
+ * EN: A folder from IndexedDB usable now. When files go through Go, a saved browser folder (File
+ * System Access API, Edge before 0.7.2) is not: writes through it in Edge ask "Save file?" for every
+ * .xml. It counts as not chosen, the app asks for the folder again (once), then it is kept as a disk path.
+ */
+function usableRecord(r: StoredDirHandleRecord | null | undefined): StoredDirHandleRecord | null {
+  if (!r) return null;
+  const handle = reviveNativeHandle(r.handle);
+  if (isNativeFsEnabled() && !handle?.__aegisNativeFs) return null;
+  return { ...r, handle };
 }
 
 function openHandleDb(): Promise<IDBDatabase> {
@@ -77,8 +94,7 @@ export async function loadDirectoryHandleRecord(
       const store = tx.objectStore(IDB_STORE);
       const req = store.get(key);
       req.onsuccess = () => {
-        const r = (req.result as StoredDirHandleRecord) || null;
-        resolve(r ? { ...r, handle: reviveNativeHandle(r.handle) } : null);
+        resolve(usableRecord(req.result as StoredDirHandleRecord));
       };
       req.onerror = () => resolve(null);
     });
@@ -99,13 +115,36 @@ export async function listAllSavedDirectoryHandles(): Promise<StoredDirHandleRec
       req.onsuccess = () =>
         resolve(
           Array.isArray(req.result)
-            ? req.result.map((r: StoredDirHandleRecord) => ({ ...r, handle: reviveNativeHandle(r.handle) }))
+            ? req.result
+                .map((r: StoredDirHandleRecord) => usableRecord(r))
+                .filter((r: StoredDirHandleRecord | null): r is StoredDirHandleRecord => r !== null)
             : []
         );
       req.onerror = () => resolve([]);
     });
     db.close();
     return list;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Имена сохранённых папок браузера, которые больше не используются (см. usableRecord).
+ * Names of saved browser folders that are no longer used (see usableRecord).
+ */
+export async function listLegacyBrowserFolderNames(): Promise<string[]> {
+  if (!isNativeFsEnabled()) return [];
+  try {
+    const db = await openHandleDb();
+    const raw = await new Promise<StoredDirHandleRecord[]>((resolve) => {
+      const req = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+      req.onerror = () => resolve([]);
+    });
+    db.close();
+    const names = raw.filter((r) => r && !r.handle?.__aegisNativeFs).map((r) => r.folderName || r.key);
+    return Array.from(new Set(names));
   } catch {
     return [];
   }
@@ -185,6 +224,11 @@ export interface HydratedMediaIndex {
    * Which media kinds a name has (cover, fan art, maps, cartridge, manual…), for the "Media" filter.
    */
   kindsByStem: Map<string, Set<GameMediaKind>>;
+  /**
+   * Те же картинки и видео с путём файла: ром берёт медиа из своей папки консоли (иерархия папок).
+   * The same images and videos with their paths: a ROM takes media from its own console folder.
+   */
+  scoped: ScanMediaIndex<File>;
 }
 
 /** Виды медиа строки по индексу. / A row's media kinds from the index. */
@@ -217,6 +261,7 @@ export async function collectLocalMediaFromHandle(
   const kinds = new MediaKindIndex<File>();
   const manualsByStem = new Map<string, { file: File; path: string }>();
   const kindsByStem = new Map<string, Set<GameMediaKind>>();
+  const scoped = new ScanMediaIndex<File>();
 
   const registerFile = (file: File, dirName: string, path: string) => {
     const low = file.name.toLowerCase();
@@ -260,6 +305,7 @@ export async function collectLocalMediaFromHandle(
       if (anySuffix && !imagesByStem.has(anySuffix)) imagesByStem.set(anySuffix, file);
       kinds.addFile([rawNoExt, strippedSuffix, anySuffix, normKey], file.name, dirName, file);
     }
+    scoped.add(isImg ? [rawNoExt, strippedSuffix, stripMediaSuffix(file.name).toLowerCase(), normKey] : [rawNoExt, strippedSuffix, normKey], file.name, dirName, path, file, isVid);
   };
 
   async function walk(dirHandle: any, depth: number, prefix: string) {
@@ -286,7 +332,7 @@ export async function collectLocalMediaFromHandle(
 
   await walk(rootHandle, 0, '');
   for (const extra of extraRoots) if (extra && extra !== rootHandle) await walk(extra, 0, '');
-  return { imagesByStem, videosByStem, kinds, manualsByStem, kindsByStem };
+  return { imagesByStem, videosByStem, kinds, manualsByStem, kindsByStem, scoped };
 }
 
 /**

@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -194,7 +195,31 @@ type GameMediaFile struct {
 func gameMediaBases(romPath string) ([]string, []string) {
 	dir := filepath.Dir(romPath)
 	stem := strings.TrimSuffix(filepath.Base(romPath), filepath.Ext(romPath))
-	return []string{dir, filepath.Dir(dir)}, []string{stem, filepath.Base(dir)}
+	bases := []string{dir, filepath.Dir(dir)}
+	// Единая папка: медиа в media/<путь от roms/> (ядро путей). Без этого «Медиа игры» было пустым.
+	// Single folder: media in media/<path under roms/> (path core). Without it "Game media" was empty.
+	if m := LayoutMediaDirForRomDir(dir); m != "" {
+		bases = append(bases, m)
+		if filepath.Base(dir) == stem {
+			// Многодисковая игра в своей папке: медиа лежит у консоли. / A multi-disc game folder: media sits at the console.
+			bases = append(bases, filepath.Dir(m))
+		}
+	}
+	return bases, []string{stem, filepath.Base(dir)}
+}
+
+// gameMediaBaseIndex: номер базы из запроса (b=…, старое up=1 = 1). / The base index from the query.
+func gameMediaBaseIndex(q url.Values, n int) int {
+	if v := q.Get("b"); v != "" {
+		if i, err := strconv.Atoi(v); err == nil && i >= 0 && i < n {
+			return i
+		}
+		return 0
+	}
+	if q.Get("up") == "1" && n > 1 {
+		return 1
+	}
+	return 0
 }
 
 // ListGameMedia ищет медиа рома в раскладке проекта и в media/<вид>/ рядом с ромом и уровнем выше.
@@ -316,8 +341,11 @@ func RegisterGameMediaRoutes(mux *http.ServeMux, touch func()) {
 		for _, f := range ListGameMedia(rom) {
 			q := romQuery(r.URL.Query())
 			q.Set("rel", f.Rel)
-			if f.Base != bases[0] {
-				q.Set("up", "1")
+			for bi, b := range bases {
+				if b == f.Base && bi > 0 {
+					q.Set("b", strconv.Itoa(bi))
+					break
+				}
 			}
 			items = append(items, item{Kind: f.Kind, Name: f.Name, Size: f.Size, URL: "/api/native/fs/game-media/file?" + q.Encode()})
 		}
@@ -336,10 +364,7 @@ func RegisterGameMediaRoutes(mux *http.ServeMux, touch func()) {
 			return
 		}
 		bases, stems := gameMediaBases(rom)
-		base := bases[0]
-		if q.Get("up") == "1" {
-			base = bases[1]
-		}
+		base := bases[gameMediaBaseIndex(q, len(bases))]
 		rel := filepath.FromSlash(strings.ReplaceAll(q.Get("rel"), "\\", "/"))
 		if rel == "" || filepath.IsAbs(rel) {
 			http.Error(w, "bad path", http.StatusBadRequest)

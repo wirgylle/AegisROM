@@ -145,6 +145,7 @@ import {
 } from '../utils/buildUpdate';
 import { BuildUpdateModal, type BuildUpdateScanResult } from './BuildUpdateModal';
 import { isNativeFsEnabled, nativeCopyFile } from '../utils/nativeFs';
+import { TOOLS_CHANGED_EVENT, fetchToolsStatus, normalizeToolsStatus, type ToolsStatus } from '../utils/toolsDir';
 
 /**
  * Обновление записанной сборки: что передать конвейеру выгрузки.
@@ -307,17 +308,12 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
     'all' | 'age' | 'mood_audience' | 'genre' | 'bitness' | 'status'
   >('all');
 
-  // Merge user's scanned ROMs with built-in catalog so all thematic categories (6+, 10+, 14+, 18+, girls, 8/16/32-bit) are rich and populated
+  // Своя библиотека без примеров: счётчики «Сборок» равны Библиотеке (B4/Q5).
+  // Встроенные примеры показываются, только пока библиотека пуста.
+  // Own library only: Builds counters match the Library (B4/Q5).
+  // Built-in examples are shown only while the library is empty.
   const allEnrichedGames: EnrichedBuildGame[] = useMemo(() => {
-    const baseList =
-      scannedRows.length > 0
-        ? [
-            ...scannedRows,
-            ...BUILTIN_EXTENDED_GAMES.filter(
-              (b) => !scannedRows.some((s) => s.title.toLowerCase() === b.title.toLowerCase())
-            ),
-          ]
-        : BUILTIN_EXTENDED_GAMES;
+    const baseList = scannedRows.length > 0 ? scannedRows : BUILTIN_EXTENDED_GAMES;
     return baseList.map(enrichGameForBuild);
   }, [scannedRows]);
 
@@ -327,14 +323,9 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
   const [customBuildName, setCustomBuildName] = useState<string>(
     () => tf('builds.saved.defaultName', { profile: 'AegisROM v0.5' })
   );
-  const [queuedGameIds, setQueuedGameIds] = useState<string[]>([
-    'b_psx_1',
-    'b_psx_2',
-    'b_psx_3',
-    'b_gen_1',
-    'b_snes_1',
-    'b_gba_1',
-  ]);
+  // Задание начинается пустым (раньше тут были демо-игры из прототипа, Q6).
+  // The queue starts empty (it used to hold prototype demo games, Q6).
+  const [queuedGameIds, setQueuedGameIds] = useState<string[]>([]);
   const [filterPassCount, setFilterPassCount] = useState<number>(1);
 
   const queuedGames = useMemo(() => {
@@ -665,40 +656,39 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
     checked: boolean;
     available: boolean;
     path: string;
-  }>({ checked: false, available: false, path: '' });
+    /** Откуда взят chdman (ключ extTools.src.*). / Where chdman came from (extTools.src.* key). */
+    source: string;
+    /** Куда класть chdman, если его нет. / Where to put chdman when it is missing. */
+    toolsDir: string;
+    exe: string;
+  }>({ checked: false, available: false, path: '', source: '', toolsDir: '', exe: 'chdman' });
+
+  const applyToolsStatus = (data: ToolsStatus | null) => {
+    setChdmanStatus({
+      checked: true,
+      available: Boolean(data?.chdmanAvailable),
+      path: data?.chdmanPath || '',
+      source: data?.chdmanSource || '',
+      toolsDir: data?.toolsDir || '',
+      exe: data?.chdmanExe || 'chdman',
+    });
+  };
 
   const refreshChdmanStatus = () => {
-    fetch('/api/native/converter/status')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data && data.ok) {
-          setChdmanStatus({
-            checked: true,
-            available: Boolean(data.chdmanAvailable),
-            path: data.chdmanPath || '',
-          });
-        } else {
-          setChdmanStatus({ checked: true, available: false, path: '' });
-        }
-      })
-      .catch(() => {
-        setChdmanStatus({ checked: true, available: false, path: '' });
-      });
+    void fetchToolsStatus().then(applyToolsStatus);
   };
 
   useEffect(() => {
     refreshChdmanStatus();
+    window.addEventListener(TOOLS_CHANGED_EVENT, refreshChdmanStatus);
+    return () => window.removeEventListener(TOOLS_CHANGED_EVENT, refreshChdmanStatus);
   }, [isNativeDesktopHost]);
 
   const handleSelectChdmanExe = async () => {
     try {
       const resp = await fetch('/api/native/converter/select-chdman', { method: 'POST' });
       const data = await resp.json();
-      setChdmanStatus({
-        checked: true,
-        available: Boolean(data.chdmanAvailable),
-        path: data.chdmanPath || '',
-      });
+      applyToolsStatus(normalizeToolsStatus(data));
       if (data.chdmanAvailable) {
         onAddLog?.(tf('builds.conv.chdmanLinkedLog', { path: data.chdmanPath }));
       } else if (data.error) {
@@ -2300,7 +2290,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
 
         const pmReadmeLines: string[] = [
           '==================================================================',
-          `AegisROM v0.7.1 (Beta) — PortMaster (${selectedProfile.shortName})`,
+          `AegisROM v0.7.3 (Beta) — PortMaster (${selectedProfile.shortName})`,
           '==================================================================',
           consoleLaunchNote,
           '',
@@ -2583,7 +2573,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
       '@echo off',
       'chcp 65001 >nul',
       'echo ============================================================================',
-      'echo  AegisROM v0.7.1 (Beta) - Real Build Converter & Folder Hierarchy Export',
+      'echo  AegisROM v0.7.3 (Beta) - Real Build Converter & Folder Hierarchy Export',
       `echo  Build: ${customBuildName} (${conversionPlanRows.length})`,
       `echo  Target: ${selectedProfile.name}`,
       'echo  NOTE: Never performs fake extension renaming!',
@@ -2757,6 +2747,33 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
             <span>{tf('builds.subtab.saved', { count: savedBuilds.length })}</span>
           </button>
         </div>
+      </div>
+
+      {/* Моё устройство: на чём будете играть. Наверху, потому что от него зависят папки и форматы. */}
+      {/* My device: what you will play on. On top because folders and formats depend on it. */}
+      <div
+        data-builds-device
+        className="flex flex-wrap items-center gap-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 rounded-xl p-3 text-xs"
+      >
+        <label
+          htmlFor="builds-my-device"
+          className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100"
+        >
+          <Cpu className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+          <span>{t('builds.conv.targetSystemLabel')}</span>
+        </label>
+        <select
+          id="builds-my-device"
+          value={selectedTargetProfileId}
+          onChange={(e) => handleSelectTargetProfile(e.target.value)}
+          className="min-w-0 flex-1 sm:flex-none sm:min-w-[16rem] bg-white dark:bg-slate-900 border border-blue-500 dark:border-blue-500 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-900 dark:text-slate-100"
+        >
+          {TARGET_SYSTEM_PROFILES.map((prof) => (
+            <option key={prof.id} value={prof.id}>
+              {t(`profile.${prof.id}.name`, prof.name)}
+            </option>
+          ))}
+        </select>
       </div>
 
       {/* ================================================================== */}
@@ -3338,7 +3355,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
                       <td className="py-2 px-3">
                         <div className="flex flex-wrap items-center gap-1">
                           <span className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 font-mono font-bold text-[10px]">
-                            {g.ageRating}
+                            {g.ageRating === 'unknown' ? t('age.unknownShort') : g.ageRating}
                           </span>
                           <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px]">
                             {localizeDifficulty(g.difficulty, t)}
@@ -3387,7 +3404,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
       {buildsSubTab === 'converter_export' && (
         <div className="space-y-4">
           <div className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1">
                   {t('builds.conv.buildNameLabel')}
@@ -3400,22 +3417,6 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1">
-                  {t('builds.conv.targetSystemLabel')}
-                </label>
-                <select
-                  value={selectedTargetProfileId}
-                  onChange={(e) => handleSelectTargetProfile(e.target.value)}
-                  className="w-full bg-white dark:bg-slate-900 border border-blue-500 dark:border-blue-500 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-900 dark:text-slate-100"
-                >
-                  {TARGET_SYSTEM_PROFILES.map((prof) => (
-                    <option key={prof.id} value={prof.id}>
-                      {t(`profile.${prof.id}.name`, prof.name)}
-                    </option>
-                  ))}
-                </select>
-              </div>
             </div>
 
             <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs space-y-1">
@@ -3474,7 +3475,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
                 </div>
                 <div className="text-[11px]">
                   {chdmanStatus.available ? (
-                    <span className="text-emerald-700 dark:text-emerald-400 font-bold">
+                    <span className="text-emerald-700 dark:text-emerald-400 font-bold break-all">
                       {tf('builds.conv.chdmanLinked', { path: chdmanStatus.path })}
                     </span>
                   ) : (
@@ -3483,17 +3484,36 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
                     </span>
                   )}
                 </div>
+                {chdmanStatus.available && chdmanStatus.source && (
+                  <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                    {tf('builds.conv.chdmanFrom', { source: t(`extTools.src.${chdmanStatus.source}`) })}
+                  </div>
+                )}
+                {chdmanStatus.checked && !chdmanStatus.available && chdmanStatus.toolsDir && (
+                  <div className="text-[11px] text-slate-700 dark:text-slate-300 break-all">
+                    {tf('builds.conv.chdmanPutHint', { exe: chdmanStatus.exe, dir: chdmanStatus.toolsDir })}
+                  </div>
+                )}
               </div>
               {isNativeDesktopHost && (
-                <button
-                  type="button"
-                  onClick={handleSelectChdmanExe}
-                  className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-slate-700 border border-blue-400 dark:border-blue-600 text-blue-700 dark:text-blue-300 font-bold text-xs cursor-pointer shrink-0"
-                >
-                  {chdmanStatus.available
-                    ? t('builds.conv.chdmanChangeBtn')
-                    : t('builds.conv.chdmanPickBtn')}
-                </button>
+                <div className="flex flex-wrap gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={refreshChdmanStatus}
+                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 font-bold text-xs cursor-pointer shrink-0"
+                  >
+                    {t('extTools.recheck')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSelectChdmanExe}
+                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-slate-700 border border-blue-400 dark:border-blue-600 text-blue-700 dark:text-blue-300 font-bold text-xs cursor-pointer shrink-0"
+                  >
+                    {chdmanStatus.available
+                      ? t('builds.conv.chdmanChangeBtn')
+                      : t('builds.conv.chdmanPickBtn')}
+                  </button>
+                </div>
               )}
             </div>
 

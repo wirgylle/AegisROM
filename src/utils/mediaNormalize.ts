@@ -13,6 +13,7 @@
 // No app imports, so tests run with `node --test`.
 
 import { MEDIA_CONTAINER_DIRS } from './skraperMedia.ts';
+import { mediaScopeOf } from './scanMediaIndex.ts';
 import {
   GAME_MEDIA_DIR_KIND,
   classifyGameMediaFile,
@@ -48,10 +49,60 @@ export type NormAction =
   | { type: 'skip'; from: string; reason: 'no-rom' | 'not-cover' | 'unknown' | 'extra' };
 
 export interface ConsoleNormPlan {
-  /** Путь папки консоли от выбранной папки. / Console folder path from the chosen folder. */
+  /** Путь папки-источника от выбранной папки. / Source folder path from the chosen folder. */
   path: string;
+  /** Папка-источник: пути from считаются от неё. / The source folder: `from` paths are relative to it. */
   dir: NormDir;
   actions: NormAction[];
+  /**
+   * Куда класть раскладку проекта (пути to). Нет — в dir. В «Единой папке» это зеркало в media/.
+   * Where the project layout goes (`to` paths). Absent: dir. In single-folder mode, the media/ mirror.
+   */
+  targetDir?: NormDir;
+  /** Папка ромов: имена ромов и gamelist.xml. Нет — dir. / The ROM folder: ROM names and gamelist.xml. */
+  romDir?: NormDir;
+  /**
+   * Папки видов лежат прямо в dir (downloaded_media/<консоль>/covers ES-DE, media/<консоль>/box2dfront),
+   * а не в dir/media/. / Kind folders sit right in dir instead of dir/media/.
+   */
+  direct?: boolean;
+}
+
+/** Одна ли это папка (разные объекты handle'ов). / Same folder (different handle objects). */
+export async function sameDirEntry(a: any, b: any): Promise<boolean> {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  try {
+    return typeof a.isSameEntry === 'function' ? Boolean(await a.isSameEntry(b)) : false;
+  } catch {
+    return false;
+  }
+}
+
+/** Где лежат файлы источника: пары «папка вида + префикс пути». / Source kind folders with their path prefix. */
+async function kindDirsOf(
+  dir: NormDir,
+  direct: boolean,
+  skipLayout: boolean
+): Promise<Array<{ sub: NormDir; prefix: string }>> {
+  const out: Array<{ sub: NormDir; prefix: string }> = [];
+  if (direct) {
+    for await (const sub of dir.values()) {
+      if (sub.kind !== 'directory' || sub.name.startsWith('.')) continue;
+      // Цель та же папка: images/, videos/… уже раскладка проекта. / Same target: images/, videos/… already in place.
+      if (skipLayout && LAYOUT_DIRS.has(sub.name.toLowerCase())) continue;
+      out.push({ sub, prefix: sub.name });
+    }
+    return out;
+  }
+  for await (const c of dir.values()) {
+    if (c.kind !== 'directory' || !MEDIA_CONTAINER_DIRS.has(c.name.toLowerCase())) continue;
+    for await (const sub of c.values()) {
+      if (sub.kind !== 'directory') continue;
+      out.push({ sub, prefix: `${c.name}/${sub.name}` });
+    }
+  }
+  return out;
 }
 
 /** Прогресс: сделано из всего и что сейчас. / Progress: done of total and the current item. */
@@ -219,17 +270,19 @@ export async function listRomStems(dir: NormDir): Promise<string[]> {
 }
 
 /** Сколько файлов в media/* папки консоли (для прогресса). / Files in a console's media/* (for progress). */
-export async function countConsoleMediaFiles(dir: NormDir, signal?: AbortSignal): Promise<number> {
+export async function countConsoleMediaFiles(
+  dir: NormDir,
+  signal?: AbortSignal,
+  opts: { direct?: boolean; targetDir?: NormDir } = {}
+): Promise<number> {
   let n = 0;
-  for await (const c of dir.values()) {
-    if (c.kind !== 'directory' || !MEDIA_CONTAINER_DIRS.has(c.name.toLowerCase())) continue;
-    for await (const sub of c.values()) {
-      if (sub.kind !== 'directory') continue;
-      for await (const f of sub.values()) {
-        if (f.kind === 'file') n++;
-      }
-      checkAbort(signal);
+  const direct = Boolean(opts.direct);
+  const same = !opts.targetDir || (await sameDirEntry(opts.targetDir, dir));
+  for (const { sub } of await kindDirsOf(dir, direct, direct && same)) {
+    for await (const f of sub.values()) {
+      if (f.kind === 'file') n++;
     }
+    checkAbort(signal);
   }
   return n;
 }
@@ -241,10 +294,22 @@ export async function countConsoleMediaFiles(dir: NormDir, signal?: AbortSignal)
 export async function planConsoleMedia(
   dir: NormDir,
   path = '',
-  opts: { signal?: AbortSignal; onFile?: (rel: string) => void } = {}
+  opts: {
+    signal?: AbortSignal;
+    onFile?: (rel: string) => void;
+    /** Папка ромов, если медиа лежит не рядом с ними. / The ROM folder when media is not next to the ROMs. */
+    romDir?: NormDir;
+    /** Куда класть раскладку проекта. / Where the project layout goes. */
+    targetDir?: NormDir;
+    direct?: boolean;
+  } = {}
 ): Promise<ConsoleNormPlan> {
   const { signal, onFile } = opts;
-  const romStems = await listRomStems(dir);
+  const romDir = opts.romDir || dir;
+  const target = opts.targetDir || dir;
+  const direct = Boolean(opts.direct);
+  const romStems = await listRomStems(romDir);
+  const targetIsSource = await sameDirEntry(target, dir);
   const actions: NormAction[] = [];
   type Cand = { rel: string; ext: string; priority: number; own: NormSlot; file: NormFile; blob?: Blob };
   const groups = new Map<string, Cand[]>(); // `${rom}|${slot}` → candidates
@@ -254,28 +319,24 @@ export async function planConsoleMedia(
     groups.set(key, list);
   };
   let seen = 0;
-  for await (const c of dir.values()) {
-    if (c.kind !== 'directory' || !MEDIA_CONTAINER_DIRS.has(c.name.toLowerCase())) continue;
-    for await (const sub of c.values()) {
-      if (sub.kind !== 'directory') continue;
-      for await (const f of sub.values()) {
-        if (f.kind !== 'file') continue;
-        checkAbort(signal);
-        const rel = `${c.name}/${sub.name}/${f.name}`;
-        onFile?.(rel);
-        if (++seen % 200 === 0) await yieldToUi();
-        const s = normSlotOf(f.name, sub.name);
-        if (!s) {
-          actions.push({ type: 'skip', from: rel, reason: 'unknown' });
-          continue;
-        }
-        const rom = matchRomStem(s.stem, romStems);
-        if (!rom) {
-          actions.push({ type: 'skip', from: rel, reason: 'no-rom' });
-          continue;
-        }
-        push(`${rom}|${s.slot}`, { rel, ext: extOf(f.name), priority: s.priority, own: s.own, file: f });
+  for (const { sub, prefix } of await kindDirsOf(dir, direct, direct && targetIsSource)) {
+    for await (const f of sub.values()) {
+      if (f.kind !== 'file') continue;
+      checkAbort(signal);
+      const rel = `${prefix}/${f.name}`;
+      onFile?.(rel);
+      if (++seen % 200 === 0) await yieldToUi();
+      const s = normSlotOf(f.name, sub.name);
+      if (!s) {
+        actions.push({ type: 'skip', from: rel, reason: 'unknown' });
+        continue;
       }
+      const rom = matchRomStem(s.stem, romStems);
+      if (!rom) {
+        actions.push({ type: 'skip', from: rel, reason: 'no-rom' });
+        continue;
+      }
+      push(`${rom}|${s.slot}`, { rel, ext: extOf(f.name), priority: s.priority, own: s.own, file: f });
     }
   }
 
@@ -287,7 +348,9 @@ export async function planConsoleMedia(
     list.sort((a, b) => a.priority - b.priority || a.rel.localeCompare(b.rel));
     const [first, ...rest] = list;
     const to = normTargetPath(slot, rom, first.ext);
-    const existing = await getPath(dir, to);
+    // Файл уже на своём месте (источник и цель — одна папка). / The file is already in place.
+    if (targetIsSource && first.rel.toLowerCase() === to.toLowerCase()) return;
+    const existing = await getPath(target, to);
     if (existing) {
       const same = await sameBytes(await blobOf(first), await existing.getFile(), signal);
       actions.push(same ? { type: 'duplicate', from: first.rel, to, slot } : { type: 'conflict', from: first.rel, to, slot });
@@ -312,29 +375,101 @@ export async function planConsoleMedia(
   const second = new Map<string, Cand[]>();
   for (const [key, list] of groups) await settle(key, list, second);
   for (const [key, list] of second) await settle(key, list, null);
-  return { path, dir, actions };
+  const plan: ConsoleNormPlan = { path, dir, actions };
+  if (!targetIsSource) plan.targetDir = target;
+  if (romDir !== dir) plan.romDir = romDir;
+  if (direct) plan.direct = true;
+  return plan;
+}
+
+export interface TidySource {
+  dir: NormDir;
+  path: string;
+  romDir?: NormDir;
+  targetDir?: NormDir;
+  direct?: boolean;
+}
+
+/** Есть ли в папке ромы (файл с расширением рома). / Does a folder hold ROM files. */
+async function hasRomFiles(d: NormDir): Promise<boolean> {
+  for await (const e of d.values()) {
+    if (e.kind === 'file' && !e.name.startsWith('.') && extOf(e.name) && !NON_ROM_EXT.has(extOf(e.name)) && !IMAGE_EXT.has(extOf(e.name)) && !VIDEO_EXT.has(extOf(e.name))) return true;
+  }
+  return false;
 }
 
 /**
- * Папки консолей с media/ внутри выбранной папки (она сама, её подпапки и подпапки roms/).
- * Console folders with media/ inside the chosen folder (itself, its subfolders and roms/*).
+ * Где искать медиа для «Упорядочить» с учётом иерархии папок:
+ * 1) папки ромов с media/ внутри (Skraper: <консоль>/media/<вид>, на любой глубине до maxDepth:
+ *    roms/<консоль>, roms/<битность>/<консоль>, подпапки);
+ * 2) общая media/ или downloaded_media/ в корне с деревом по консолям (ES-DE downloaded_media/<консоль>/covers,
+ *    media/<консоль>/box2dfront): ром ищется по совпадению папок пути.
+ * targetFor даёт папку раскладки проекта для папки ромов (в «Единой папке» — зеркало в media/).
+ * Where "Tidy media" looks, respecting the folder hierarchy: ROM folders with media/ inside
+ * (Skraper, any depth up to maxDepth), and a root media/ or downloaded_media/ with a per-console tree
+ * (ES-DE), matched to ROM folders by path. targetFor gives the project layout folder for a ROM folder.
  */
-export async function findConsoleDirsWithMedia(root: NormDir, maxDepth = 2): Promise<Array<{ dir: NormDir; path: string }>> {
-  const out: Array<{ dir: NormDir; path: string }> = [];
+export async function findConsoleDirsWithMedia(
+  root: NormDir,
+  maxDepth = 4,
+  targetFor?: (romDir: NormDir) => Promise<NormDir>
+): Promise<TidySource[]> {
+  const out: TidySource[] = [];
+  const romDirs = new Map<string, NormDir>(); // область → папка ромов / scope → ROM folder
+  const rootContainers: Array<{ dir: NormDir; name: string }> = [];
+  const target = async (d: NormDir) => (targetFor ? await targetFor(d).catch(() => d) : d);
   const visit = async (d: NormDir, path: string, depth: number) => {
     let hasMedia = false;
     const subs: NormDir[] = [];
     for await (const e of d.values()) {
       if (e.kind !== 'directory' || e.name.startsWith('.')) continue;
       const low = e.name.toLowerCase();
-      if (MEDIA_CONTAINER_DIRS.has(low)) hasMedia = true;
-      else if (!LAYOUT_DIRS.has(low) && !low.startsWith('_')) subs.push(e);
+      if (MEDIA_CONTAINER_DIRS.has(low)) {
+        hasMedia = true;
+        if (depth === 0) rootContainers.push({ dir: e, name: e.name });
+      } else if (!LAYOUT_DIRS.has(low) && !GAME_MEDIA_DIR_KIND[low] && !low.startsWith('_')) subs.push(e);
     }
-    if (hasMedia) out.push({ dir: d, path });
+    const romsHere = await hasRomFiles(d);
+    if (romsHere) {
+      const key = mediaScopeOf(`${path}/x`).join('/');
+      if (!romDirs.has(key)) romDirs.set(key, d);
+    }
+    // Корень с одной лишь media/ (без ромов) — это источник случая 2. / A root with only media/ is case 2.
+    if (hasMedia && (depth > 0 || romsHere)) {
+      const t = await target(d);
+      out.push((await sameDirEntry(t, d)) ? { dir: d, path } : { dir: d, path, targetDir: t });
+    }
     if (depth >= maxDepth) return;
     for (const s of subs) await visit(s, path ? `${path}/${s.name}` : s.name, depth + 1);
   };
   await visit(root, '', 0);
+
+  // Случай 2: дерево по консолям внутри общей media/. / Case 2: a per-console tree inside a root media/.
+  const visitMirror = async (d: NormDir, rel: string, prefix: string, depth: number) => {
+    let kindDirs = 0;
+    let layoutDirs = 0;
+    const subs: NormDir[] = [];
+    for await (const e of d.values()) {
+      if (e.kind !== 'directory' || e.name.startsWith('.')) continue;
+      const low = e.name.toLowerCase();
+      if (LAYOUT_DIRS.has(low)) layoutDirs++;
+      else if (GAME_MEDIA_DIR_KIND[low]) kindDirs++;
+      else subs.push(e);
+    }
+    if (kindDirs + layoutDirs > 0 && rel) {
+      const key = mediaScopeOf(`${rel}/x`).join('/');
+      const romDir = romDirs.get(key);
+      if (romDir) {
+        const t = await target(romDir);
+        // Только images/, videos/… в самой цели — уже раскладка проекта. / Only the layout in the target itself: nothing to do.
+        const same = await sameDirEntry(t, d);
+        if (kindDirs > 0 || !same) out.push({ dir: d, path: `${prefix}/${rel}`, romDir, targetDir: t, direct: true });
+      }
+    }
+    if (depth >= maxDepth) return;
+    for (const s of subs) await visitMirror(s, rel ? `${rel}/${s.name}` : s.name, prefix, depth + 1);
+  };
+  for (const c of rootContainers) await visitMirror(c.dir, '', c.name, 0);
   return out;
 }
 
@@ -381,6 +516,7 @@ export async function applyConsolePlan(
   opts: { deleteDuplicates: boolean; signal?: AbortSignal; onAction?: (a: NormAction) => void }
 ): Promise<ApplyResult> {
   const { dir } = plan;
+  const targetRoot = plan.targetDir || dir;
   let aborted = false;
   const res: ApplyResult = { moved: 0, deleted: 0, failed: 0 };
   const rewrites: Array<{ from: string; to: string }> = [];
@@ -408,7 +544,7 @@ export async function applyConsolePlan(
         const blob = await src.getFile();
         const parts = a.to.split('/');
         const name = parts.pop()!;
-        const target = await ensureDir(dir, parts.join('/'));
+        const target = await ensureDir(targetRoot, parts.join('/'));
         const fh = await target.getFileHandle(name, { create: true });
         const w = await fh.createWritable();
         await w.write(blob);
@@ -425,7 +561,9 @@ export async function applyConsolePlan(
       res.failed++;
     }
   }
-  if (rewrites.length) {
+  // gamelist.xml правим, только когда медиа и раскладка лежат в папке ромов (пути от неё).
+  // gamelist.xml is edited only when media and layout sit in the ROM folder (paths are from it).
+  if (rewrites.length && !plan.targetDir && !plan.romDir && !plan.direct) {
     try {
       const gl = await dir.getFileHandle('gamelist.xml');
       const text = await (await gl.getFile()).text();
@@ -434,6 +572,21 @@ export async function applyConsolePlan(
         const w = await gl.createWritable();
         await w.write(next);
         await w.close();
+      }
+    } catch {}
+  }
+  // Опустевшие папки видов прямо в источнике. / Emptied kind folders right in the source.
+  if (plan.direct) {
+    try {
+      const subs: NormDir[] = [];
+      for await (const s of dir.values()) if (s.kind === 'directory') subs.push(s);
+      for (const s of subs) {
+        let empty = true;
+        for await (const _ of s.values()) {
+          empty = false;
+          break;
+        }
+        if (empty) await dir.removeEntry(s.name).catch(() => {});
       }
     } catch {}
   }

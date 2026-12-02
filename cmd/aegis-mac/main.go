@@ -35,6 +35,22 @@ var embeddedWebDist embed.FS
 var appVersion = "dev"
 
 func appDataDir() string {
+	// Отдельный профиль для тестов: --data-dir <папка> или AEGISROM_DATA_DIR.
+	// Separate test profile: --data-dir <folder> or AEGISROM_DATA_DIR.
+	custom := os.Getenv("AEGISROM_DATA_DIR")
+	for i, a := range os.Args[1:] {
+		if a == "--data-dir" && i+2 < len(os.Args) {
+			custom = os.Args[i+2]
+		} else if len(a) > len("--data-dir=") && a[:len("--data-dir=")] == "--data-dir=" {
+			custom = a[len("--data-dir="):]
+		}
+	}
+	if custom != "" {
+		if abs, err := filepath.Abs(custom); err == nil {
+			_ = os.MkdirAll(abs, 0o755)
+			return abs
+		}
+	}
 	base, err := os.UserConfigDir() // ~/Library/Application Support
 	if err != nil {
 		home, _ := os.UserHomeDir()

@@ -21,6 +21,9 @@ import { FILENAME_CONSTRUCTOR_PRESETS } from '../utils/filenameConstructor';
 import { loadAppSettings, type CatalogMode, type StorageModeSetting as StorageMode } from '../utils/appSettings';
 import type { ActiveStorageLayout } from '../utils/storageLayout';
 import { StorageModeSetting, catalogModeLabelKey } from './StorageModeSetting';
+import { effectiveCatalogMode } from '../utils/catalogLayout';
+import { SetupCarryPick, type CarryPickState } from './SetupCarryPick';
+import type { CarryCategory } from '../utils/sourceInventory';
 
 /**
  * Режим «клиент + сервер» скрыт, пока серверная часть не реализована.
@@ -278,6 +281,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
           layout={layout}
           onLayoutChange={setLayout}
           modeOnly
+          showRecommended
         />
       );
       break;
@@ -293,6 +297,12 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
           layout={layout}
           onLayoutChange={setLayout}
           hideModeCards
+          // Свои ромы на месте: режим «Отдельные папки», шаг «Где хранить ромы» встаёт на место этого.
+          // Keep ROMs in place: "Separate folders" mode; the "Where to store ROMs" steps replace this one.
+          onUseOwnFolder={() => {
+            setLayout(null);
+            setStorageMode('separate');
+          }}
         />
       );
       break;
@@ -390,7 +400,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
         ...(storageMode === 'unified'
           ? ([
               [t('setup.summary.root'), layout?.root?.name || '—'],
-              [t('setup.summary.naming'), t(catalogModeLabelKey(catalogMode))],
+              [t('setup.summary.naming'), t(catalogModeLabelKey(effectiveCatalogMode(catalogMode, storageMode === 'unified')))],
             ] as Array<[string, string]>)
           : ([
               [t('setup.summary.library'), folders.library || '—'],
@@ -529,7 +539,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
 // Фоновый прогресс + тур по приложению / background progress + app tour
 // ============================================================================
 
-export type SetupStageId = 'library' | 'scanStorage' | 'scanOwn' | 'transfer' | 'save';
+export type SetupStageId = 'library' | 'relayout' | 'scanStorage' | 'scanOwn' | 'transfer' | 'save';
 export type SetupStageStatus = 'pending' | 'running' | 'done' | 'skipped' | 'error';
 
 export interface SetupStage {
@@ -546,6 +556,10 @@ export interface SetupRunState {
   gamesCount?: number;
   /** Вопрос перед копированием: ромы уже есть в хранилище. / Question before copying: ROMs already in the storage. */
   ask?: { same: number; differ: number; examples: string[] };
+  /** Вопрос: уже разложенное по другой схеме перенести в выбранную. / Question: move content laid out differently. */
+  relayout?: { folders: number; files: number; examples: string[] };
+  /** Выбор: что переносить из папки-источника. / Choice: what to carry from the source folder. */
+  pick?: CarryPickState;
 }
 
 export type ExistingAnswer = 'replace' | 'keep_old' | 'keep_both';
@@ -580,6 +594,8 @@ interface SetupRunPanelProps {
   onStop: () => void;
   onNavigate: (target: TourTarget) => void;
   onAnswerExisting?: (answer: ExistingAnswer) => void;
+  onAnswerRelayout?: (yes: boolean) => void;
+  onAnswerPick?: (sel: CarryCategory[]) => void;
 }
 
 const stageIcon = (status: SetupStageStatus) => {
@@ -605,6 +621,8 @@ export const SetupRunPanel: React.FC<SetupRunPanelProps> = ({
   onStop,
   onNavigate,
   onAnswerExisting,
+  onAnswerRelayout,
+  onAnswerPick,
 }) => {
   const { t, tf } = useI18n();
   const [tourIdx, setTourIdx] = useState(0);
@@ -693,6 +711,49 @@ export const SetupRunPanel: React.FC<SetupRunPanelProps> = ({
               </li>
             ))}
           </ol>
+          {run.relayout && !run.finished && !run.stopped && (
+            <div
+              className="mt-3 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 p-3"
+              role="alertdialog"
+              aria-label={tf('setup.relayout.title', { folders: run.relayout.folders })}
+            >
+              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                {tf('setup.relayout.title', { folders: run.relayout.folders })}
+              </div>
+              <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
+                {tf('setup.relayout.desc', { files: run.relayout.files })}
+              </p>
+              {run.relayout.examples.length > 0 && (
+                <ul className="mt-1 space-y-0.5 text-[11px] font-mono text-slate-500 dark:text-slate-400 break-words">
+                  {run.relayout.examples.map((x) => (
+                    <li key={x}>{x}</li>
+                  ))}
+                </ul>
+              )}
+              <div className="mt-2 grid gap-1.5">
+                {([true, false] as const).map((yes) => (
+                  <button
+                    key={String(yes)}
+                    type="button"
+                    onClick={() => onAnswerRelayout?.(yes)}
+                    className={`text-left rounded-lg px-2.5 py-1.5 text-xs cursor-pointer transition ${
+                      yes
+                        ? 'bg-accent hover:bg-accent-hover text-white font-semibold'
+                        : 'border border-slate-200 dark:border-slate-700 hover:bg-white dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100'
+                    }`}
+                  >
+                    <span className="block font-semibold">{t(yes ? 'setup.relayout.yes' : 'setup.relayout.no')}</span>
+                    <span className="block text-[11px] opacity-80">
+                      {t(yes ? 'setup.relayout.yesDesc' : 'setup.relayout.noDesc')}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {run.pick && !run.finished && !run.stopped && (
+            <SetupCarryPick pick={run.pick} onAnswer={(sel) => onAnswerPick?.(sel)} />
+          )}
           {run.ask && !run.finished && !run.stopped && (
             <div
               className="mt-3 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 p-3"

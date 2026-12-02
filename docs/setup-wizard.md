@@ -72,3 +72,18 @@ Steps live in `TOUR_STEPS`: `{ id, target? }`. Strings: `tour.<id>.title` / `tou
 - **Re-run.** During the transfer `streamWriteFileToDir` skips a file already present with the same name and size (FS API commits only on `close`, so a cut copy never looks complete). Same for media and BIOS.
 - **After the last file** (90→99 %): per-folder gamelist.xml `[i/N]`, adding to the library, online cover lookup; each logs its time and has a limit, after which it is skipped with a warning.
 - **Why it hung at 90 %.** Console folder handles were fetched per ROM (a new object each time) and gamelist.xml was grouped by a `Map` keyed by the object, so it was rewritten once per ROM, each time checking all earlier entries: 1,400 rewrites and 3.5 min on 3,000 ROMs, hours on 13,400. Folders are now cached by path and grouped with `groupByDirHandle` (`isSameEntry`).
+
+## Что перенести из старой базы / What to carry from the old library
+
+RU: после скана своей папки мастер обходит её целиком (все подпапки) и показывает список всего найденного с количеством и размером: ромы, хаки и переводы, патчи, обложки и коробки, скриншоты, логотипы и баннеры, фоны, видео, карты, мануалы, сейвы, читы, BIOS, темы, эмуляторы, прочее. У строк галочки, сверху наборы «Только ромы», «Ромы + медиа», «+ карты и мануалы», «Всё найденное» (по умолчанию). Ромы переносятся всегда.
+
+- Медиа едет с ромом, к имени которого подходит, и кладётся по раскладке проекта (`images/<игра>-map.png`, `manuals/<игра>.pdf` и т. д., см. [skraper-media.md](skraper-media.md)) в media-папку консоли выбранной схемы.
+- Хаки и переводы — в `<консоль>/hackroms/`, патчи — в `<консоль>/patch/`, читы — в `<консоль>/cheats/`. Консоль патча и чита определяется по ромам той же папки; если ромов рядом нет, файл не переносится и попадает в журнал.
+- Сейвы — рядом с ромом с его новым именем (из папки рома и её подпапок `saves/`, `states/`).
+- BIOS, темы, эмуляторы — только в режиме «Единая папка».
+- «Прочие файлы» (.nfo, .txt и т. п.) только показываются: в базе для них нет места.
+- Патчи, читы, BIOS, темы и эмуляторы копируются и в режиме «Переместить» (исходники не удаляются).
+
+Код: `src/utils/sourceInventory.ts` (обход и виды), `src/utils/setupCarry.ts` (`buildExtraMediaIndex`, `carryExtraMedia`, `carryOneFile`), окно `src/components/SetupCarryPick.tsx`. Проверка: `scripts/carry-pick-check.cjs`.
+
+EN: after scanning the user's folder the wizard walks all of it and lists everything found with count and size; checkboxes and presets ("ROMs only", "ROMs + media", "+ maps and manuals", "Everything found", the default). ROMs are always carried. Media goes with the ROM whose name it matches, in the project layout. Hacks go to `<console>/hackroms/`, patches to `<console>/patch/`, cheats to `<console>/cheats/` (console taken from the ROMs in the same folder; otherwise the file is skipped and logged). Saves go next to the ROM. BIOS, themes and emulators only in the single-folder mode. "Other files" are shown but not carried. Patches, cheats, BIOS, themes and emulators are copied even in move mode.

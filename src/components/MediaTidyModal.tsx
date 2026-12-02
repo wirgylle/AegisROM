@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Check, FolderOpen, Loader2, Square, Wand2, X } from 'lucide-react';
 import { useI18n } from '../i18n/translations';
 import { checkOrRequestHandlePermission, loadDirectoryHandleRecord } from '../utils/persistentHandles';
+import { mediaHomeFor } from '../utils/storageLayout';
 import { type NormAction } from '../utils/mediaNormalize';
 import { GAME_MEDIA_LABELS, type GameMediaKind } from '../utils/gameMediaKinds';
 import {
@@ -197,7 +198,7 @@ export const MediaTidyModal: React.FC<MediaTidyModalProps> = ({ onClose, onAddLo
       return;
     }
     // Не ждём: план строится в фоне, окно показывает прогресс. / Not awaited: the plan builds in the background.
-    void startTidyPlan(r);
+    void startTidyPlan(r, { targetFor: (romDir) => mediaHomeFor(romDir, { create: true }) });
   };
 
   const apply = () => {

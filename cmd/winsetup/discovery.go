@@ -13,9 +13,9 @@ import (
 	"strings"
 )
 
-// AppVersion: базовая версия из package.json; dev-сборки CI подменяют её через -ldflags -X (0.7.1+коммит).
-// AppVersion: base version from package.json; CI dev builds override it via -ldflags -X (0.7.1+commit).
-var AppVersion = "0.7.1"
+// AppVersion: базовая версия из package.json; dev-сборки CI подменяют её через -ldflags -X (0.7.4-dev+коммит).
+// AppVersion: base version from package.json; CI dev builds override it via -ldflags -X (0.7.4-dev+commit).
+var AppVersion = "0.7.3"
 
 type FoundInstallation struct {
 	Dir              string `json:"dir"`
@@ -51,6 +51,12 @@ func DefaultProgramFilesDir() string {
 }
 
 func UserDataAppDir() string {
+	// Отдельный профиль: --data-dir / AEGISROM_DATA_DIR (datadir.go).
+	// Separate profile: --data-dir / AEGISROM_DATA_DIR (datadir.go).
+	if custom := DataDirOverride(); custom != "" {
+		_ = os.MkdirAll(custom, 0755)
+		return custom
+	}
 	appData := GetKnownFolderPath(CSIDL_APPDATA)
 	if appData == "" {
 		appData = os.Getenv("APPDATA")

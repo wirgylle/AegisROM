@@ -114,8 +114,18 @@ export const BiosCenterPanel: React.FC<BiosCenterPanelProps> = ({ onAddLog }) =>
     async (handle: any) => {
       setScanning(true);
       setProgress({ count: 0, file: '' });
+      let unreadable = 0;
+      let firstUnreadable = '';
       try {
-        const scanned = await scanBiosDirectory(handle, (count, file) => setProgress({ count, file }));
+        const scanned = await scanBiosDirectory(
+          handle,
+          (count, file) => setProgress({ count, file }),
+          (file) => {
+            unreadable += 1;
+            if (!firstUnreadable) firstUnreadable = file;
+          }
+        );
+        if (unreadable > 0) onAddLog?.(tf('bios.scan.unreadable', { count: unreadable, file: firstUnreadable }));
         const now = new Date().toISOString();
         setFiles(scanned);
         setCheckedAt(now);
@@ -125,6 +135,10 @@ export const BiosCenterPanel: React.FC<BiosCenterPanelProps> = ({ onAddLog }) =>
         const ok = rep.systems.filter((s) => s.status === 'ok').length;
         const bad = rep.systems.filter((s) => ATTENTION.includes(s.status)).length;
         onAddLog?.(tf('bios.scan.done', { files: scanned.length, ok, bad }));
+      } catch (err: any) {
+        // Папку не удалось прочитать: говорим об этом, а не оставляем пустой результат.
+        // The folder could not be read: say so instead of leaving an empty result.
+        onAddLog?.(`BIOS: ${err?.message || String(err)}`);
       } finally {
         setScanning(false);
         setProgress(null);

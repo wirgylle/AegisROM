@@ -10,6 +10,7 @@ import {
 } from '../utils/appSettings';
 import { WindowModeSetting } from './WindowModeSetting';
 import { StorageModeSetting } from './StorageModeSetting';
+import { ToolsFolderSetting } from './ToolsFolderSetting';
 import { saveDirectoryHandle } from '../utils/persistentHandles';
 import {
   AEGIS_ROOT_HANDLE_KEY,
@@ -293,14 +294,17 @@ export function SettingsModal({ onClose, onSaved }: SettingsModalProps) {
             )}
 
             {tab === 'storage' && (
-              <StorageModeSetting
-                mode={draft.storageMode}
-                onModeChange={(v) => set('storageMode', v)}
-                catalogMode={draft.catalogMode}
-                onCatalogModeChange={(v) => set('catalogMode', v)}
-                layout={layoutDraft}
-                onLayoutChange={setLayoutDraft}
-              />
+              <>
+                <StorageModeSetting
+                  mode={draft.storageMode}
+                  onModeChange={(v) => set('storageMode', v)}
+                  catalogMode={draft.catalogMode}
+                  onCatalogModeChange={(v) => set('catalogMode', v)}
+                  layout={layoutDraft}
+                  onLayoutChange={setLayoutDraft}
+                />
+                <ToolsFolderSetting mode={draft.storageMode} layout={layoutDraft} />
+              </>
             )}
 
             {tab === 'rename' && (
@@ -355,7 +359,19 @@ export function SettingsModal({ onClose, onSaved }: SettingsModalProps) {
 
             {tab === 'delete' && (
               <>
-                {check('deleteJunkPermanently', t('tools.lib.deleteDupsPerm'))}
+                {/* Включено = безопасно: показываем обратное значение. / On = safe: shows the inverse value. */}
+                <label className="flex items-start gap-2 cursor-pointer text-xs text-slate-800 dark:text-slate-100">
+                  <input
+                    type="checkbox"
+                    checked={!draft.deleteJunkPermanently}
+                    onChange={(e) => set('deleteJunkPermanently', !e.target.checked)}
+                    className="w-3.5 h-3.5 mt-0.5 accent-accent shrink-0"
+                  />
+                  <span>{t('plan.keepBackupShort')}</span>
+                </label>
+                {draft.deleteJunkPermanently && (
+                  <p className="text-[11px] font-bold text-rose-700 dark:text-rose-400">{t('plan.deleteWarn')}</p>
+                )}
                 {hint(t('settings.deleteHint'))}
               </>
             )}

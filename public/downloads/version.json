@@ -1,10 +1,10 @@
 {
   "appName": "AegisROM",
-  "version": "0.7.1",
-  "releaseDate": "2026-12-01",
+  "version": "0.7.3",
+  "releaseDate": "2026-12-02",
   "defaultInstallDir": "C:\\Program Files\\AegisROM",
-  "setupExecutable": "AegisROM-Setup-v0.7.1-Win11-x64.exe",
-  "zipPackage": "AegisROM-v0.7.1-Win11-x64.zip",
+  "setupExecutable": "AegisROM-Setup-v0.7.3-Win11-x64.exe",
+  "zipPackage": "AegisROM-v0.7.3-Win11-x64.zip",
   "portableExecutable": "AegisROM-Portable-Win11-x64.exe",
   "features": [
     "100% pure Win32 GUI Setup EXE with embedded compressed payload (zero .bat / zero .ps1)",

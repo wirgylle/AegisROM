@@ -52,7 +52,7 @@ dArkOS при сборке образа делает `/etc/emulationstation/them
 | ArkOS, dArkOS | [Emulationstation OGA Theme Gallery](https://github.com/Jetup13/Emulationstation-OGA-Theme-Gallery): тот же README, что читает ThemeMaster на устройстве | архив репозитория автора темы (`codeload.github.com/<автор>/<репо>/zip/HEAD`) | `themes/<репо>/` | ThemeMaster (`UpdateGalleryDB`), галерея |
 | Onion OS | [OnionUI/Themes](https://github.com/OnionUI/Themes), раздел Originals (постранично) | готовый zip из `release/` | `Themes/` как в архиве («Extract the downloaded theme to the Themes folder») | README OnionUI/Themes |
 
-- Галерея OGA отмечает, на каком экране тема проверена. По умолчанию фильтр 640x480 (R36S): сначала «работает», потом «не проверена», «нет» скрыто.
+- Галерея OGA отмечает, на каком экране тема проверена. По умолчанию фильтр 640x480 (R36S, RG351V): сначала «работает», потом «не проверена», «нет» скрыто.
 - Каталог и архивы качает Go (`/api/themes/catalog`, `/api/themes/download`, `aegisapi/themes.go`): у архивов GitHub нет CORS. Адреса строго ограничены: два каталога, `codeload.github.com/<a>/<b>/zip/HEAD` и `raw.githubusercontent.com/OnionUI/Themes/main/release/*.zip`.
 - Распаковка в окне (`src/utils/themeCatalog.ts`). Тема ставится только в новые папки: если хоть одна папка темы уже есть (без учёта регистра), ничего не пишется. Пак Onion из нескольких тем ставится каждой темой в свою папку. Пути с `..` и абсолютные пропускаются.
 - Превью грузятся напрямую с raw.githubusercontent.com / user-images.githubusercontent.com.

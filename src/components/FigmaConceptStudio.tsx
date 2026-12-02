@@ -41,6 +41,10 @@ import {
   Image as ImageIcon,
   Loader2,
   Maximize2,
+  Pencil,
+  ArrowLeft,
+  ArrowRight,
+  ChevronRight,
 } from 'lucide-react';
 import { GameInspectorCoverVideo } from './GameInspectorCoverVideo';
 import { MediaVersionsPanel, type MediaVersionsView } from './MediaVersionsPanel';
@@ -112,6 +116,8 @@ import { GameRelationsPanel } from './GameRelationsPanel';
 import { GameDetailView } from './GameDetailView';
 import { RomActionsPanel } from './RomActionsPanel';
 import type { RomActionsApi, RomRowActionResult } from '../utils/romActions';
+import type { RomDeleteApi } from '../utils/romDelete';
+import { RomDeleteModal } from './RomDeleteModal';
 import {
   buildCollections,
   buildSeries,
@@ -152,10 +158,12 @@ import {
   SUPPORTED_LANGUAGES,
   useI18n,
   localizeGenre,
+  localizeDbName,
   tStatic,
   tfStatic,
   type SupportedLanguage,
 } from '../i18n/translations';
+import { formatCount, localizeSizeUnits } from '../i18n/format';
 import {
   buildSyncComparisonKey,
   loadSavedBuildsLocal,
@@ -189,6 +197,7 @@ import { ManualButton } from './ManualViewer';
 import { AchievementsPanel } from './AchievementsPanel';
 import { OstPlayer } from './OstPlayer';
 import { MediaTidyModal, MediaTidyRunPanel } from './MediaTidyModal';
+import { ExtrasSortPanel, type ExtrasSortHost } from './ExtrasSortPanel';
 import { BiosCleanupBadge } from './BiosCleanupBadge';
 import { isBiosRow } from '../utils/biosFilter';
 import { SettingsModal } from './SettingsModal';
@@ -366,6 +375,13 @@ interface FigmaConceptStudioProps {
   sessionSource?: { dbId: string; ids: Set<string> } | null;
   /** Сообщает App, какая база открыта. / Tells App which database is open. */
   onActiveDbChange?: (id: string, rows: UnifiedGameRow[], builtin: boolean) => void;
+  /**
+   * Библиотека из файла в папке пользователя (ядро: src/core/libraryFile.ts). Новый nonce —
+   * заменить ею базу папки (db_scanned_live) и открыть её.
+   * The library from the file in the user's folder. A new nonce replaces the folder database
+   * (db_scanned_live) with it and opens it.
+   */
+  folderDatabase?: { payload: any; pathHint: string; folderName: string; nonce: number } | null;
   isAnyProcessRunning?: boolean;
   progressPct?: number;
   currentActionText?: string;
@@ -412,6 +428,8 @@ interface FigmaConceptStudioProps {
   datSystems?: string[];
   // Проверка ромов (инструмент). / ROM check (tool).
   onCheckRoms?: (ids?: string[], deepChd?: boolean) => void;
+  // «Разбор доп. файлов»: ромы библиотеки и куда класть файлы. / Extras sort: library ROMs and targets.
+  extrasSortHost?: ExtrasSortHost | null;
   onStopRomCheck?: () => void;
   romCheckReport?: RomCheckReport | null;
   romCheckRunning?: boolean;
@@ -429,6 +447,8 @@ interface FigmaConceptStudioProps {
   onMassMoveRoms?: (targetIds: string[]) => void;
   /** Действия над одним ромом в полном виде игры. / Single-ROM actions in the full game view. */
   romActions?: RomActionsApi;
+  /** Удаление игр: из базы или насовсем с файлами. / Deleting games: from the database or for good with files. */
+  romDelete?: RomDeleteApi;
   /** Редактор: записать gamelist.xml в папках этих ромов. / Editor: write gamelist.xml in these ROMs' folders. */
   onEditorWriteGamelist?: (targetIds: string[]) => void;
   /** Редактор: скраппер только для этих ромов. / Editor: run the scraper for these ROMs only. */
@@ -787,6 +807,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   scannedRows = [],
   sessionSource = null,
   onActiveDbChange,
+  folderDatabase = null,
   isAnyProcessRunning = false,
   progressPct = 0,
   currentActionText = '',
@@ -815,6 +836,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   scrapeReport = null,
   datSystems,
   onCheckRoms,
+  extrasSortHost,
   onStopRomCheck,
   romCheckReport = null,
   romCheckRunning = false,
@@ -831,6 +853,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   onMassDeleteRoms,
   onMassMoveRoms,
   romActions,
+  romDelete,
   onEditorWriteGamelist,
   onEditorScrapeMedia,
   onMassSplitRoms,
@@ -889,9 +912,14 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     () => loadAppSettings().startSection
   );
   const [toolsMode, setToolsMode] = useState<'library' | 'sd_folder' | 'combine'>('library');
-  // Открытый инструмент (окно по центру). / The open tool (centered window).
+  // Открытый инструмент (страница в средней колонке). / The open tool (a page in the middle column).
   const [openTool, setOpenTool] = useState<string | null>(null);
   const closeTool = useCallback(() => setOpenTool(null), []);
+  // Шаг мастера «Разбор буфера»: 0 папки, 1 правила имён, 2 предпросмотр. / Buffer wizard step.
+  const [bufferStep, setBufferStep] = useState<number>(0);
+  useEffect(() => {
+    if (openTool === 'buffer') setBufferStep(0);
+  }, [openTool]);
   useEffect(() => {
     if (!navigateRequest) return;
     setPreviewTab(navigateRequest.target.tab);
@@ -1129,14 +1157,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedGameId, setSelectedGameId] = useState<string>('g1');
-  const [checkedGameIds, setCheckedGameIds] = useState<Record<string, boolean>>({
-    g1: true,
-    g2: true,
-    g3: true,
-    g6: true,
-    g7: true,
-    g8: true,
-  });
+  // Пусто при старте: раньше здесь были демо-галочки g1..g8, и «Массовые операции» показывали
+  // «Отмеченные (6)» при нуле отмеченных (QA B3). / Empty at start: demo ticks g1..g8 used to show
+  // "Checked (6)" in Bulk operations with nothing ticked (QA B3).
+  const [checkedGameIds, setCheckedGameIds] = useState<Record<string, boolean>>({});
 
   // ==========================================================================
   // MULTI-DATABASE SWITCHER & OPEN DB BY FILE WITHOUT RE-SCANNING
@@ -1199,6 +1223,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     let alive = true;
     loadMultiDbsFromIndexedDB().then((idbDbs) => {
       if (!alive || !idbDbs || idbDbs.length === 0) return;
+      // Библиотека уже пришла из файла папки: кеш её не перекрывает. / The folder file already gave the library.
+      if (lastFolderDbNonceRef.current > 0) return;
       const sanitized = sanitizeDatabasesForStorage(idbDbs as NamedDatabaseEntry[]);
       setSavedDatabases((prev) => {
         const prevMax = prev.reduce((m, d) => Math.max(m, d.rows?.length || 0), 0);
@@ -1412,8 +1438,14 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     pathHint?: string
   ) => {
     if (!onResolveMediaForDbRows || rows.length === 0) return;
+    // Догадка libretro (её ставит база, если локальной обложки не было) не мешает искать свою картинку в папках.
+    // A libretro guess (the database sets it when no local cover was known) must not block the folder lookup.
     const needsHydration = rows.some(
-      (r) => !r.boxArtUrl || isDeadOrLocalBlobUrl(r.boxArtUrl) || isDeadOrLocalBlobUrl(r.videoUrl)
+      (r) =>
+        !r.boxArtUrl ||
+        isDeadOrLocalBlobUrl(r.boxArtUrl) ||
+        isDeadOrLocalBlobUrl(r.videoUrl) ||
+        r.boxArtUrl.startsWith('https://thumbnails.libretro.com/')
     );
     if (!needsHydration) return;
     const hydrated = await onResolveMediaForDbRows(rows, pathHint);
@@ -1488,11 +1520,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
       const scanDbName =
         targetId === 'db_scanned_live'
-          ? tf('lib.scannedDbName', {
+          ? tf('lib.scannedDbTitle', {
               folder: selectedFolderName || t('app.defaultFolderLabel'),
-              count: nextRows.length,
             })
-          : tf('lib.combinedDbName', { count: nextRows.length });
+          : t('lib.combinedDbTitle');
 
       const nextEntry: NamedDatabaseEntry = {
         id: targetId,
@@ -1580,13 +1611,11 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     );
   };
 
-  // Open an existing Database file (.json) directly without scanning folders!
-  const handleOpenDatabaseFromFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
+  // Строки базы из содержимого файла (выгрузка «Сохранить базу», файл библиотеки в папке, старые records).
+  // Ручные правки и группы из файла применяются сразу.
+  // Database rows from a file payload ("Save database" export, the folder library file, old records).
+  // Manual edits and groups from the file are applied right away.
+  const rowsFromDatabasePayload = (parsed: any): UnifiedGameRow[] => {
       let loadedRows: UnifiedGameRow[] = [];
 
       if (parsed && !Array.isArray(parsed) && parsed.manualEdits) {
@@ -1608,7 +1637,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           consoleShort: (rec.consoleShort || rec.consoleCode || 'PSX').toUpperCase(),
           bitness: rec.bitness || rec.generationShort || '32-bit',
           region: rec.region || (rec.isRussian ? 'RUS' : 'USA'),
-          genre: rec.genre || t('genre.action'),
+          genre: rec.genre || '',
           year: Number(rec.year) || 1998,
           size:
             rec.size ||
@@ -1623,6 +1652,51 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           videoUrl: rec.videoUrl || rec.scrapedVideoUrl,
         }));
       }
+      return loadedRows;
+  };
+
+  // Библиотека из файла в папке: заменяет базу папки и открывается. / The folder library file replaces the folder database.
+  const lastFolderDbNonceRef = useRef(0);
+  useEffect(() => {
+    const fd = folderDatabase;
+    if (!fd || fd.nonce === lastFolderDbNonceRef.current) return;
+    lastFolderDbNonceRef.current = fd.nonce;
+    const loadedRows = rowsFromDatabasePayload(fd.payload);
+    if (loadedRows.length === 0) return;
+    const rows = collapseMultiDiscUnifiedRows(loadedRows).map((r) => ({
+      ...r,
+      boxArtUrl: isDeadOrLocalBlobUrl(r.boxArtUrl) ? undefined : r.boxArtUrl,
+      videoUrl: isDeadOrLocalBlobUrl(r.videoUrl) ? undefined : r.videoUrl,
+      media: stripBlobMedia(r.media),
+    }));
+    const id = 'db_scanned_live';
+    const entry: NamedDatabaseEntry = {
+      id,
+      name: tf('lib.scannedDbTitle', { folder: fd.folderName || t('app.defaultFolderLabel') }),
+      pathHint: fd.pathHint,
+      updatedAt: new Date().toLocaleTimeString(locale, { hour12: false }),
+      rows,
+    };
+    hydratedDbIdsRef.current.delete(id);
+    setSavedDatabases((prev) => {
+      const next = [entry, ...prev.filter((d) => d.id !== id)];
+      persistDatabasesSafely(next);
+      return next;
+    });
+    setActiveDbId(id);
+    setActiveSidebarFilterKey('ALL');
+    if (rows[0]) setSelectedGameId(rows[0].id);
+    void hydrateDbRowsMedia(id, rows, fd.pathHint);
+  }, [folderDatabase]);
+
+  // Open an existing Database file (.json) directly without scanning folders!
+  const handleOpenDatabaseFromFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const loadedRows = rowsFromDatabasePayload(parsed);
 
       if (loadedRows.length > 0) {
         const collapsedLoaded = collapseMultiDiscUnifiedRows(loadedRows);
@@ -1636,7 +1710,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         const pathHint = parsed?.libraryPath || libraryPath || file.name;
         const newEntry: NamedDatabaseEntry = {
           id: newDbId,
-          name: tf('lib.fileDbName', { file: file.name, count: sanitizedRows.length }),
+          name: tf('lib.fileDbTitle', { file: file.name }),
           pathHint,
           updatedAt: new Date().toLocaleTimeString(locale, { hour12: false }),
           rows: sanitizedRows,
@@ -1857,9 +1931,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             ? t('cat.bit16')
             : t('cat.bit32_64');
       } else if (sidebarGroupBy === 'genre') {
-        const primaryGenre = (g.genre || t('app.miscGenre')).split('/')[0].trim();
-        key = primaryGenre;
-        label = localizeGenre(primaryGenre, t);
+        const primaryGenre = g.genre ? g.genre.split('/')[0].trim() : '';
+        key = primaryGenre || 'unknown';
+        label = primaryGenre ? localizeGenre(primaryGenre, t) : t('genre.unknown');
       } else {
         // 'age'
         key = g.ageRating;
@@ -1870,7 +1944,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             ? t('cat.age10')
             : g.ageRating === '14+'
             ? t('cat.age14')
-            : t('cat.age18');
+            : g.ageRating === '18+'
+            ? t('cat.age18')
+            : t('cat.ageUnknown');
       }
 
       const prev = map.get(key);
@@ -1883,7 +1959,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
     const list = Array.from(map.values());
     if (sidebarGroupBy === 'age') {
-      const order: Record<string, number> = { '6+': 1, '10+': 2, '14+': 3, '18+': 4 };
+      const order: Record<string, number> = { '6+': 1, '10+': 2, '14+': 3, '18+': 4, unknown: 5 };
       list.sort((a, b) => (order[a.key] || 99) - (order[b.key] || 99));
     } else if (sidebarGroupBy === 'bitness') {
       const order: Record<string, number> = { '8-bit': 1, '16-bit': 2, '32/64-bit': 3 };
@@ -2128,6 +2204,13 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     [enrichedGamesSource, selectedGameId, filteredGames]
   );
 
+  // Отмечено в Редакторе: только игры, которые есть в текущей базе (как счётчик самого Редактора).
+  // Ticked in the Editor: only games present in the current database (same as the Editor's own counter).
+  const checkedInLibraryCount = React.useMemo(
+    () => enrichedGamesSource.reduce((n, g) => n + (checkedGameIds[g.id] ? 1 : 0), 0),
+    [enrichedGamesSource, checkedGameIds]
+  );
+
   // Compute matched items for Mass Operations inside Combine Tab
   const massMatchedGames = React.useMemo(() => {
     if (massFilter === 'checked') {
@@ -2203,6 +2286,116 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       if (mainScrollRef.current) mainScrollRef.current.scrollTop = top;
     });
   }, []);
+
+  // Коллекция или серия плиткой на всю среднюю колонку («Развернуть» в окне группы).
+  // Если развернули из полного вида игры, «Назад» возвращает к нему.
+  // A collection or series as tiles over the whole middle column ("Expand" in the group window).
+  // When expanded from the full game view, "Back" returns to it.
+  const [groupPage, setGroupPage] = useState<{ id: string; kind: GroupBadgeKind; fromDetail: string | null } | null>(null);
+  const groupPageScrollRef = useRef<number | null>(null);
+  const expandGroup = useCallback(
+    (id: string, kind: GroupBadgeKind) => {
+      const fromDetail = gameDetailOpenRef.current ? id : null;
+      if (!gameDetailOpenRef.current && groupPageScrollRef.current === null) {
+        groupPageScrollRef.current = mainScrollRef.current?.scrollTop || 0;
+      }
+      gameDetailOpenRef.current = false;
+      setGameDetailOpen(false);
+      setGroupPage({ id, kind, fromDetail });
+      requestAnimationFrame(() => mainScrollRef.current?.scrollTo({ top: 0 }));
+    },
+    []
+  );
+  const closeGroupPage = useCallback(() => {
+    const page = groupPage;
+    setGroupPage(null);
+    if (page?.fromDetail) {
+      gameDetailOpenRef.current = true;
+      handleSelectGame(page.fromDetail);
+      setGameDetailOpen(true);
+      requestAnimationFrame(() => mainScrollRef.current?.scrollTo({ top: 0 }));
+      return;
+    }
+    const top = groupPageScrollRef.current || 0;
+    groupPageScrollRef.current = null;
+    requestAnimationFrame(() => {
+      if (mainScrollRef.current) mainScrollRef.current.scrollTop = top;
+    });
+  }, [groupPage, handleSelectGame]);
+
+  // Игры развёрнутой группы: серия по году выхода, коллекция по консоли и региону (как в окне группы).
+  // Games of the expanded group: a series by release year, a collection by console and region (as in the group window).
+  const groupPageData = React.useMemo(() => {
+    if (!groupPage) return null;
+    const isSeries = groupPage.kind === 'series';
+    let title = '';
+    let members: typeof enrichedGamesSource = [];
+    if (isSeries) {
+      const sr = libraryGroups.seriesOf.get(groupPage.id);
+      if (!sr) return null;
+      title = sr.label;
+      members = sr.members;
+    } else {
+      const c = libraryGroups.collectionOf.get(groupPage.id);
+      if (!c) return null;
+      title = c.label || c.lead.title;
+      members = c.members;
+    }
+    const sorted = [...members].sort(
+      isSeries
+        ? (a, b) =>
+            (a.year || 9999) - (b.year || 9999) ||
+            a.title.localeCompare(b.title, undefined, { numeric: true }) ||
+            a.consoleShort.localeCompare(b.consoleShort)
+        : (a, b) =>
+            a.consoleShort.localeCompare(b.consoleShort) || (a.year || 0) - (b.year || 0) || a.region.localeCompare(b.region)
+    );
+    const consoles = new Set(members.map((m) => m.consoleShort.toUpperCase())).size;
+    return { kind: groupPage.kind, title, members: sorted, consoles };
+  }, [groupPage, libraryGroups]);
+
+  // Esc на развёрнутой группе — назад, если не открыто окно поверх. / Esc on the expanded group goes back unless a dialog is on top.
+  useEffect(() => {
+    if (!groupPage || gameDetailOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"], .fixed.inset-0')) return;
+      closeGroupPage();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [groupPage, gameDetailOpen, closeGroupPage]);
+
+  // Удаление игр (окно RomDeleteModal): из полного вида, правой панели, Редактора и Комбайна.
+  // Deleting games (RomDeleteModal): from the full view, the right panel, the Editor and the Combine tool.
+  // Снимок записей на момент открытия: окно не закрывается, когда они уходят из базы.
+  // A snapshot of the records when opened: the window stays while they leave the database.
+  const [deleteSnap, setDeleteSnap] = useState<{ rows: UnifiedGameRow[]; allRows: UnifiedGameRow[] } | null>(null);
+  const openDeleteRoms = (ids: string[]) => {
+    if (!ids.length) return;
+    const want = new Set(ids);
+    const allRows = savedDatabases.flatMap((db) => db.rows);
+    const seen = new Set<string>();
+    const rows = allRows.filter((r) => want.has(r.id) && !seen.has(r.id) && (seen.add(r.id), true));
+    if (rows.length) setDeleteSnap({ rows, allRows });
+  };
+  const removeRowsFromDatabases = (ids: string[]) => {
+    if (!ids.length) return;
+    const set = new Set(ids);
+    setSavedDatabases((prev) => {
+      if (!prev.some((db) => db.rows.some((r) => set.has(r.id)))) return prev;
+      const next = prev.map((db) => (db.rows.some((r) => set.has(r.id)) ? { ...db, rows: db.rows.filter((r) => !set.has(r.id)) } : db));
+      persistDatabasesSafely(next);
+      return next;
+    });
+    setCheckedGameIds((prev) => {
+      if (!ids.some((id) => prev[id])) return prev;
+      const next = { ...prev };
+      for (const id of ids) delete next[id];
+      return next;
+    });
+    if (gameDetailOpenRef.current && selectedGame && set.has(selectedGame.id)) closeGameDetail();
+  };
 
   const toggleCheckGame = useCallback((id: string) => {
     setCheckedGameIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -2337,7 +2530,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     onAddLog?.(mediaRefreshText('start', { count: target.rows.length }));
     try {
       const hydrated = await onResolveMediaForDbRows(target.rows, target.pathHint, true);
-      const isLocal = (u?: string) => Boolean(u && (u.startsWith('blob:') || u.includes('/api/native/fs/media')));
+      const isLocal = (u?: string) => Boolean(u && (u.startsWith('blob:') || (u.includes('/api/native/fs/media') || u.includes('/api/native/vfs/read'))));
       const covers = hydrated.filter((r) => isLocal(r.boxArtUrl)).length;
       const videos = hydrated.filter((r) => isLocal(r.videoUrl)).length;
       const manuals = hydrated.filter((r) => r.manualFile || r.manualRel).length;
@@ -2378,13 +2571,25 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     }
     // Only the Library shows the game inspector; other sections select games without opening it.
     // В полном виде игры панель не выезжает. / Not over the full game view.
-    if (previewTab === 'library' && !gameDetailOpenRef.current) setInspectorOpen(true);
+    // На узком окне панель закрывает колонки таблицы (QA B18): в «Списке» ниже 1024 px и в «Редакторе»
+    // ниже 1280 px щелчок только выбирает строку. Подробности открывает двойной щелчок (полный вид или правка).
+    // On a narrow window the panel covers the table columns (QA B18): in List below 1024 px and in Editor
+    // below 1280 px a click only selects the row. A double click opens the details (full view or edit).
+    const w = typeof window !== 'undefined' ? window.innerWidth : 1500;
+    const tableCovered =
+      (selectedConcept === 'concept_b_split' && w < 1024) || (selectedConcept === 'concept_c_workbench' && w < 1280);
+    if (previewTab === 'library' && !gameDetailOpenRef.current && !tableCovered) setInspectorOpen(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGameId]);
   useEffect(() => {
     setInspectorOpen(false);
+  }, [selectedConcept]);
+  useEffect(() => {
+    setInspectorOpen(false);
     gameDetailOpenRef.current = false;
     setGameDetailOpen(false);
+    setGroupPage(null);
+    groupPageScrollRef.current = null;
   }, [previewTab]);
 
   // Tools: the right panel describes the tool under the pointer / keyboard focus.
@@ -2420,7 +2625,14 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     },
     [t]
   );
-  const hubNav = useMemo(() => ({ groups: hubGroupsNow, onSwitch: (id: string) => setOpenTool(id) }), [hubGroupsNow]);
+  const hubNav = useMemo(
+    () => ({
+      groups: hubGroupsNow,
+      onSwitch: (id: string) => setOpenTool(id),
+      modeLabel: hubModes.find((m) => m.id === toolsMode)?.label,
+    }),
+    [hubGroupsNow, hubModes, toolsMode]
+  );
   const handleToolHover = (e: React.SyntheticEvent) => {
     const el = (e.target as HTMLElement).closest?.('[data-tool]') as HTMLElement | null;
     if (!el) return;
@@ -2431,15 +2643,15 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   };
   const contextStats = React.useMemo(() => {
     const consoles = new Set<string>();
-    let noCover = 0;
     let multiDisc = 0;
     for (const g of enrichedGamesSource) {
       if (g.consoleShort) consoles.add(g.consoleShort.toUpperCase());
-      if (!g.boxArtUrl) noCover++;
       if (g.isMultiDisc || (g.discs && g.discs.length > 1)) multiDisc++;
     }
-    return { consoles: consoles.size, noCover, multiDisc };
-  }, [enrichedGamesSource]);
+    // «Без обложки» берём из счётчика фильтра «Медиа»: обложки из папок тоже считаются (B4/Q5).
+    // "No cover" comes from the Media filter count: covers found in folders count too (B4/Q5).
+    return { consoles: consoles.size, noCover: libraryMediaCounts.noCover, multiDisc };
+  }, [enrichedGamesSource, libraryMediaCounts]);
   const showContextPanel = previewTab !== 'library';
   useEffect(() => {
     if (!inspectorOpen) return;
@@ -2697,7 +2909,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         videoUrl={selectedGame.videoUrl}
       />
     );
-    const playButton = (
+    const playButtonEl = (wide: boolean) => (
       <button
         type="button"
         onClick={qtCore ? handleQuickTest : handleLaunchGame}
@@ -2706,7 +2918,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             ? tf('qt.buttonHint', { core: qtCore.label })
             : `${tf('qt.unsupported', { console: selectedGame.consoleShort })} (${activeEmuName})`
         }
-        className="flex-1 min-w-[12rem] h-10 px-4 rounded-lg bg-accent hover:bg-accent-hover text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition"
+        data-testid="panel-play"
+        className={`${wide ? 'flex-1 min-w-[12rem]' : 'min-w-0'} h-10 px-3 rounded-lg bg-accent hover:bg-accent-hover text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition`}
       >
         <Play className="w-4 h-4 fill-white shrink-0" />
         <span className="truncate">
@@ -2718,7 +2931,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         </span>
       </button>
     );
-    const addToBuildButton = (
+    const playButton = playButtonEl(true);
+    const addToBuildButtonEl = (wide: boolean) => (
       <button
         type="button"
         onClick={() => {
@@ -2726,15 +2940,53 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           setNewBuildNameInput('');
         }}
         title={t('lib.addToBuild')}
-        className="h-10 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition"
+        data-testid="panel-add-build"
+        className={`${wide ? 'px-3.5' : 'min-w-0 px-3'} h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition`}
       >
-        <Plus className="w-4 h-4" />
-        <span>{t('lib.addToBuild')}</span>
+        <Plus className="w-4 h-4 shrink-0" />
+        <span className="truncate">{t('lib.addToBuild')}</span>
       </button>
     );
+    const addToBuildButton = addToBuildButtonEl(true);
 
-    // Правая панель: только главное. Остальное — в полном виде игры.
-    // Right panel: only the essentials. Everything else is in the full game view.
+    // Правая панель: обложка, данные об игре, описание и основные действия. Остальное — в полном виде.
+    // Right panel: cover, game facts, description and the main actions. Everything else is in the full view.
+    const panelBadges = groupBadgesOf(selectedGame.id);
+    const panelFacts: Array<[string, string]> = (
+      [
+        ['gd.developer', selectedGame.developer],
+        ['gd.publisher', selectedGame.publisher],
+        ['gd.players', selectedGame.players],
+        ['gd.rating', selectedGame.rating],
+      ] as Array<[string, string | undefined]>
+    ).filter((f): f is [string, string] => Boolean(f[1] && String(f[1]).trim()));
+    const panelGroupRow = (kind: GroupBadgeKind) => {
+      const b = kind === 'series' ? panelBadges?.series : panelBadges?.collection;
+      if (!b) return null;
+      const Icon = kind === 'series' ? LibraryBig : Layers;
+      return (
+        <button
+          key={kind}
+          type="button"
+          onClick={() => openGroupModal(selectedGame.id, kind)}
+          data-testid={`panel-group-${kind}`}
+          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left cursor-pointer transition min-w-0"
+        >
+          <Icon className="w-4 h-4 text-accent shrink-0" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
+              {t(kind === 'series' ? 'gd.inSeries' : 'gd.inCollection')}
+            </span>
+            <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+              {b.label || selectedGame.title}
+            </span>
+          </span>
+          <span className="text-xs font-semibold tabular-nums text-slate-500 dark:text-slate-400 shrink-0">{b.count}</span>
+        </button>
+      );
+    };
+    const secondaryBtn =
+      'min-w-0 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition';
     const panel = (
       <>
         <div className="space-y-4">
@@ -2763,7 +3015,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               {selectedGame.title}
             </h3>
             <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              {[selectedGame.genre ? localizeGenre(selectedGame.genre, t) : '', selectedGame.year ? `${selectedGame.year}${t('lib.yearSuffix')}` : '', selectedGame.region, selectedGame.size]
+              {[selectedGame.genre ? localizeGenre(selectedGame.genre, t) : '', selectedGame.year ? `${selectedGame.year}${t('lib.yearSuffix')}` : '', selectedGame.region, localizeSizeUnits(selectedGame.size, t)]
                 .filter(Boolean)
                 .join(' · ')}
             </div>
@@ -2775,17 +3027,81 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             )}
           </div>
 
-          {groupPills(false)}
+          {panelFacts.length > 0 && (
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs" data-testid="panel-facts">
+              {panelFacts.map(([key, v]) => (
+                <div key={key} className="min-w-0">
+                  <dt className="text-slate-500 dark:text-slate-400">{t(key)}</dt>
+                  <dd className="font-semibold text-slate-800 dark:text-slate-100 truncate" title={v}>{v}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+
+          {(panelBadges?.collection || panelBadges?.series) && (
+            <div className="space-y-1.5">
+              {panelGroupRow('collection')}
+              {panelGroupRow('series')}
+            </div>
+          )}
+
+          <div className="space-y-1" data-testid="panel-desc">
+            {selectedGame.desc ? (
+              <>
+                <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-200 whitespace-pre-line line-clamp-5">
+                  {selectedGame.desc}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => openGameDetail(selectedGame.id)}
+                  className="text-xs font-semibold text-accent dark:text-accent-dark hover:underline cursor-pointer"
+                >
+                  {t('gd.more')}
+                </button>
+              </>
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400">{t('gd.noDesc')}</p>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-stretch gap-2">
-          {playButton}
-          {addToBuildButton}
+        {/* Кнопки сеткой 2×2 одинаковой ширины, прилипают к низу панели при прокрутке.
+            Buttons in an even 2×2 grid, stuck to the bottom of the panel while it scrolls. */}
+        <div
+          className="sticky bottom-0 -mx-5 -mb-5 px-5 pt-3 pb-5 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-2"
+          data-testid="panel-actions"
+        >
+          {playButtonEl(false)}
+          {addToBuildButtonEl(false)}
+          <button
+            type="button"
+            onClick={() => openEditorForOne(selectedGame.id)}
+            title={t('gd.editHint')}
+            data-testid="panel-edit"
+            className={`${secondaryBtn} text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800`}
+          >
+            <Pencil className="w-4 h-4 shrink-0" />
+            <span className="truncate">{t('gd.edit')}</span>
+          </button>
+          {romDelete ? (
+            <button
+              type="button"
+              onClick={() => openDeleteRoms([selectedGame.id])}
+              title={t('del.buttonHint')}
+              data-testid="panel-delete"
+              className={`${secondaryBtn} text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40`}
+            >
+              <Trash2 className="w-4 h-4 shrink-0" />
+              <span className="truncate">{t('del.button')}</span>
+            </button>
+          ) : (
+            <span />
+          )}
           <button
             type="button"
             onClick={() => openGameDetail(selectedGame.id)}
             title={t('gd.openHint')}
-            className="basis-full h-9 px-3 rounded-lg text-sm font-semibold text-accent hover:bg-accent-soft dark:hover:bg-accent-soft-dark inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
+            className="col-span-2 h-9 px-3 rounded-lg text-sm font-semibold text-accent hover:bg-accent-soft dark:hover:bg-accent-soft-dark inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
           >
             <Maximize2 className="w-4 h-4" />
             <span>{t('gd.open')}</span>
@@ -2918,7 +3234,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         {t('insp.discLabel')} {disc.discNumber}: {disc.cleanFile || disc.oldFile}
                       </span>
                       <span className={`shrink-0 tabular-nums ${isActive ? 'text-indigo-100' : 'text-slate-500 dark:text-slate-400'}`}>
-                        {disc.size}
+                        {localizeSizeUnits(disc.size, t)}
                       </span>
                     </button>
                   );
@@ -2935,6 +3251,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               isNative={Boolean(isNativeDesktopHost)}
               busy={Boolean(isAnyProcessRunning)}
               onEdit={() => openEditorForOne(selectedGame.id)}
+              onDelete={romDelete ? () => openDeleteRoms([selectedGame.id]) : undefined}
               onOnlineRename={onOnlineRename ? () => onOnlineRename([selectedGame.id]) : undefined}
               onScrape={onScrapeMedia ? () => onScrapeMedia([selectedGame.id]) : undefined}
               onWriteGamelist={onEditorWriteGamelist ? () => onEditorWriteGamelist([selectedGame.id]) : undefined}
@@ -3176,7 +3493,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       {/* ==================================================================== */}
       {/* MAIN 12-COLUMN WORKSPACE (Fills remaining height above status bar)   */}
       {/* ==================================================================== */}
-      <div className="aegis-shell flex-1">
+      <div
+        className="aegis-shell flex-1"
+        data-wide-main={previewTab === 'library' && selectedConcept === 'concept_c_workbench' && !gameDetailOpen}
+      >
         {/* LEFT COLUMN: Sidebar — same in every view; collapses to an icon rail below 1280px */}
         {(
           <aside className="aegis-nav bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 px-3 py-3 flex flex-col min-h-0 overflow-hidden gap-4">
@@ -3192,8 +3512,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     },
                     { id: 'tools', label: t('nav.tools'), icon: Wrench },
                     { id: 'builds', label: t('nav.builds'), icon: Share2 },
-                    { id: 'env', label: t('nav.env'), icon: Gamepad2 },
-                  ].map((tab) => {
+                    { id: 'env', label: t('nav.env'), short: t('nav.short.env'), icon: Gamepad2 },
+                  ].map((tab: { id: string; label: string; short?: string; icon: any; count?: string }) => {
                     const Icon = tab.icon;
                     const active = previewTab === tab.id;
                     return (
@@ -3219,6 +3539,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         <span className="flex items-center gap-2.5">
                           <Icon className="w-4 h-4 shrink-0" />
                           <span className="aegis-nav-label">{tab.label}</span>
+                        </span>
+                        {/* Подпись под значком в узкой колонке (QA U5). / Caption under the icon in the narrow rail. */}
+                        <span className="aegis-nav-rail-label" aria-hidden="true">
+                          {tab.short || tab.label}
                         </span>
                         {tab.count && (
                           <span
@@ -3346,7 +3670,58 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           {/* TAB 1: БИБЛИОТЕКА (Чистое отображение ромов + Открыть/Сохранить БД + «+» в сборку) */}
           {/* ============================================================ */}
           {previewTab === 'library' && gameDetailOpen && gameView?.detail}
-          {previewTab === 'library' && !(gameDetailOpen && gameView) && (
+          {previewTab === 'library' && !(gameDetailOpen && gameView) && groupPageData && (
+            <div className="space-y-3.5" data-testid="group-page">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={closeGroupPage}
+                  data-testid="group-page-back"
+                  className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer transition shadow-2xs"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>{t('gp.back')}</span>
+                  <kbd className="ml-1 text-[10px] font-mono text-slate-400 border border-slate-300 dark:border-slate-700 rounded px-1">Esc</kbd>
+                </button>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2 min-w-0">
+                    {groupPageData.kind === 'series' ? (
+                      <LibraryBig className="w-5 h-5 text-accent shrink-0" />
+                    ) : (
+                      <Layers className="w-5 h-5 text-accent shrink-0" />
+                    )}
+                    <span className="text-sm font-medium text-slate-500 dark:text-slate-400 shrink-0">
+                      {t(groupPageData.kind === 'series' ? 'gp.series' : 'gp.collection')}:
+                    </span>
+                    <span className="truncate">{groupPageData.title}</span>
+                  </h2>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                    {tf('gp.count', { count: groupPageData.members.length, consoles: groupPageData.consoles })}
+                  </div>
+                </div>
+              </div>
+              <VirtualizedLibraryViews
+                onEditGame={openEditorForOne}
+                games={groupPageData.members}
+                viewMode="concept_a_sidebar"
+                scrollContainerRef={mainScrollRef}
+                selectedGameId={selectedGame?.id || ''}
+                groupBadgesOf={groupBadgesOf}
+                onOpenGroup={openGroupModal}
+                onAddToGroup={onCardAddToGroup}
+                mediaPrefs={libraryMediaPrefs}
+                checkedGameIds={checkedGameIds}
+                onSelectGame={handleSelectGame}
+                onOpenGame={openGameDetail}
+                onToggleCheck={toggleCheckGame}
+                onAddToBuild={(game) => {
+                  setAddToBuildGame(game);
+                  setNewBuildNameInput('');
+                }}
+              />
+            </div>
+          )}
+          {previewTab === 'library' && !(gameDetailOpen && gameView) && !groupPageData && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-slate-200 dark:border-slate-800">
                 <div>
@@ -3354,15 +3729,15 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     <span>{t('lib.title')}</span>
                     <span className="text-sm font-medium text-slate-500 dark:text-slate-400 tabular-nums">
                       {filteredGames.length === enrichedGamesSource.length
-                        ? `${enrichedGamesSource.length} ${t('lib.gamesSuffix')}`
-                        : `${filteredGames.length} ${t('lib.gamesOf')} ${enrichedGamesSource.length} ${t('lib.gamesSuffix')}`}
+                        ? tf('lib.gamesCount', { count: enrichedGamesSource.length })
+                        : `${formatCount(filteredGames.length, locale)} ${t('lib.gamesOf')} ${tf('lib.gamesCount', { count: enrichedGamesSource.length })}`}
                       {groupedLibraryView && groupedLibraryView.games.length < filteredGames.length
-                        ? ` · ${groupedLibraryView.games.length} ${t(groupedLibraryView.mode === 'series' ? 'series.countSuffix' : 'coll.countSuffix')}`
+                        ? ` · ${tf(groupedLibraryView.mode === 'series' ? 'series.countN' : 'coll.countN', { count: groupedLibraryView.games.length })}`
                         : ''}
                     </span>
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-all">
-                    {t('lib.activeDb')} <strong className="text-slate-700 dark:text-slate-200">{activeDbEntry?.name}</strong> · {t('lib.activePath')} <code className="font-mono">{effectiveLibraryPath}</code>
+                    {t('lib.activeDb')} <strong className="text-slate-700 dark:text-slate-200">{activeDbEntry ? localizeDbName(activeDbEntry.name, t) : ''}</strong> · {t('lib.activePath')} <code className="font-mono">{effectiveLibraryPath}</code>
                   </p>
                 </div>
 
@@ -3601,7 +3976,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                             ? t('lib.defaultDbFullName')
                             : found.id === 'db_portable_retro'
                             ? t('lib.defaultDbPortableName')
-                            : found.name;
+                            : localizeDbName(found.name, t);
                         if (found.rows[0]) setSelectedGameId(found.rows[0].id);
                         onAddLog?.(
                           `🔄 ${tf('lib.switchedDbLog', { name: displayName, count: found.rows.length })}`
@@ -3617,10 +3992,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                           ? t('lib.defaultDbFullName')
                           : db.id === 'db_portable_retro'
                           ? t('lib.defaultDbPortableName')
-                          : db.name;
+                          : localizeDbName(db.name, t);
                       return (
                         <option key={db.id} value={db.id}>
-                          {displayName} ({db.rows.length} {t('lib.gamesSuffix')})
+                          {displayName} ({tf('lib.gamesCount', { count: db.rows.length })})
                         </option>
                       );
                     })}
@@ -3659,6 +4034,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                   onWriteGamelist={onEditorWriteGamelist}
                   onScrapeMedia={onEditorScrapeMedia}
                   onMoveRoms={canRunOps ? onMassMoveRoms : undefined}
+                  onDeleteRoms={romDelete ? openDeleteRoms : undefined}
                   onAddLog={onAddLog}
                   busy={activeRunning}
                 />
@@ -3694,6 +4070,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           {/* ============================================================ */}
           {previewTab === 'tools' && (
             <div className="space-y-4" onMouseOver={handleToolHover} onFocus={handleToolHover}>
+              {/* Открытый инструмент занимает всю среднюю колонку вместо карточек (аудит UI 2026-12-02).
+                  An open tool takes the whole middle column instead of the cards (UI audit 2026-12-02). */}
+              {!openTool && (
               <div className="space-y-3 border-b border-slate-200 dark:border-slate-800 pb-4">
                 <div className="flex flex-wrap items-end justify-between gap-2">
                   <div>
@@ -3713,7 +4092,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                 </div>
               </div>
 
-              <ToolSections sections={hubSections} onOpen={openHubGroup} />
+              )}
+              {!openTool && <ToolSections sections={hubSections} onOpen={openHubGroup} />}
               <HubNavContext.Provider value={hubNav}>
 
               {/* ======================================================== */}
@@ -3815,6 +4195,14 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     </div>
                     <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{mediaRefreshText('hint')}</p>
                   </div>
+</ToolWindow>
+
+<ToolWindow tool={hubTool(hubGroupsNow, 'extrasSort')} open={openTool === 'extrasSort'} onClose={closeTool}>
+                  <ExtrasSortPanel
+                    host={extrasSortHost || null}
+                    onAddLog={onAddLog}
+                    onApplied={() => void mediaRefreshRef.current()}
+                  />
 </ToolWindow>
 
 <ToolWindow tool={hubTool(hubGroupsNow, 'romCheck')} open={openTool === 'romCheck'} onClose={closeTool}>
@@ -3922,7 +4310,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-semibold cursor-pointer disabled:opacity-50"
                     >
                       <Layers className="w-4 h-4 shrink-0" />
-                      <span>{t('tools.lib.run1G1R')}</span>
+                      <span>{t('plan.btn.findDups')}</span>
                     </button>
 </ToolWindow>
 
@@ -4124,13 +4512,20 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <label className="flex items-center gap-2 cursor-pointer">
                         <input
                           type="checkbox"
-                          checked={deleteJunkPermanently}
-                          onChange={(e) => onChangeDeleteJunk?.(e.target.checked)}
-                          className="w-3.5 h-3.5 accent-rose-600"
+                          checked={!deleteJunkPermanently}
+                          onChange={(e) => onChangeDeleteJunk?.(!e.target.checked)}
+                          className="w-3.5 h-3.5 accent-emerald-600"
                         />
-                        <span>{t('tools.lib.deleteDupsPerm')}</span>
+                        <span>{t('plan.keepBackupShort')}</span>
                       </label>
                     </div>
+
+                    {deleteJunkPermanently && (
+                      <div className="flex items-start gap-2 p-2.5 rounded-lg border border-rose-300 dark:border-rose-700 bg-rose-50 dark:bg-rose-950/50 text-rose-900 dark:text-rose-200 font-bold">
+                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <span>{t('plan.deleteWarn')}</span>
+                      </div>
+                    )}
 
                     <button data-tool="applySort"
                       type="button"
@@ -4140,9 +4535,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     >
                       <CheckCircle2 className="w-4 h-4 shrink-0" />
                       <span>
-                        {t('tools.lib.applySort')} («{sortTargetFolderName || selectedFolderName || t('nav.library')}»)
+                        {t('plan.btn.sortPreview')} («{sortTargetFolderName || selectedFolderName || t('nav.library')}»)
                       </span>
                     </button>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">{t('plan.btn.sortHint')}</p>
                   </div>
 </ToolWindow>
                 </div>
@@ -4355,149 +4751,220 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     </p>
                   </div>
 
-                  {/* Step 1: Buffer & Target Folder Pickers */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-3 space-y-2">
-                      <div className="font-semibold text-slate-800 dark:text-slate-200">
-                        {t('tools.comb.bufferFromLabel')}
-                      </div>
-                      <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
-                        {bufferFolderName
-                          ? `📥 ${bufferFolderName} (${bufferPreviewItems.length})`
-                          : '—'}
-                      </div>
-                      <button data-tool="bufferPick"
-                        type="button"
-                        onClick={onSelectBufferFolder}
-                        disabled={activeRunning}
-                        className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 w-full py-2 px-3 rounded-lg font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      >
-                        <FolderInput className="w-3.5 h-3.5" />
-                        <span>{t('tools.comb.bufferPick')}</span>
-                      </button>
-                    </div>
-
-                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-3 space-y-2">
-                      <div className="font-semibold text-slate-800 dark:text-slate-200">
-                        {t('tools.comb.targetToLabel')}
-                      </div>
-                      <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
-                        📁 {combineTargetFolderName || effectiveLibraryPath}
-                      </div>
-                      <button data-tool="targetPick"
-                        type="button"
-                        onClick={onSelectCombineTargetFolder}
-                        disabled={activeRunning}
-                        className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 w-full py-2 px-3 rounded-lg font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      >
-                        <FolderOpen className="w-3.5 h-3.5" />
-                        <span>{t('tools.comb.targetPick')}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Step 2: Filename Constructor */}
-                  <FilenameConstructorCard
-                    config={filenameConfig}
-                    onChange={(next) => onChangeFilenameConfig?.(next)}
-                    sampleTitle={bufferPreviewItems[0]?.cleanTitle || selectedGame?.title || 'Tekken 3'}
-                    sampleYear={bufferPreviewItems[0]?.year || selectedGame?.year || 1998}
-                    sampleRegion={bufferPreviewItems[0]?.region || selectedGame?.region || 'USA'}
-                    sampleBitness={bufferPreviewItems[0]?.bitness || selectedGame?.bitness || '32-bit'}
-                    sampleConsole={bufferPreviewItems[0]?.consoleCode || selectedGame?.consoleShort || 'PSX'}
-                    sampleExt={bufferPreviewItems[0]?.extension || '.chd'}
-                  />
-
-                  {/* Step 3: Folder Sorting + Buffer Mode Options */}
-                  <div className="bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-3 text-xs">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
-                          {t('tools.lib.catalogMode')}
-                        </label>
-                        <select
-                          value={catalogMode}
-                          onChange={(e) => onChangeCatalogMode?.(e.target.value as any)}
-                          className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-semibold"
+                  {/* Мастер из трёх шагов вместо длинной формы (аудит UI 2026-12-02).
+                      A three-step wizard instead of one long form (UI audit 2026-12-02). */}
+                  <ol className="flex flex-wrap items-center gap-2 text-xs" data-buffer-steps>
+                    {(['buf.step.folders', 'buf.step.names', 'buf.step.run'] as const).map((key, i) => (
+                      <li key={key} className="flex items-center gap-2">
+                        {i > 0 && <ChevronRight className="w-3.5 h-3.5 text-slate-400" />}
+                        <button
+                          type="button"
+                          data-buffer-step={i}
+                          aria-current={bufferStep === i ? 'step' : undefined}
+                          onClick={() => setBufferStep(i)}
+                          className={`flex items-center gap-2 rounded-full px-3 py-1.5 font-semibold cursor-pointer transition ${
+                            bufferStep === i
+                              ? 'bg-accent text-white'
+                              : i < bufferStep
+                                ? 'bg-accent-soft/70 text-accent dark:bg-accent-soft-dark dark:text-accent-dark'
+                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                          }`}
                         >
-                          <option value="r36s_flat_console">{t('tools.lib.catalogMode.flat')}</option>
-                          <option value="gen_then_console">{t('tools.lib.catalogMode.organized')}</option>
-                          <option value="r36s_gen_direct">{t('tools.lib.catalogMode.genDirect')}</option>
-                        </select>
-                      </div>
+                          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white/25 text-[11px] tabular-nums">
+                            {i < bufferStep ? <Check className="w-3 h-3" /> : i + 1}
+                          </span>
+                          {t(key)}
+                        </button>
+                      </li>
+                    ))}
+                  </ol>
 
-                      <div>
-                        <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
-                          {t('tools.comb.bufferModeLabel')}
-                        </label>
-                        <select
-                          value={combineMoveMode}
-                          onChange={(e) => onChangeCombineMoveMode?.(e.target.value as 'move' | 'copy')}
-                          className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-semibold"
+                  {bufferStep === 0 && (
+                  <div className="space-y-3">
+                    {/* Step 1: Buffer & Target Folder Pickers */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-3 space-y-2">
+                        <div className="font-semibold text-slate-800 dark:text-slate-200">
+                          {t('tools.comb.bufferFromLabel')}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                          {bufferFolderName
+                            ? `📥 ${bufferFolderName} (${bufferPreviewItems.length})`
+                            : '—'}
+                        </div>
+                        <button data-tool="bufferPick"
+                          type="button"
+                          onClick={onSelectBufferFolder}
+                          disabled={activeRunning}
+                          className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 w-full py-2 px-3 rounded-lg font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                         >
-                          <option value="move">{t('tools.comb.bufferMode.move')}</option>
-                          <option value="copy">{t('tools.comb.bufferMode.copy')}</option>
-                        </select>
+                          <FolderInput className="w-3.5 h-3.5" />
+                          <span>{t('tools.comb.bufferPick')}</span>
+                        </button>
+                      </div>
+
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-3 space-y-2">
+                        <div className="font-semibold text-slate-800 dark:text-slate-200">
+                          {t('tools.comb.targetToLabel')}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                          📁 {combineTargetFolderName || effectiveLibraryPath}
+                        </div>
+                        <button data-tool="targetPick"
+                          type="button"
+                          onClick={onSelectCombineTargetFolder}
+                          disabled={activeRunning}
+                          className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 w-full py-2 px-3 rounded-lg font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <FolderOpen className="w-3.5 h-3.5" />
+                          <span>{t('tools.comb.targetPick')}</span>
+                        </button>
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-x-5 gap-y-2">
-                      <label className="flex items-center gap-2 cursor-pointer font-semibold">
-                        <input
-                          type="checkbox"
-                          checked={combineSortFolders}
-                          onChange={(e) => onChangeCombineSortFolders?.(e.target.checked)}
-                          className="w-3.5 h-3.5 accent-blue-600"
-                        />
-                        <span>{t('tools.comb.sortFolders')}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer font-semibold">
-                        <input
-                          type="checkbox"
-                          checked={combineDedup1G1R}
-                          onChange={(e) => onChangeCombineDedup1G1R?.(e.target.checked)}
-                          className="w-3.5 h-3.5 accent-blue-600"
-                        />
-                        <span>{t('tools.comb.dedup1G1R')}</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer font-semibold">
-                        <input
-                          type="checkbox"
-                          checked={combineAddToLibrary}
-                          onChange={(e) => onChangeCombineAddToLibrary?.(e.target.checked)}
-                          className="w-3.5 h-3.5 accent-blue-600"
-                        />
-                        <span>{t('tools.comb.addToLibrary')}</span>
-                      </label>
+                    {/* Step 3: Folder Sorting + Buffer Mode Options */}
+                    <div className="bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-3 text-xs">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                            {t('tools.lib.catalogMode')}
+                          </label>
+                          <select
+                            value={catalogMode}
+                            onChange={(e) => onChangeCatalogMode?.(e.target.value as any)}
+                            className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-semibold"
+                          >
+                            <option value="r36s_flat_console">{t('tools.lib.catalogMode.flat')}</option>
+                            <option value="gen_then_console">{t('tools.lib.catalogMode.organized')}</option>
+                            <option value="r36s_gen_direct">{t('tools.lib.catalogMode.genDirect')}</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                            {t('tools.comb.bufferModeLabel')}
+                          </label>
+                          <select
+                            value={combineMoveMode}
+                            onChange={(e) => onChangeCombineMoveMode?.(e.target.value as 'move' | 'copy')}
+                            className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-semibold"
+                          >
+                            <option value="move">{t('tools.comb.bufferMode.move')}</option>
+                            <option value="copy">{t('tools.comb.bufferMode.copy')}</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-x-5 gap-y-2">
+                        <label className="flex items-center gap-2 cursor-pointer font-semibold">
+                          <input
+                            type="checkbox"
+                            checked={combineSortFolders}
+                            onChange={(e) => onChangeCombineSortFolders?.(e.target.checked)}
+                            className="w-3.5 h-3.5 accent-blue-600"
+                          />
+                          <span>{t('tools.comb.sortFolders')}</span>
+                        </label>
+                        <label className="flex items-center gap-2 cursor-pointer font-semibold">
+                          <input
+                            type="checkbox"
+                            checked={combineDedup1G1R}
+                            onChange={(e) => onChangeCombineDedup1G1R?.(e.target.checked)}
+                            className="w-3.5 h-3.5 accent-blue-600"
+                          />
+                          <span>{t('tools.comb.dedup1G1R')}</span>
+                        </label>
+                        <label className="flex items-center gap-2 cursor-pointer font-semibold">
+                          <input
+                            type="checkbox"
+                            checked={combineAddToLibrary}
+                            onChange={(e) => onChangeCombineAddToLibrary?.(e.target.checked)}
+                            className="w-3.5 h-3.5 accent-blue-600"
+                          />
+                          <span>{t('tools.comb.addToLibrary')}</span>
+                        </label>
+                      </div>
                     </div>
+
                   </div>
+                  )}
 
-                  {/* Step 4: Live Preview & Action Buttons */}
-                  <BufferPreviewList
-                    items={bufferPreviewItems}
-                    totals={bufferActionTotals}
-                    folderLabel={bufferFolderName || effectiveLibraryPath}
-                    policy={combineExistingPolicy}
-                    onChangePolicy={onChangeCombineExistingPolicy}
-                    onChangeItemPolicy={onChangeBufferItemPolicy}
-                  />
-
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <BufferRunButton
-                      replaceCount={bufferActionTotals.replace || 0}
-                      disabled={activeRunning}
-                      onRun={() => onRunBufferAutoProcess?.()}
+                  {bufferStep === 1 && (
+                  <div className="space-y-3">
+                    {/* Step 2: Filename Constructor */}
+                    <FilenameConstructorCard
+                      config={filenameConfig}
+                      onChange={(next) => onChangeFilenameConfig?.(next)}
+                      sampleTitle={bufferPreviewItems[0]?.cleanTitle || selectedGame?.title || 'Tekken 3'}
+                      sampleYear={bufferPreviewItems[0]?.year || selectedGame?.year || 1998}
+                      sampleRegion={bufferPreviewItems[0]?.region || selectedGame?.region || 'USA'}
+                      sampleBitness={bufferPreviewItems[0]?.bitness || selectedGame?.bitness || '32-bit'}
+                      sampleConsole={bufferPreviewItems[0]?.consoleCode || selectedGame?.consoleShort || 'PSX'}
+                      sampleExt={bufferPreviewItems[0]?.extension || '.chd'}
                     />
 
-                    <button
-                      type="button"
-                      onClick={() => onDownloadBufferCmdScript?.()}
-                      disabled={activeRunning || bufferPreviewItems.length === 0}
-                      className="py-2.5 px-3.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      <Download className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>.CMD</span>
-                    </button>
+                  </div>
+                  )}
+
+                  {bufferStep === 2 && (
+                  <div className="space-y-3">
+                    {/* Step 4: Live Preview & Action Buttons */}
+                    <BufferPreviewList
+                      items={bufferPreviewItems}
+                      totals={bufferActionTotals}
+                      folderLabel={bufferFolderName || effectiveLibraryPath}
+                      policy={combineExistingPolicy}
+                      onChangePolicy={onChangeCombineExistingPolicy}
+                      onChangeItemPolicy={onChangeBufferItemPolicy}
+                    />
+
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <BufferRunButton
+                        replaceCount={bufferActionTotals.replace || 0}
+                        disabled={activeRunning}
+                        onRun={() => onRunBufferAutoProcess?.()}
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => onDownloadBufferCmdScript?.()}
+                        disabled={activeRunning || bufferPreviewItems.length === 0}
+                        className="py-2.5 px-3.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <Download className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>.CMD</span>
+                      </button>
+                    </div>
+                  </div>
+                  )}
+
+                  {/* Низ мастера закреплён у края колонки. / The wizard footer sticks to the column edge. */}
+                  <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50/95 dark:bg-slate-950/95 px-1 py-3 backdrop-blur">
+                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">{tf('buf.stepOf', { n: bufferStep + 1 })}</span>
+                    <div className="flex items-center gap-2">
+                      {bufferStep > 0 && (
+                        <button
+                          type="button"
+                          data-buffer-prev
+                          onClick={() => setBufferStep((n) => Math.max(0, n - 1))}
+                          className="py-2 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          <span>{t('buf.prev')}</span>
+                        </button>
+                      )}
+                      {bufferStep < 2 && (
+                        <button
+                          type="button"
+                          data-buffer-next
+                          onClick={() => setBufferStep((n) => Math.min(2, n + 1))}
+                          className="py-2 px-4 rounded-xl bg-accent hover:opacity-90 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <span>{t('buf.next')}</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 </ToolWindow>
 
@@ -4506,15 +4973,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                   {/* MASS FILE OPERATIONS CARD (Delete / Move / Split)        */}
                   {/* ======================================================== */}
                   <div className="bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl p-4 space-y-3 text-xs">
-                    <div>
-                      <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2 text-sm">
-                        <Scissors className="w-4 h-4 text-rose-600 shrink-0" />
-                        <span>{t('tools.comb.massTitle')}</span>
-                      </div>
-                      <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-                        {t('tools.comb.massDesc')}
-                      </p>
-                    </div>
+                    {/* Заголовок «Пакетные действия» уже в шапке страницы. / The title is already in the page header. */}
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">{t('tools.comb.massDesc')}</p>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div>
@@ -4531,7 +4991,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         >
                           <option value="checked">
                             {tf('tools.comb.massFilter.checked', {
-                              count: Object.values(checkedGameIds).filter(Boolean).length,
+                              count: checkedInLibraryCount,
                             })}
                           </option>
                           <option value="duplicates_1g1r">{t('tools.comb.massFilter.duplicates')}</option>
@@ -4624,7 +5084,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <button data-tool="massDelete"
                         type="button"
                         disabled={activeRunning || massMatchedGames.length === 0}
-                        onClick={() => setConfirmMassDelete(true)}
+                        onClick={() =>
+                          romDelete ? openDeleteRoms(massMatchedGames.map((g) => g.id)) : setConfirmMassDelete(true)
+                        }
                         className="py-2 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
                       >
                         <Trash2 className="w-3.5 h-3.5 shrink-0" />
@@ -4892,6 +5354,14 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             setGroupModal(null);
             setManualGroupsTab('groups');
           }}
+          onExpand={
+            previewTab === 'library'
+              ? () => {
+                  expandGroup(groupModal.id, groupModal.kind);
+                  setGroupModal(null);
+                }
+              : undefined
+          }
         />
       )}
 
@@ -4980,6 +5450,16 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         />
       )}
 
+      {romDelete && deleteSnap && (
+        <RomDeleteModal
+          rows={deleteSnap.rows}
+          allRows={deleteSnap.allRows}
+          api={romDelete}
+          onRemoveRows={removeRowsFromDatabases}
+          onClose={() => setDeleteSnap(null)}
+        />
+      )}
+
       {addToBuildGame && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl">
@@ -5035,7 +5515,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                             {bld.name}
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {bld.items.length} {t('lib.gamesSuffix')} · {bld.targetProfileName}
+                            {tf('lib.gamesCount', { count: bld.items.length })} · {bld.targetProfileName}
                           </div>
                         </div>
                         <button

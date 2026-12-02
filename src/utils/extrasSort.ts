@@ -1,0 +1,560 @@
+// «Разбор доп. файлов»: всё, что лежит рядом с ромами в любой папке (старая база, Skraper,
+// ES-DE), раскладывается по библиотеке. Обходим папку, определяем вид каждого файла
+// (classifySourceFile — та же классификация, что у мастера), привязываем к рому из базы
+// (gamelist.xml → имя файла → название, с учётом консоли по папкам пути) и строим план:
+// куда положить, что уже на месте, что без пары. Применение — копирование или перенос по
+// галочкам видов, с правилом для отличающихся файлов (оставить, заменить, оба).
+//
+// "Extras sort": everything that sits next to ROMs in any folder (old library, Skraper, ES-DE)
+// goes into the library. The folder is walked, each file classified (classifySourceFile, the
+// same as the wizard), tied to a library ROM (gamelist.xml → file name → title, narrowed by the
+// console from the path folders), and a plan is built: where it goes, what is already there,
+// what has no match. Apply copies or moves the ticked kinds with a rule for differing files.
+
+import { gameMediaNameKey, gameMediaTargetPath, extOfName, type GameMediaKind } from './gameMediaKinds.ts';
+import { normalizeGamelistPath, parseGamelistEntries, unescapeXml } from './gamelistXml.ts';
+import { detectRomMod, isModded, HACKROMS_DIR, PATCH_DIR } from './romHacks.ts';
+import { SAVE_SUFFIXES } from './saveFiles.ts';
+import { carryOneFile, emptyLooseResult, type ExistingFilePolicy, type LooseCarryResult } from './setupCarry.ts';
+import {
+  CARRY_CATEGORIES,
+  classifySourceFile,
+  fileSizeOf,
+  SKIP_DIR_RE,
+  type CarryCategory,
+} from './sourceInventory.ts';
+
+/** Ром библиотеки, к которому можно привязать файл. / A library ROM a file can be tied to. */
+export interface ExtrasRom {
+  id: string;
+  consoleCode: string;
+  /** Имя файла рома без расширения (для многодисковых — папка/плейлист). / ROM file stem. */
+  stem: string;
+  title: string;
+  relativePath: string;
+}
+
+/** Куда класть: от папки рома, медиа рома, папки консоли или служебной папки. / Target base. */
+export type ExtrasTargetBase = 'media' | 'romdir' | 'console' | 'bios' | 'themes' | 'emuls';
+
+export interface ExtrasTarget {
+  base: ExtrasTargetBase;
+  /** Подпапки от базы. / Subfolders from the base. */
+  segs: string[];
+  name: string;
+}
+
+export type ExtrasMatchBy = 'gamelist' | 'name' | 'title' | 'folder';
+export type ExtrasMiss = 'no-rom' | 'ambiguous' | 'no-console' | 'no-layout' | 'rom-file' | 'unknown';
+export type ExtrasState = 'new' | 'same' | 'differ';
+
+export interface ExtrasItem {
+  rel: string;
+  name: string;
+  size: number;
+  handle: any;
+  /** Папка файла в источнике (для переноса). / The file's source folder (for move). */
+  parent: any;
+  category: CarryCategory;
+  mediaKind?: GameMediaKind;
+  rom: ExtrasRom | null;
+  consoleCode: string | null;
+  matchBy: ExtrasMatchBy | null;
+  miss?: ExtrasMiss;
+  target: ExtrasTarget | null;
+  state?: ExtrasState;
+}
+
+export interface ExtrasCategoryStat {
+  id: CarryCategory;
+  count: number;
+  bytes: number;
+  /** С местом назначения. / With a target. */
+  placeable: number;
+  placeableBytes: number;
+  /** Уже лежат такие же. / Already in place. */
+  same: number;
+  differ: number;
+}
+
+export interface ExtrasPlan {
+  items: ExtrasItem[];
+  stats: ExtrasCategoryStat[];
+  files: number;
+  bytes: number;
+}
+
+export interface ExtrasPlanOptions {
+  roms: readonly ExtrasRom[];
+  isRomFile: (name: string) => boolean;
+  /** Консоль по имени папки (без регистра), null — не консоль. / Console by folder name. */
+  consoleOfDir?: (name: string) => string | null;
+  /** Есть ли служебные папки (единая папка). / Whether service folders exist (single folder). */
+  hasService?: (kind: 'bios' | 'themes' | 'emuls') => boolean;
+  shouldStop?: () => boolean;
+  onProgress?: (files: number, current: string) => void;
+}
+
+const MAX_DEPTH = 12;
+// Папки, которые снимаются с пути, чтобы найти папку консоли (как у мастера).
+// Folders stripped from a path to reach the console folder (as in the wizard).
+const WRAPPER_DIR_RE = /^(patch(es)?|ips|bps|ups|xdelta|cheats?|читы|hackroms|hacks?|translations?|saves?|savestates?|states?)$/i;
+
+/** Папки → консоль по умолчанию (как в скане). / Default folder → console aliases (as in the scan). */
+export const DEFAULT_CONSOLE_DIR_ALIASES: Readonly<Record<string, string>> = {
+  famicom: 'famicom', fc: 'famicom', fds: 'fds', nes: 'nes', dendy: 'nes',
+  snes: 'snes', sfc: 'snes', superfamicom: 'snes', 'super nintendo': 'snes',
+  gba: 'gba', 'game boy advance': 'gba', 'gameboy advance': 'gba',
+  gbc: 'gbc', 'game boy color': 'gbc', 'gameboy color': 'gbc',
+  gb: 'gb', 'game boy': 'gb', gameboy: 'gb',
+  megadrive: 'genesis', genesis: 'genesis', md: 'genesis', 'mega drive': 'genesis',
+  mastersystem: 'mastersystem', sms: 'mastersystem', 'master system': 'mastersystem',
+  gamegear: 'gamegear', gg: 'gamegear', 'game gear': 'gamegear',
+  sega32x: 'sega32x', '32x': 'sega32x',
+  pcengine: 'pcengine', pce: 'pcengine', turbografx: 'pcengine', tg16: 'pcengine',
+  psx: 'psx', ps1: 'psx', playstation: 'psx',
+  psp: 'psp', nds: 'nds', ds: 'nds', n64: 'n64', nintendo64: 'n64',
+  arcade: 'arcade', mame: 'arcade', fbneo: 'arcade', neogeo: 'arcade', cps: 'arcade',
+  ports: 'ports', portmaster: 'ports',
+};
+
+const dirOf = (rel: string) => {
+  const i = rel.lastIndexOf('/');
+  return i < 0 ? '' : rel.slice(0, i);
+};
+
+/** Основа сохранения без суффикса (самый длинный подходящий). / Save stem without its suffix. */
+export function saveStemOf(name: string): { stem: string; suffix: string } | null {
+  const low = name.toLowerCase();
+  let best = '';
+  for (const s of SAVE_SUFFIXES) if (low.length > s.length && low.endsWith(s) && s.length > best.length) best = s;
+  if (!best) return null;
+  return { stem: name.slice(0, name.length - best.length), suffix: name.slice(name.length - best.length) };
+}
+
+/** Индекс ромов библиотеки по имени файла и по ключу названия. / Library ROM index. */
+export interface RomIndex {
+  byStem: Map<string, ExtrasRom[]>;
+  byKey: Map<string, ExtrasRom[]>;
+  /** Имя папки ромов → консоли (папки самой библиотеки). / Library folder name → consoles. */
+  dirConsoles: Map<string, string>;
+}
+
+export function buildRomIndex(roms: readonly ExtrasRom[]): RomIndex {
+  const byStem = new Map<string, ExtrasRom[]>();
+  const byKey = new Map<string, ExtrasRom[]>();
+  const dirCount = new Map<string, Map<string, number>>();
+  const push = (m: Map<string, ExtrasRom[]>, k: string, r: ExtrasRom) => {
+    if (!k) return;
+    const l = m.get(k);
+    if (l) l.push(r);
+    else m.set(k, [r]);
+  };
+  for (const r of roms) {
+    push(byStem, r.stem.trim().toLowerCase(), r);
+    const keys = new Set([gameMediaNameKey(r.stem), gameMediaNameKey(r.title)]);
+    for (const k of keys) if (k && !/^\d+$/.test(k)) push(byKey, k, r);
+    const parts = dirOf(String(r.relativePath || '').replace(/\\/g, '/')).split('/').filter(Boolean);
+    while (parts.length && WRAPPER_DIR_RE.test(parts[parts.length - 1])) parts.pop();
+    const last = (parts[parts.length - 1] || '').toLowerCase();
+    if (last && r.consoleCode) {
+      let m = dirCount.get(last);
+      if (!m) dirCount.set(last, (m = new Map()));
+      m.set(r.consoleCode, (m.get(r.consoleCode) || 0) + 1);
+    }
+  }
+  const dirConsoles = new Map<string, string>();
+  for (const [d, m] of dirCount) dirConsoles.set(d, [...m.entries()].sort((a, b) => b[1] - a[1])[0][0]);
+  return { byStem, byKey, dirConsoles };
+}
+
+/**
+ * Консоль по папкам пути, от самой глубокой: папки библиотеки, коды консолей, псевдонимы.
+ * The console from the path folders, innermost first.
+ */
+export function consoleHintFor(
+  dirRel: string,
+  idx: RomIndex,
+  knownCodes: ReadonlySet<string>,
+  consoleOfDir?: (name: string) => string | null
+): string | null {
+  const parts = dirRel.split('/').filter(Boolean);
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const low = parts[i].trim().toLowerCase();
+    const hit =
+      idx.dirConsoles.get(low) ||
+      (knownCodes.has(low) ? low : null) ||
+      consoleOfDir?.(low) ||
+      DEFAULT_CONSOLE_DIR_ALIASES[low] ||
+      null;
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** Выбор рома из кандидатов: консоль из пути, точное имя. / Pick a ROM from candidates. */
+function pickRom(
+  list: ExtrasRom[] | undefined,
+  console: string | null,
+  exactStem: string
+): { rom: ExtrasRom | null; ambiguous: boolean } {
+  if (!list || list.length === 0) return { rom: null, ambiguous: false };
+  let pool = list;
+  if (console) {
+    const same = list.filter((r) => r.consoleCode === console);
+    if (same.length) pool = same;
+    else return { rom: null, ambiguous: false };
+  }
+  const consoles = new Set(pool.map((r) => r.consoleCode));
+  if (consoles.size > 1) return { rom: null, ambiguous: true };
+  const exact = pool.find((r) => r.stem.toLowerCase() === exactStem.toLowerCase());
+  return { rom: exact || pool[0], ambiguous: false };
+}
+
+/** Ром для имени: точное имя файла, потом ключ названия. / ROM for a name: exact stem, then title key. */
+export function matchRomByName(
+  idx: RomIndex,
+  stem: string,
+  console: string | null,
+  title = ''
+): { rom: ExtrasRom | null; by: ExtrasMatchBy | null; ambiguous: boolean } {
+  const exact = pickRom(idx.byStem.get(stem.trim().toLowerCase()), console, stem);
+  if (exact.rom) return { rom: exact.rom, by: 'name', ambiguous: false };
+  let ambiguous = exact.ambiguous;
+  for (const k of [gameMediaNameKey(stem), gameMediaNameKey(title)]) {
+    if (!k || /^\d+$/.test(k)) continue;
+    const p = pickRom(idx.byKey.get(k), console, stem);
+    if (p.rom) return { rom: p.rom, by: 'title', ambiguous: false };
+    ambiguous = ambiguous || p.ambiguous;
+  }
+  return { rom: null, by: null, ambiguous };
+}
+
+/** Медиа из gamelist.xml: путь файла (от корня) → имя рома и название в источнике. */
+interface GamelistRef {
+  romStem: string;
+  name: string;
+}
+
+function addGamelistRefs(xml: string, dirRel: string, out: Map<string, GamelistRef>): void {
+  for (const e of parseGamelistEntries(xml)) {
+    const romPath = normalizeGamelistPath(e.path || '');
+    const romFile = romPath.split('/').pop() || '';
+    const romStem = romFile.replace(/\.[^/.]+$/, '');
+    if (!romStem) continue;
+    const name = unescapeXml(e.name || '');
+    for (const [tag, value] of Object.entries(e.fields)) {
+      if (tag === 'path' || !value || !/[\\/.]/.test(value)) continue;
+      const p = normalizeGamelistPath(value);
+      if (!p || !/\.[a-z0-9]{2,5}$/i.test(p)) continue;
+      const full = (dirRel ? `${dirRel}/${p}` : p).replace(/\/\.\//g, '/').toLowerCase();
+      if (!out.has(full)) out.set(full, { romStem, name });
+    }
+  }
+}
+
+/** Цель для файла, привязанного к рому или консоли. / The target for a file tied to a ROM or console. */
+function targetFor(item: ExtrasItem, name: string, saveSuffix?: string): ExtrasTarget | null {
+  const rom = item.rom;
+  switch (item.category) {
+    case 'covers':
+    case 'screens':
+    case 'logos':
+    case 'fanart':
+    case 'videos':
+    case 'maps':
+    case 'manuals': {
+      if (!rom || !item.mediaKind) return null;
+      const path = gameMediaTargetPath(item.mediaKind, rom.stem, extOfName(name));
+      const segs = path.split('/');
+      return { base: 'media', segs: segs.slice(0, -1), name: segs[segs.length - 1] };
+    }
+    case 'saves':
+      if (!rom || !saveSuffix) return null;
+      return { base: 'romdir', segs: [], name: `${rom.stem}${saveSuffix}` };
+    case 'patches':
+      return item.consoleCode ? { base: 'console', segs: [PATCH_DIR], name } : null;
+    case 'cheats':
+      return item.consoleCode ? { base: 'console', segs: ['cheats'], name } : null;
+    case 'hacks':
+      return item.consoleCode ? { base: 'console', segs: [HACKROMS_DIR], name } : null;
+    default:
+      return null;
+  }
+}
+
+const SERVICE: ReadonlySet<CarryCategory> = new Set(['bios', 'themes', 'emuls']);
+const SERVICE_DIR_RE: Record<'bios' | 'themes' | 'emuls', RegExp> = {
+  bios: /^(bios|system|firmware|биос)$/i,
+  themes: /^(themes?|es[-_ ]?themes?|темы)$/i,
+  emuls: /^(emuls?|emulators?|emus|эмуляторы)$/i,
+};
+
+/**
+ * Обходит папку-источник и строит план. Ничего не пишет.
+ * Walks the source folder and builds the plan. Writes nothing.
+ */
+export async function planExtrasSort(root: any, opts: ExtrasPlanOptions): Promise<ExtrasPlan> {
+  const stop = opts.shouldStop || (() => false);
+  const idx = buildRomIndex(opts.roms);
+  const codes = new Set(opts.roms.map((r) => r.consoleCode));
+  const gl = new Map<string, GamelistRef>();
+  const raw: Array<{ rel: string; name: string; size: number; handle: any; parent: any }> = [];
+
+  const walk = async (dir: any, prefix: string, depth: number) => {
+    for await (const e of dir.values()) {
+      if (stop()) return;
+      const name = String(e.name || '');
+      if (!name || name.startsWith('.')) continue;
+      const rel = prefix ? `${prefix}/${name}` : name;
+      if (e.kind === 'directory') {
+        if (SKIP_DIR_RE.test(name)) continue;
+        if (depth < MAX_DEPTH) await walk(e, rel, depth + 1);
+        continue;
+      }
+      if (name.toLowerCase() === 'gamelist.xml') {
+        try {
+          addGamelistRefs(await (await e.getFile()).text(), prefix, gl);
+        } catch {}
+        continue;
+      }
+      raw.push({ rel, name, size: await fileSizeOf(e), handle: e, parent: dir });
+      if (raw.length % 200 === 0) opts.onProgress?.(raw.length, rel);
+    }
+  };
+  await walk(root, '', 0);
+
+  const isHack = (name: string, rel: string) => isModded(detectRomMod(name, rel));
+  const items: ExtrasItem[] = [];
+  for (const f of raw) {
+    if (stop()) break;
+    const c = classifySourceFile(f.rel, f.size, opts.isRomFile, isHack);
+    if (!c) continue;
+    const dirRel = dirOf(f.rel);
+    const hint = consoleHintFor(dirRel, idx, codes, opts.consoleOfDir);
+    const item: ExtrasItem = {
+      rel: f.rel,
+      name: f.name,
+      size: f.size,
+      handle: f.handle,
+      parent: f.parent,
+      category: c.category,
+      mediaKind: c.mediaKind,
+      rom: null,
+      consoleCode: hint,
+      matchBy: null,
+      target: null,
+    };
+    let saveSuffix: string | undefined;
+    if (c.category === 'roms') {
+      item.miss = 'rom-file';
+    } else if (c.category === 'other') {
+      item.miss = 'unknown';
+    } else if (SERVICE.has(c.category)) {
+      const kind = c.category as 'bios' | 'themes' | 'emuls';
+      if (opts.hasService && !opts.hasService(kind)) item.miss = 'no-layout';
+      else {
+        const parts = dirRel.split('/').filter(Boolean);
+        const at = parts.findIndex((p) => SERVICE_DIR_RE[kind].test(p.trim()));
+        item.target = { base: kind, segs: at >= 0 ? parts.slice(at + 1) : [], name: f.name };
+      }
+    } else {
+      // Привязка к рому. / Tie to a ROM.
+      let stem = c.stem || f.name.replace(/\.[^/.]+$/, '');
+      if (c.category === 'saves') {
+        const s = saveStemOf(f.name);
+        if (s) {
+          stem = s.stem;
+          saveSuffix = s.suffix;
+        }
+      }
+      if (c.category === 'hacks') stem = detectRomMod(f.name, f.rel).originalName.replace(/\.[^/.]+$/, '');
+      const ref = gl.get(f.rel.toLowerCase());
+      let m = { rom: null as ExtrasRom | null, by: null as ExtrasMatchBy | null, ambiguous: false };
+      if (ref) {
+        m = matchRomByName(idx, ref.romStem, hint, ref.name);
+        if (m.rom) m.by = 'gamelist';
+      }
+      if (!m.rom) {
+        const n = matchRomByName(idx, stem, hint);
+        m = { ...n, ambiguous: m.ambiguous || n.ambiguous };
+      }
+      item.rom = m.rom;
+      item.matchBy = m.by;
+      if (m.rom) item.consoleCode = m.rom.consoleCode;
+      else if (hint && (c.category === 'patches' || c.category === 'cheats' || c.category === 'hacks')) item.matchBy = 'folder';
+      item.target = targetFor(item, f.name, saveSuffix);
+      if (!item.target) item.miss = m.ambiguous ? 'ambiguous' : item.consoleCode || item.rom ? 'no-rom' : 'no-console';
+      if (!item.target && (c.category === 'patches' || c.category === 'cheats' || c.category === 'hacks')) {
+        item.miss = m.ambiguous ? 'ambiguous' : 'no-console';
+      }
+    }
+    items.push(item);
+  }
+  return summarize(items);
+}
+
+export function summarize(items: ExtrasItem[]): ExtrasPlan {
+  const map = new Map<CarryCategory, ExtrasCategoryStat>();
+  let bytes = 0;
+  for (const it of items) {
+    let s = map.get(it.category);
+    if (!s) map.set(it.category, (s = { id: it.category, count: 0, bytes: 0, placeable: 0, placeableBytes: 0, same: 0, differ: 0 }));
+    s.count++;
+    s.bytes += it.size;
+    bytes += it.size;
+    if (it.target) {
+      s.placeable++;
+      s.placeableBytes += it.size;
+    }
+    if (it.state === 'same') s.same++;
+    if (it.state === 'differ') s.differ++;
+  }
+  const stats = CARRY_CATEGORIES.map((c) => map.get(c)).filter((s): s is ExtrasCategoryStat => Boolean(s));
+  return { items, stats, files: items.length, bytes };
+}
+
+/** Где в библиотеке лежит базовая папка цели. / Resolves a target's base folder in the library. */
+export interface ExtrasDest {
+  romDirFor: (rom: ExtrasRom) => Promise<any | null>;
+  consoleDirFor: (code: string, create: boolean) => Promise<any | null>;
+  mediaHomeFor: (romDir: any, create: boolean) => Promise<any | null>;
+  serviceDir: (kind: 'bios' | 'themes' | 'emuls') => any | null;
+}
+
+async function walkSegs(dir: any, segs: string[], create: boolean): Promise<any | null> {
+  let d = dir;
+  try {
+    for (const s of segs) d = await d.getDirectoryHandle(s, create ? { create: true } : undefined);
+    return d;
+  } catch {
+    return null;
+  }
+}
+
+/** Папка цели (с созданием или без). / The target folder (created or not). */
+export function makeTargetResolver(dest: ExtrasDest) {
+  const romDirs = new Map<string, Promise<any | null>>();
+  const cache = new Map<string, Promise<any | null>>();
+  const romDir = (rom: ExtrasRom) => {
+    let p = romDirs.get(rom.id);
+    if (!p) romDirs.set(rom.id, (p = dest.romDirFor(rom).catch(() => null)));
+    return p;
+  };
+  return async (it: ExtrasItem, create: boolean): Promise<any | null> => {
+    const t = it.target;
+    if (!t) return null;
+    const key = `${create ? 1 : 0}|${t.base}|${t.base === 'media' || t.base === 'romdir' ? it.rom?.id : it.consoleCode}|${t.segs.join('/')}`;
+    let p = cache.get(key);
+    if (!p) {
+      p = (async () => {
+        let base: any = null;
+        if (t.base === 'media' || t.base === 'romdir') {
+          const rd = it.rom ? await romDir(it.rom) : null;
+          if (!rd) return null;
+          base = t.base === 'media' ? await dest.mediaHomeFor(rd, create) : rd;
+        } else if (t.base === 'console') {
+          base = it.consoleCode ? await dest.consoleDirFor(it.consoleCode, create) : null;
+        } else base = dest.serviceDir(t.base);
+        return base ? walkSegs(base, t.segs, create) : null;
+      })();
+      // Не созданную папку не кешируем как «нет»: после применения она появится. / Do not cache a miss forever.
+      cache.set(key, p);
+    }
+    return p;
+  };
+}
+
+/**
+ * Что уже лежит в библиотеке: такой же (имя и размер) или другой файл с тем же именем.
+ * Сравнение по размеру; байты сравнивает применение. Список папки читается один раз.
+ * What is already in the library: the same (name and size) or a different file of that name.
+ */
+export async function markExistingState(
+  plan: ExtrasPlan,
+  dest: ExtrasDest,
+  shouldStop: () => boolean = () => false,
+  onProgress?: (done: number, total: number) => void
+): Promise<ExtrasPlan> {
+  const resolve = makeTargetResolver(dest);
+  const listing = new Map<any, Map<string, any>>();
+  let done = 0;
+  const withTarget = plan.items.filter((i) => i.target);
+  for (const it of withTarget) {
+    if (shouldStop()) break;
+    done++;
+    if (done % 200 === 0) onProgress?.(done, withTarget.length);
+    const dir = await resolve(it, false);
+    if (!dir) {
+      it.state = 'new';
+      continue;
+    }
+    let names = listing.get(dir);
+    if (!names) {
+      names = new Map();
+      try {
+        for await (const e of dir.values()) if (e.kind !== 'directory') names.set(String(e.name).toLowerCase(), e);
+      } catch {}
+      listing.set(dir, names);
+    }
+    const ex = names.get(it.target!.name.toLowerCase());
+    if (!ex) it.state = 'new';
+    else it.state = (await fileSizeOf(ex)) === it.size ? 'same' : 'differ';
+  }
+  return summarize(plan.items);
+}
+
+export interface ExtrasApplyOptions {
+  categories: ReadonlySet<CarryCategory>;
+  policy: ExistingFilePolicy;
+  /** Перенести (удалить из источника после записи). / Move: delete from the source after writing. */
+  move: boolean;
+  shouldStop?: () => boolean;
+  onItem?: (done: number, total: number, rel: string) => void;
+}
+
+export interface ExtrasApplyResult extends LooseCarryResult {
+  removed: number;
+  failed: number;
+  byCategory: Partial<Record<CarryCategory, number>>;
+}
+
+/** Применяет план по галочкам видов. / Applies the plan for the ticked kinds. */
+export async function applyExtrasSort(
+  plan: ExtrasPlan,
+  dest: ExtrasDest,
+  opts: ExtrasApplyOptions
+): Promise<ExtrasApplyResult> {
+  const stop = opts.shouldStop || (() => false);
+  const res: ExtrasApplyResult = { ...emptyLooseResult(), removed: 0, failed: 0, byCategory: {} };
+  const resolve = makeTargetResolver(dest);
+  const todo = plan.items.filter((i) => i.target && opts.categories.has(i.category));
+  let done = 0;
+  for (const it of todo) {
+    if (stop()) break;
+    done++;
+    opts.onItem?.(done, todo.length, it.rel);
+    try {
+      const dir = await resolve(it, true);
+      if (!dir) {
+        res.unplaced.push(it.rel);
+        continue;
+      }
+      const before = res.keptOld;
+      const wrote = res.copied + res.replaced + res.keptBoth;
+      await carryOneFile(it.handle, dir, it.target!.name, opts.policy, res);
+      if (res.copied + res.replaced + res.keptBoth > wrote) res.byCategory[it.category] = (res.byCategory[it.category] || 0) + 1;
+      // Перенос: исходный удаляется, если файл теперь в библиотеке (записан или уже такой же).
+      // Move: the source goes away once the file is in the library (written or identical).
+      if (opts.move && res.keptOld === before && it.parent) {
+        try {
+          await it.parent.removeEntry(it.name);
+          res.removed++;
+        } catch {}
+      }
+    } catch {
+      res.failed++;
+    }
+  }
+  return res;
+}

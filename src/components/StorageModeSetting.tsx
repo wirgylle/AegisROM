@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { CircleAlert, Folder, FolderOpen, FolderTree, Loader2 } from 'lucide-react';
 import { useI18n } from '../i18n/translations';
-import { APP_SETTINGS_CHOICES, type CatalogMode, type StorageModeSetting as StorageMode } from '../utils/appSettings';
+import { APP_SETTINGS_CHOICES, DEFAULT_APP_SETTINGS, type CatalogMode, type StorageModeSetting as StorageMode } from '../utils/appSettings';
 import { ensureStorageLayout, LAYOUT_DIR_IDS, type ActiveStorageLayout } from '../utils/storageLayout';
+import { effectiveCatalogMode } from '../utils/catalogLayout';
 
 // Выбор режима хранения: «Отдельные папки» или «Единая папка» с созданием структуры.
 // Используется в «Настройки → Хранение» и в мастере первоначальной настройки.
@@ -22,6 +23,10 @@ interface StorageModeSettingProps {
   modeOnly?: boolean;
   /** Без карточек режима (шаг мастера «Корневая папка»). / Without mode cards (wizard "Root folder" step). */
   hideModeCards?: boolean;
+  /** Пометка «Рекомендуется» у режима по умолчанию (мастер). / "Recommended" badge on the default mode (wizard). */
+  showRecommended?: boolean;
+  /** Кнопка «Использовать мою папку с ромами» (мастер, шаг корневой папки). / "Use my ROM folder" button (wizard root step). */
+  onUseOwnFolder?: () => void;
 }
 
 const selectCls =
@@ -45,6 +50,8 @@ export function StorageModeSetting({
   showDirs = true,
   modeOnly = false,
   hideModeCards = false,
+  showRecommended = false,
+  onUseOwnFolder,
 }: StorageModeSettingProps) {
   const { t, tf } = useI18n();
   const [busy, setBusy] = useState(false);
@@ -89,7 +96,14 @@ export function StorageModeSetting({
     >
       <span className="shrink-0 mt-0.5 text-accent dark:text-accent-dark">{icon}</span>
       <span className="min-w-0">
-        <span className="block text-sm font-semibold text-slate-900 dark:text-slate-100">{title}</span>
+        <span className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
+          {title}
+          {showRecommended && id === DEFAULT_APP_SETTINGS.storageMode && (
+            <span className="px-1.5 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold uppercase tracking-wide">
+              {t('storage.recommended')}
+            </span>
+          )}
+        </span>
         <span className="block text-xs text-slate-600 dark:text-slate-400 mt-0.5">{desc}</span>
       </span>
     </button>
@@ -136,16 +150,32 @@ export function StorageModeSetting({
             {!layout && !error && (
               <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">{t('storage.needRoot')}</p>
             )}
+            <p className="mt-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">{t('storage.safeNote')}</p>
+            {onUseOwnFolder && !layout && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onUseOwnFolder}
+                  className="h-9 px-3 rounded-lg text-sm font-semibold flex items-center gap-2 cursor-pointer transition border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                >
+                  <Folder className="w-4 h-4" />
+                  {t('storage.useOwn')}
+                </button>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">{t('storage.useOwnDesc')}</span>
+              </div>
+            )}
           </div>
 
           <label className="block">
             <span className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">{t('storage.naming')}</span>
+            {/* В единой папке «Organized → …» совпадает с «Поколение → …»: один пункт. /
+                In single-folder mode "Organized → …" equals "Generation → …": one entry. */}
             <select
-              value={catalogMode}
+              value={effectiveCatalogMode(catalogMode, true)}
               onChange={(e) => onCatalogModeChange(e.target.value as CatalogMode)}
               className={selectCls}
             >
-              {APP_SETTINGS_CHOICES.catalogMode.map((v) => (
+              {APP_SETTINGS_CHOICES.catalogMode.filter((v) => v !== 'gen_then_console').map((v) => (
                 <option key={v} value={v}>
                   {t(catalogModeLabelKey(v))}
                 </option>

@@ -80,6 +80,8 @@ export const PortMasterTab: React.FC<PortMasterTabProps> = ({
   const [errorText, setErrorText] = useState<string>('');
   const [syncedAt, setSyncedAt] = useState<string>('');
   const [fromCache, setFromCache] = useState<boolean>(false);
+  // Каталог ещё ни разу не загружали: в сеть идём только по кнопке. / Never loaded yet: go online only on the button.
+  const [notLoaded, setNotLoaded] = useState<boolean>(false);
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [rtrFilter, setRtrFilter] = useState<'all' | 'rtr' | 'needs_data' | 'in_build'>('all');
@@ -102,9 +104,8 @@ export const PortMasterTab: React.FC<PortMasterTabProps> = ({
     setIsLoading(true);
     setErrorText('');
     try {
-      const resp = await fetch(
-        `/api/portmaster/catalog${forceRefresh ? '?refresh=1' : ''}`
-      );
+      // Без кнопки — только кэш на диске, без сети. / Without the button: disk cache only, no network.
+      const resp = await fetch(`/api/portmaster/catalog?${forceRefresh ? 'refresh=1' : 'cached=1'}`);
       if (!resp.ok) {
         const txt = await resp.text();
         throw new Error(txt || `HTTP ${resp.status}`);
@@ -113,6 +114,11 @@ export const PortMasterTab: React.FC<PortMasterTabProps> = ({
       if (!data.ok || !Array.isArray(data.games)) {
         throw new Error(data.error || t('pm.errInvalidCatalog'));
       }
+      if (data.notLoaded) {
+        setNotLoaded(true);
+        return;
+      }
+      setNotLoaded(false);
       setGames(data.games);
       setSyncedAt(data.syncedAt || '');
       setFromCache(Boolean(data.fromCache));
@@ -589,7 +595,19 @@ export const PortMasterTab: React.FC<PortMasterTabProps> = ({
       </div>
 
       {/* PortMaster Games List */}
-      {isLoading && games.length === 0 ? (
+      {notLoaded && !isLoading && games.length === 0 ? (
+        <div className="py-10 px-4 text-center text-slate-600 dark:text-slate-300 flex flex-col items-center gap-3">
+          <span className="max-w-md">{t('pm.notLoadedMsg')}</span>
+          <button
+            type="button"
+            onClick={() => fetchCatalog(true)}
+            className="bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-2 rounded-xl font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>{t('pm.refreshBtn')}</span>
+          </button>
+        </div>
+      ) : isLoading && games.length === 0 ? (
         <div className="py-12 text-center text-slate-500 flex flex-col items-center gap-2">
           <RefreshCw className="w-6 h-6 animate-spin text-indigo-600" />
           <span>{t('pm.loadingCatalog')}</span>

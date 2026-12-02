@@ -91,13 +91,25 @@ func getAegisToolsDir() string {
 }
 
 func findChdmanExecutable() string {
+	p, _ := findChdmanWithSource()
+	return p
+}
+
+// findChdmanWithSource: tools/ единой папки, папка tools, указанная вручную, путь из
+// кнопки выбора, AppData\AegisROM\tools, рядом с exe, известные места, PATH.
+// findChdmanWithSource: single-folder tools/, the manual tools folder, the picked
+// path, AppData\AegisROM\tools, next to the exe, known places, PATH.
+func findChdmanWithSource() (string, string) {
 	toolsDir := getAegisToolsDir()
+	if p, src := aegisapi.FindInUserToolDirs(toolsDir, "chdman"); p != "" {
+		return p, src
+	}
 	pathCfg := filepath.Join(toolsDir, "chdman_path.txt")
 	if raw, err := os.ReadFile(pathCfg); err == nil {
 		p := strings.TrimSpace(string(raw))
 		if p != "" {
 			if st, err := os.Stat(p); err == nil && !st.IsDir() {
-				return p
+				return p, aegisapi.ToolSourcePicked
 			}
 		}
 	}
@@ -108,33 +120,39 @@ func findChdmanExecutable() string {
 		exeDir = filepath.Dir(selfExe)
 	}
 
-	candidates := []string{
-		filepath.Join(toolsDir, "chdman.exe"),
-		filepath.Join(getAegisAppDataDir(), "chdman.exe"),
+	type cand struct{ path, src string }
+	candidates := []cand{
+		{filepath.Join(toolsDir, "chdman.exe"), aegisapi.ToolSourceApp},
+		{filepath.Join(getAegisAppDataDir(), "chdman.exe"), aegisapi.ToolSourceApp},
 	}
 	if exeDir != "" {
 		candidates = append(candidates,
-			filepath.Join(exeDir, "chdman.exe"),
-			filepath.Join(exeDir, "tools", "chdman.exe"),
+			cand{filepath.Join(exeDir, "chdman.exe"), aegisapi.ToolSourceExeDir},
+			cand{filepath.Join(exeDir, "tools", "chdman.exe"), aegisapi.ToolSourceExeDir},
 		)
 	}
 	candidates = append(candidates,
-		filepath.Join(os.Getenv("APPDATA"), "RetroArch", "chdman.exe"),
-		`C:\RetroArch-Win64\chdman.exe`,
-		`C:\Program Files\MAME\chdman.exe`,
-		`C:\MAME\chdman.exe`,
+		cand{filepath.Join(os.Getenv("APPDATA"), "RetroArch", "chdman.exe"), aegisapi.ToolSourceKnown},
+		cand{`C:\RetroArch-Win64\chdman.exe`, aegisapi.ToolSourceKnown},
+		cand{`C:\Program Files\MAME\chdman.exe`, aegisapi.ToolSourceKnown},
+		cand{`C:\MAME\chdman.exe`, aegisapi.ToolSourceKnown},
 	)
 	for _, c := range candidates {
-		if c != "" {
-			if st, err := os.Stat(c); err == nil && !st.IsDir() {
-				return c
+		if c.path != "" {
+			if st, err := os.Stat(c.path); err == nil && !st.IsDir() {
+				return c.path, c.src
 			}
 		}
 	}
 	if p, err := exec.LookPath("chdman.exe"); err == nil {
-		return p
+		return p, aegisapi.ToolSourcePath
 	}
-	return ""
+	return "", ""
+}
+
+func chdmanStatusMap() map[string]any {
+	p, src := findChdmanWithSource()
+	return aegisapi.ToolStatus(getAegisToolsDir(), p, src)
 }
 
 func promptSelectChdmanExecutable() (string, error) {
@@ -305,16 +323,22 @@ func promptSelectExeOrFile(title, filter string) (string, error) {
 	fileBuf := make([]uint16, 1024)
 	winFilter := strings.ReplaceAll(filter, "|", "\x00") + "\x00\x00"
 	filterUTF16 := utf16.Encode([]rune(winFilter))
-	ofn := OPENFILENAMEW{
-		LStructSize:  uint32(unsafe.Sizeof(OPENFILENAMEW{})),
-		LpstrFilter:  &filterUTF16[0],
-		NFilterIndex: 1,
-		LpstrFile:    &fileBuf[0],
-		NMaxFile:     uint32(len(fileBuf)),
-		LpstrTitle:   utf16Ptr(title),
-		Flags:        OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER,
-	}
-	ret, _, _ := procGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
+	var ret uintptr
+	// Поверх приложения: владелец — временное окно поверх всех (dialog_foreground_windows.go).
+	// On top of the app: the owner is a temporary topmost window (dialog_foreground_windows.go).
+	withForegroundDialogOwner(func(owner uintptr) {
+		ofn := OPENFILENAMEW{
+			LStructSize:  uint32(unsafe.Sizeof(OPENFILENAMEW{})),
+			HwndOwner:    owner,
+			LpstrFilter:  &filterUTF16[0],
+			NFilterIndex: 1,
+			LpstrFile:    &fileBuf[0],
+			NMaxFile:     uint32(len(fileBuf)),
+			LpstrTitle:   utf16Ptr(title),
+			Flags:        OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER,
+		}
+		ret, _, _ = procGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
+	})
 	if ret == 0 {
 		return "", nil
 	}
@@ -509,13 +533,14 @@ func runHybridModernDesktopApp() bool {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		var req struct {
 			LibraryPath string                      `json:"libraryPath"`
+			MediaRoots  []string                    `json:"mediaRoots"`
 			Items       []aegisapi.ResolveMediaItem `json:"items"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "results": []interface{}{}})
 			return
 		}
-		results := aegisapi.ResolveLocalMedia(req.LibraryPath, req.Items, "/api/native/fs/media?path=")
+		results := aegisapi.ResolveLocalMedia(req.LibraryPath, req.Items, "/api/native/fs/media?path=", req.MediaRoots...)
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "results": results})
 	})
 
@@ -541,30 +566,23 @@ func runHybridModernDesktopApp() bool {
 		atomic.StoreInt64(&lastHeartbeatUnix, time.Now().Unix())
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		chdmanPath := findChdmanExecutable()
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"ok":              true,
-			"chdmanAvailable": chdmanPath != "",
-			"chdmanPath":      chdmanPath,
-			"toolsDir":        getAegisToolsDir(),
-		})
+		_ = json.NewEncoder(w).Encode(chdmanStatusMap())
 	})
+	// Папка tools единой папки или указанная вручную. / Single-folder tools/ or a folder set by hand.
+	aegisapi.RegisterToolsRoutes(mux, getAegisToolsDir(), touch, chdmanStatusMap)
 
 	mux.HandleFunc("/api/native/converter/select-chdman", func(w http.ResponseWriter, r *http.Request) {
 		atomic.StoreInt64(&lastHeartbeatUnix, time.Now().Unix())
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		chosen, err := promptSelectChdmanExecutable()
-		chdmanPath := findChdmanExecutable()
 		errMsg := ""
 		if err != nil {
 			errMsg = err.Error()
 		}
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"ok":              err == nil && chosen != "",
-			"chdmanAvailable": chdmanPath != "",
-			"chdmanPath":      chdmanPath,
-			"error":           errMsg,
-		})
+		res := chdmanStatusMap()
+		res["ok"] = err == nil && chosen != ""
+		res["error"] = errMsg
+		_ = json.NewEncoder(w).Encode(res)
 	})
 
 	// Проверка готового CHD (заголовок, дорожки, chdman verify). / Checking a finished CHD (header, tracks, chdman verify).
@@ -596,7 +614,7 @@ func runHybridModernDesktopApp() bool {
 			w.WriteHeader(http.StatusPreconditionFailed)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"ok":    false,
-				"error": "chdman.exe не найден. Укажите путь к chdman.exe (из пакета MAME / RetroArch) в разделе «Сборки и Конвертер».",
+				"error": aegisapi.ChdmanMissingError(getAegisToolsDir()),
 			})
 			return
 		}
@@ -970,9 +988,13 @@ func runHybridModernDesktopApp() bool {
 	aegisapi.RegisterSystemLangRoute(mux)
 	aegisapi.RegisterVFSRoutes(mux, appDir, touch, aegisapi.VFSOptions{
 		PickFolder: func(title string) (string, error) { return promptSelectFolderDialog(title, "") },
-		// Только пока страница в своём окне: в Edge остаётся API браузера.
-		// Only while the page is in the native window: Edge keeps the browser API.
-		PreferNativeFunc: nativeWindowActive.Load,
+		// Всегда, и в своём окне, и в Edge: с API браузера Edge на каждый .xml (gamelist.xml и др.),
+		// записанный без клика, показывал «Сохранить файл? Этот тип может быть опасным», и
+		// длинные операции стояли, пока не нажмёшь. Через Go таких вопросов нет.
+		// Always, in the native window and in Edge: with the browser API Edge asked "Save file? This
+		// type may be dangerous" for every .xml (gamelist.xml etc.) written without a click, and long
+		// operations stalled until answered. Through Go there are no such prompts.
+		PreferNative: true,
 	})
 	registerWindowModeRoutes(mux, appDir)
 	// Заливка сборки по Wi-Fi (SFTP, SMB), пароли в Windows Credential Manager.
@@ -983,7 +1005,13 @@ func runHybridModernDesktopApp() bool {
 	mux.Handle("/", aegisapi.SPAHandler(webAssets, indexBytes, touch))
 
 	// Bind local port (try 38470 first, or any free port if busy)
-	ln, err := net.Listen("tcp", "127.0.0.1:38470")
+	// Отдельный профиль слушает свой постоянный порт, чтобы не делить адрес с основным окном.
+	// A separate profile listens on its own stable port so it never shares the main window's origin.
+	firstAddr := "127.0.0.1:38470"
+	if pp := winsetup.ProfilePort(winsetup.DataDirOverride()); pp != 0 {
+		firstAddr = fmt.Sprintf("127.0.0.1:%d", pp)
+	}
+	ln, err := net.Listen("tcp", firstAddr)
 	if err != nil {
 		ln, err = net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {

@@ -393,7 +393,7 @@ export const EXTENDED_CONSOLE_CATALOG: Record<string, ExtendedConsoleMeta> = {
   },
   ports: {
     code: 'ports',
-    displayName: 'PortMaster (PC / Linux Порты)',
+    displayName: 'PortMaster (PC / Linux)',
     generationFolder: '5_HD_Consoles (PS3, Nintendo Switch, Xbox)',
     generationShort: 'PortMaster',
     bitness: 'HD / 7-8 Gen',
@@ -452,7 +452,7 @@ export const EMULATOR_CATALOG: EmulatorOption[] = [
     websiteLabel: 'retroarch.com',
     defaultExePath: 'C:\\RetroArch-Win64\\retroarch.exe',
     cliTemplate: '"C:\\RetroArch-Win64\\retroarch.exe" -L "C:\\RetroArch-Win64\\cores\\picodrive_libretro.dll" "{ROM_PATH}"',
-    description: 'Оптимизированное ядро для Sega 32X и тяжелых игр Mega Drive (стандарт для R36S ArkOS).',
+    description: 'Оптимизированное ядро для Sega 32X и тяжелых игр Mega Drive (стандарт для ArkOS).',
     isUniversalRetroArch: true,
   },
   {
@@ -915,151 +915,170 @@ export const GENRE_LIST = [
   'Puzzle / Головоломка',
 ] as const;
 
+const wordReCache = new Map<string, RegExp>();
+/** Есть ли в названии слово или фраза целиком (без учёта регистра). / Whole word or phrase in a title (case-insensitive). */
+export function titleHasWord(title: string, word: string): boolean {
+  const w = word.toLowerCase();
+  let re = wordReCache.get(w);
+  if (!re) {
+    const esc = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    re = new RegExp(`(^|[^\\p{L}\\p{N}])${esc}(?=$|[^\\p{L}\\p{N}])`, 'u');
+    wordReCache.set(w, re);
+  }
+  return re.test(title.toLowerCase());
+}
+
 export function inferGenreAndYear(cleanTitle: string, consoleCode: string): {
   genre: string;
   releaseYear: number;
   dependencies: string[];
 } {
   const t = cleanTitle.toLowerCase();
+  // Совпадение по целому слову: «sonic» не ловит «Aerobiz Supersonic» (Q3).
+  // Whole-word match: "sonic" no longer hits "Aerobiz Supersonic" (Q3).
+  const has = (word: string) => titleHasWord(t, word);
 
-  let genre = 'Action / Экшен';
+  // Нет совпадения — жанр неизвестен (QA B6). / No match: genre unknown.
+  let genre = '';
   if (
-    t.includes('final fantasy') ||
-    t.includes('chrono') ||
-    t.includes('dragon quest') ||
-    t.includes('pokemon') ||
-    t.includes('pokémon') ||
-    t.includes('xenogears') ||
-    t.includes('breath of fire') ||
-    t.includes('persona') ||
-    t.includes('diablo') ||
-    t.includes('zelda') ||
-    t.includes('vagrant story') ||
-    t.includes('suikoden') ||
-    t.includes('wild arms') ||
-    t.includes('parasite eve') ||
-    t.includes('castlevania') ||
-    t.includes('elders') ||
-    t.includes('witcher')
+    has('final fantasy') ||
+    has('chrono') ||
+    has('dragon quest') ||
+    has('pokemon') ||
+    has('pokémon') ||
+    has('xenogears') ||
+    has('breath of fire') ||
+    has('persona') ||
+    has('diablo') ||
+    has('zelda') ||
+    has('vagrant story') ||
+    has('suikoden') ||
+    has('wild arms') ||
+    has('parasite eve') ||
+    has('castlevania') ||
+    has('elders') ||
+    has('witcher')
   ) {
     genre = 'RPG / Ролевые';
   } else if (
-    t.includes('tekken') ||
-    t.includes('mortal kombat') ||
-    t.includes('street fighter') ||
-    t.includes('king of fighters') ||
-    t.includes('soul blade') ||
-    t.includes('soulcalibur') ||
-    t.includes('dead or alive') ||
-    t.includes('guilty gear') ||
-    t.includes('killer instinct') ||
-    t.includes('smash bros') ||
-    t.includes('bloody roar') ||
-    t.includes('def jam')
+    has('tekken') ||
+    has('mortal kombat') ||
+    has('street fighter') ||
+    has('king of fighters') ||
+    has('soul blade') ||
+    has('soulcalibur') ||
+    has('dead or alive') ||
+    has('guilty gear') ||
+    has('killer instinct') ||
+    has('smash bros') ||
+    has('bloody roar') ||
+    has('def jam')
   ) {
     genre = 'Fighting / Файтинг';
   } else if (
-    t.includes('gran turismo') ||
-    t.includes('need for speed') ||
-    t.includes('crash team racing') ||
-    t.includes('mario kart') ||
-    t.includes('ridge racer') ||
-    t.includes('burnout') ||
-    t.includes('twisted metal') ||
-    t.includes('vigilante 8') ||
-    t.includes('driver') ||
-    t.includes('road rash') ||
-    t.includes('rock n roll racing') ||
-    t.includes('forza') ||
-    t.includes('outRun') ||
-    t.includes('f-zero') ||
-    t.includes('007 racing')
+    has('gran turismo') ||
+    has('need for speed') ||
+    has('crash team racing') ||
+    has('mario kart') ||
+    has('ridge racer') ||
+    has('burnout') ||
+    has('twisted metal') ||
+    has('vigilante 8') ||
+    has('driver') ||
+    has('road rash') ||
+    has('rock n roll racing') ||
+    has('forza') ||
+    has('outrun') ||
+    has('out run') ||
+    has('f-zero') ||
+    has('007 racing')
   ) {
     genre = 'Racing / Гонки';
   } else if (
-    t.includes('mario') ||
-    t.includes('sonic') ||
-    t.includes('crash bandicoot') ||
-    t.includes('spyro') ||
-    t.includes('rayman') ||
-    t.includes('donkey kong') ||
-    t.includes('kirby') ||
-    t.includes('mega man') ||
-    t.includes('duckTales') ||
-    t.includes('chip') ||
-    t.includes('aladdin') ||
-    t.includes('lion king') ||
-    t.includes('earthworm jim') ||
-    t.includes('pepsiman')
+    has('mario') ||
+    has('sonic') ||
+    has('crash bandicoot') ||
+    has('spyro') ||
+    has('rayman') ||
+    has('donkey kong') ||
+    has('kirby') ||
+    has('mega man') ||
+    has('ducktales') ||
+    has('duck tales') ||
+    has('chip') ||
+    has('aladdin') ||
+    has('lion king') ||
+    has('earthworm jim') ||
+    has('pepsiman')
   ) {
     genre = 'Platformer / Платформер';
   } else if (
-    t.includes('doom') ||
-    t.includes('quake') ||
-    t.includes('medal of honor') ||
-    t.includes('007') ||
-    t.includes('goldeneye') ||
-    t.includes('syphon filter') ||
-    t.includes('contra') ||
-    t.includes('metal slug') ||
-    t.includes('halo') ||
-    t.includes('gears of war') ||
-    t.includes('call of duty') ||
-    t.includes('killzone') ||
-    t.includes('resistance') ||
-    t.includes('time crisis')
+    has('doom') ||
+    has('quake') ||
+    has('medal of honor') ||
+    has('007') ||
+    has('goldeneye') ||
+    has('syphon filter') ||
+    has('contra') ||
+    has('metal slug') ||
+    has('halo') ||
+    has('gears of war') ||
+    has('call of duty') ||
+    has('killzone') ||
+    has('resistance') ||
+    has('time crisis')
   ) {
     genre = 'Shooter / Шутер';
   } else if (
-    t.includes('resident evil') ||
-    t.includes('silent hill') ||
-    t.includes('dino crisis') ||
-    t.includes('alone in the dark') ||
-    t.includes('clock tower') ||
-    t.includes('dead space') ||
-    t.includes('last of us')
+    has('resident evil') ||
+    has('silent hill') ||
+    has('dino crisis') ||
+    has('alone in the dark') ||
+    has('clock tower') ||
+    has('dead space') ||
+    has('last of us')
   ) {
     genre = 'Horror / Хоррор';
   } else if (
-    t.includes('worms') ||
-    t.includes('hogs of war') ||
-    t.includes('command') ||
-    t.includes('dune') ||
-    t.includes('warcraft') ||
-    t.includes('starcraft') ||
-    t.includes('civilization') ||
-    t.includes('advance wars') ||
-    t.includes('fire emblem') ||
-    t.includes('front mission') ||
-    t.includes('heroes')
+    has('worms') ||
+    has('hogs of war') ||
+    has('command') ||
+    has('dune') ||
+    has('warcraft') ||
+    has('starcraft') ||
+    has('civilization') ||
+    has('advance wars') ||
+    has('fire emblem') ||
+    has('front mission') ||
+    has('heroes')
   ) {
     genre = 'Strategy / Стратегия';
   } else if (
-    t.includes('tony hawk') ||
-    t.includes('fifa') ||
-    t.includes('pes') ||
-    t.includes('pro evolution') ||
-    t.includes('nba') ||
-    t.includes('nhl') ||
-    t.includes('smackdown') ||
-    t.includes('wwe') ||
-    t.includes('THPS')
+    has('tony hawk') ||
+    has('fifa') ||
+    has('pes') ||
+    has('pro evolution') ||
+    has('nba') ||
+    has('nhl') ||
+    has('smackdown') ||
+    has('wwe') ||
+    has('THPS')
   ) {
     genre = 'Sports / Спорт';
   } else if (
-    t.includes('tomb raider') ||
-    t.includes('uncharted') ||
-    t.includes('metal gear') ||
-    t.includes('god of war') ||
-    t.includes('shenmue') ||
-    t.includes('gta') ||
-    t.includes('grand theft auto') ||
-    t.includes('red dead') ||
-    t.includes('legacy of kain') ||
-    t.includes('medievil')
+    has('tomb raider') ||
+    has('uncharted') ||
+    has('metal gear') ||
+    has('god of war') ||
+    has('shenmue') ||
+    has('gta') ||
+    has('grand theft auto') ||
+    has('red dead') ||
+    has('legacy of kain') ||
+    has('medievil')
   ) {
     genre = 'Adventure / Приключения';
-  } else if (t.includes('tetris') || t.includes('Columns') || t.includes('puyo') || t.includes('bomberman')) {
+  } else if (has('tetris') || has('Columns') || has('puyo') || has('bomberman')) {
     genre = 'Puzzle / Головоломка';
   }
 
@@ -1095,21 +1114,21 @@ export function inferGenreAndYear(cleanTitle: string, consoleCode: string): {
   };
 
   let releaseYear = defaultYearByConsole[consoleCode] || 1998;
-  if (t.includes('tekken 3') || t.includes('resident evil 2') || t.includes('metal gear solid') || t.includes('spyro')) {
+  if (has('tekken 3') || has('resident evil 2') || has('metal gear solid') || has('spyro')) {
     releaseYear = 1998;
-  } else if (t.includes('resident evil 3') || t.includes('silent hill') || t.includes('crash team racing') || t.includes('driver')) {
+  } else if (has('resident evil 3') || has('silent hill') || has('crash team racing') || has('driver')) {
     releaseYear = 1999;
-  } else if (t.includes('final fantasy vii') || t.includes('symphony of the night')) {
+  } else if (has('final fantasy vii') || has('symphony of the night')) {
     releaseYear = 1997;
-  } else if (t.includes('diablo') || t.includes('crash bandicoot')) {
+  } else if (has('diablo') || has('crash bandicoot')) {
     releaseYear = 1996;
-  } else if (t.includes('comix zone') || t.includes('chrono trigger') || t.includes('mortal kombat 3')) {
+  } else if (has('comix zone') || has('chrono trigger') || has('mortal kombat 3')) {
     releaseYear = 1995;
-  } else if (t.includes('streets of rage 2') || t.includes('sonic 2')) {
+  } else if (has('streets of rage 2') || has('sonic 2')) {
     releaseYear = 1992;
-  } else if (t.includes('god of war')) {
+  } else if (has('god of war')) {
     releaseYear = consoleCode === 'ps3' ? 2010 : 2005;
-  } else if (t.includes('last of us') || t.includes('gta v')) {
+  } else if (has('last of us') || has('gta v')) {
     releaseYear = 2013;
   }
 

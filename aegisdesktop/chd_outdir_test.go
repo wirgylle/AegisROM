@@ -64,7 +64,7 @@ func TestHandleChdWritesStraightToOutDir(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/native/converter/chd", body)
 	req.Header.Set("Content-Type", ct)
 	rec := httptest.NewRecorder()
-	handleChd(rec, req, chdman)
+	handleChd(rec, req, chdman, "chdman not found")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -91,7 +91,7 @@ func TestHandleChdWritesStraightToOutDir(t *testing.T) {
 	req = httptest.NewRequest(http.MethodPost, "/api/native/converter/chd", body)
 	req.Header.Set("Content-Type", ct)
 	rec = httptest.NewRecorder()
-	handleChd(rec, req, chdman)
+	handleChd(rec, req, chdman, "chdman not found")
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("outside root: got %d", rec.Code)
 	}
@@ -106,7 +106,7 @@ func TestHandleChdStopsWhenRequestIsCancelled(t *testing.T) {
 	req.Header.Set("Content-Type", ct)
 	rec := httptest.NewRecorder()
 	start := time.Now()
-	handleChd(rec, req, chdman)
+	handleChd(rec, req, chdman, "chdman not found")
 	if rec.Code == http.StatusOK {
 		t.Fatal("a cancelled request must not succeed")
 	}
@@ -135,7 +135,7 @@ func TestHandleChdPSXIsoBecomesRawAndVerifies(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/native/converter/chd", &body)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	rec := httptest.NewRecorder()
-	handleChd(rec, req, chdman)
+	handleChd(rec, req, chdman, "chdman not found")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
 	}

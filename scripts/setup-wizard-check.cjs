@@ -117,6 +117,8 @@ if (OUT) fs.mkdirSync(OUT, { recursive: true });
     let lastChange = Date.now();
     for (;;) {
       const txt = await p.evaluate(() => document.body.innerText);
+      // Выбор «Что перенести» (PR о переносе из старой базы): берём набор по умолчанию. / Default carry choice.
+      if (await p.getByRole('button', { name: /^Перенести: / }).count()) { await p.getByRole('button', { name: /^Перенести: / }).first().click(); await p.waitForTimeout(400); continue; }
       // Вопрос «уже есть в хранилище, но отличаются». / The "already in the storage but different" question.
       if (/Уже есть в хранилище, но отличаются/.test(txt)) {
         console.log(label, 'ASKED:', (txt.match(/Уже есть в хранилище, но отличаются: \d+/) || [''])[0]);

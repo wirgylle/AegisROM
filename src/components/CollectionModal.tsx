@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Layers, LibraryBig, MinusCircle, Pencil, X } from 'lucide-react';
+import { Layers, LibraryBig, Maximize2, MinusCircle, Pencil, X } from 'lucide-react';
 import { collectionKeyOf } from '../utils/gameCollections';
 import { useI18n } from '../i18n/translations';
 import type { EnrichedBuildGame } from '../utils/buildsAndConverterEngine';
@@ -20,9 +20,11 @@ interface CollectionModalProps {
   onRemove?: (id: string) => void;
   /** Открыть окно «Коллекции и серии». / Open the "Collections and series" window. */
   onOpenManager?: () => void;
+  /** Развернуть группу плиткой в средней колонке. / Expand the group as tiles in the middle column. */
+  onExpand?: () => void;
 }
 
-export const CollectionModal: React.FC<CollectionModalProps> = ({ title, mode = 'collection', members, selectedId, onPick, onClose, onRemove, onOpenManager }) => {
+export const CollectionModal: React.FC<CollectionModalProps> = ({ title, mode = 'collection', members, selectedId, onPick, onClose, onRemove, onOpenManager, onExpand }) => {
   const { t, tf } = useI18n();
 
   useEffect(() => {
@@ -71,12 +73,24 @@ export const CollectionModal: React.FC<CollectionModalProps> = ({ title, mode = 
               </p>
             </div>
           </div>
+          {onExpand && (
+            <button
+              type="button"
+              onClick={onExpand}
+              title={t('gp.expandHint')}
+              data-testid="group-expand"
+              className="ml-auto shrink-0 h-7 px-2.5 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+              <span>{t('gp.expand')}</span>
+            </button>
+          )}
           {onOpenManager && (
             <button
               type="button"
               onClick={onOpenManager}
               title={t('mg.open')}
-              className="ml-auto shrink-0 h-7 px-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+              className={`${onExpand ? '' : 'ml-auto '}shrink-0 h-7 px-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer`}
             >
               <Pencil className="w-3 h-3" />
               <span className="hidden sm:inline">{t('mg.title')}</span>
