@@ -9,6 +9,7 @@ import {
   findConsoleDirs,
   isLayoutWrapperName,
   planRelayout,
+  sameFileContent,
 } from './catalogLayout.ts';
 
 class MemFile {
@@ -186,4 +187,15 @@ test('relayout: без дублей / no duplicates', async () => {
   assert.equal(res.conflicts, 1);
   assert.deepEqual(res.conflictExamples, ['nes/diff.nes']);
   assert.deepEqual(await list(roms), [`${G8}/nes/diff.nes`, `${G8}/nes/new.nes`, `${G8}/nes/same.nes`, 'nes/diff.nes']);
+});
+
+// Большие файлы одного размера с разным содержимым — не дубли (раньше >64 МБ сравнивались только по размеру).
+// Large same-size files with different content are not duplicates (over 64 MB used to compare by size only).
+test('sameFileContent compares large files byte for byte', async () => {
+  const size = 70 * 1024 * 1024;
+  const a = new Uint8Array(size);
+  const b = new Uint8Array(size);
+  b[size - 3] = 1;
+  assert.equal(await sameFileContent(new File([a], 'a.iso'), new File([b], 'b.iso')), false);
+  assert.equal(await sameFileContent(new File([a], 'a.iso'), new File([new Uint8Array(size)], 'c.iso')), true);
 });

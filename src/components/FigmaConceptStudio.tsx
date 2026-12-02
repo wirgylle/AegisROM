@@ -2385,7 +2385,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     onAddLog?.(mediaRefreshText('start', { count: target.rows.length }));
     try {
       const hydrated = await onResolveMediaForDbRows(target.rows, target.pathHint, true);
-      const isLocal = (u?: string) => Boolean(u && (u.startsWith('blob:') || u.includes('/api/native/fs/media')));
+      const isLocal = (u?: string) => Boolean(u && (u.startsWith('blob:') || (u.includes('/api/native/fs/media') || u.includes('/api/native/vfs/read'))));
       const covers = hydrated.filter((r) => isLocal(r.boxArtUrl)).length;
       const videos = hydrated.filter((r) => isLocal(r.videoUrl)).length;
       const manuals = hydrated.filter((r) => r.manualFile || r.manualRel).length;

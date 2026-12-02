@@ -147,13 +147,28 @@ async function getDirAt(root: any, segs: string[], create: boolean): Promise<any
 }
 
 /** Файлы одинаковые: размер и (до 64 МБ) содержимое. / Files are the same: size and (up to 64 MB) bytes. */
+/**
+ * Байт в байт, кусками по 8 МБ. Раньше файлы больше 64 МБ считались одинаковыми по одному размеру,
+ * и при переносе папок исходник мог удалиться как «дубль», хотя это другой образ того же размера.
+ * Byte for byte, in 8 MB pieces. Files over 64 MB used to count as identical by size alone, so a
+ * relayout could delete the source as a "duplicate" of a different image of the same size.
+ */
+/** Файл без чтения байтов в своём окне (см. nativeFs getScanFile). / A file without reading bytes natively. */
+function getScanFile(fh: any): Promise<File> {
+  return typeof fh?.getLazyFile === 'function' ? fh.getLazyFile() : fh.getFile();
+}
+
 export async function sameFileContent(a: File, b: File): Promise<boolean> {
   if (a.size !== b.size) return false;
-  if (a.size > 64 * 1024 * 1024) return true;
-  const [x, y] = await Promise.all([a.arrayBuffer(), b.arrayBuffer()]);
-  const u = new Uint8Array(x);
-  const v = new Uint8Array(y);
-  for (let i = 0; i < u.length; i++) if (u[i] !== v[i]) return false;
+  const step = 8 * 1024 * 1024;
+  for (let off = 0; off < a.size; off += step) {
+    const end = Math.min(a.size, off + step);
+    const [x, y] = await Promise.all([a.slice(off, end).arrayBuffer(), b.slice(off, end).arrayBuffer()]);
+    const u = new Uint8Array(x);
+    const v = new Uint8Array(y);
+    if (u.length !== v.length) return false;
+    for (let i = 0; i < u.length; i++) if (u[i] !== v[i]) return false;
+  }
   return true;
 }
 
@@ -211,7 +226,7 @@ async function mergeDir(
     try {
       let existing: File | null = null;
       try {
-        existing = await (await dest.getFileHandle(e.name)).getFile();
+        existing = await getScanFile(await dest.getFileHandle(e.name));
       } catch {
         existing = null;
       }
@@ -221,7 +236,7 @@ async function mergeDir(
         res.moved++;
         continue;
       }
-      if (await sameFileContent(await e.getFile(), existing)) {
+      if (await sameFileContent(await getScanFile(e), existing)) {
         await src.removeEntry(e.name);
         res.dupDropped++;
       } else {

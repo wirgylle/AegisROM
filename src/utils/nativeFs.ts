@@ -25,6 +25,9 @@ const API = '/api/native/vfs';
 /** Files up to this size come back from getFile() as a real File; larger ones as a LazyFile. */
 const EAGER_FILE_LIMIT = 32 * 1024 * 1024;
 
+/** Writes larger than this go to Go in pieces of this size. */
+const WRITE_CHUNK_BYTES = 8 * 1024 * 1024;
+
 let enabled = false;
 let separator = '/';
 
@@ -49,19 +52,64 @@ function domError(name: string, message?: string): Error {
   }
 }
 
-async function call(path: string, init?: RequestInit): Promise<any> {
-  let resp: Response;
+/** Операции, которые можно повторить без вреда. / Operations that are safe to resend. */
+const RETRY_SAFE = new Set(['stat', 'list', 'read', 'write', 'mkdir', 'copy', 'roots']);
+const RETRY_DELAYS_MS = [300, 1200, 3000];
+
+/** Путь из строки запроса — для понятной ошибки. / The path from the query, for a readable error. */
+function describeCall(path: string): string {
+  const op = path.split('?')[0];
   try {
-    resp = await fetch(`${API}/${path}`, { cache: 'no-store', ...init });
-  } catch (e: any) {
-    throw domError('NetworkError', e?.message);
+    const q = new URLSearchParams(path.split('?')[1] || '');
+    const target = q.get('path') || q.get('to') || q.get('from') || '';
+    return target ? `${op} ${target}` : op;
+  } catch {
+    return op;
+  }
+}
+
+/**
+ * Ошибка связи с ядром AegisROM («Failed to fetch»). Поля op/path показываются пользователю.
+ * A failure to reach the AegisROM core ("Failed to fetch"). op/path are shown to the user.
+ */
+export function isNativeNetworkError(e: unknown): e is Error & { aegisOp?: string; aegisPath?: string } {
+  return Boolean(e && typeof e === 'object' && (e as any).name === 'NetworkError' && (e as any).aegisOp);
+}
+
+async function call(path: string, init?: RequestInit): Promise<any> {
+  const op = path.split('?')[0];
+  const canRetry = RETRY_SAFE.has(op);
+  let resp: Response | null = null;
+  let lastErr: any = null;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      resp = await fetch(`${API}/${path}`, { cache: 'no-store', ...init });
+      break;
+    } catch (e: any) {
+      lastErr = e;
+      // Тело-поток повторно не отправить; строку, Blob и ArrayBuffer — можно.
+      // A stream body cannot be resent; a string, Blob or ArrayBuffer can.
+      const body = init?.body as any;
+      const resendable = body == null || typeof body === 'string' || body instanceof Blob || body instanceof ArrayBuffer || ArrayBuffer.isView(body);
+      if (!canRetry || !resendable || attempt >= RETRY_DELAYS_MS.length) break;
+      await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt]));
+    }
+  }
+  if (!resp) {
+    const what = describeCall(path);
+    const err = domError('NetworkError', `${lastErr?.message || 'Failed to fetch'} (${what})`) as any;
+    try {
+      err.aegisOp = op;
+      err.aegisPath = what.slice(op.length).trim();
+    } catch {}
+    throw err;
   }
   let data: any = null;
   try {
     data = await resp.json();
   } catch {}
   if (!resp.ok || !data || data.ok === false) {
-    throw domError(data?.error || 'UnknownError', data?.message || `${resp.status}`);
+    throw domError(data?.error || 'UnknownError', data?.message || `HTTP ${resp.status} (${describeCall(path)})`);
   }
   return data;
 }
@@ -342,7 +390,26 @@ class NativeWritable {
     for (const p of this.parts) {
       parts.push(isLazyBlob(p) ? await p.toBlob() : (p as BlobPart));
     }
-    await call(`write?path=${qp(target)}`, { method: 'PUT', body: new Blob(parts) });
+    this.parts = [];
+    const body = new Blob(parts);
+    parts.length = 0;
+    if (body.size <= WRITE_CHUNK_BYTES) {
+      await call(`write?path=${qp(target)}`, { method: 'PUT', body });
+      return;
+    }
+    // Большой файл (база библиотеки на тысячи игр) — кусками: окно WebView2 держит тело запроса в памяти
+    // целиком, и один запрос на десятки МБ может оборваться с «Failed to fetch».
+    // A large file (a library of thousands of games) goes in pieces: the WebView2 window keeps the whole
+    // request body in memory, and one request of tens of MB can drop with "Failed to fetch".
+    const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    for (let off = 0; off < body.size; off += WRITE_CHUNK_BYTES) {
+      const end = Math.min(body.size, off + WRITE_CHUNK_BYTES);
+      const last = end >= body.size ? '&last=1' : '';
+      await call(`write?path=${qp(target)}&upload=${id}&offset=${off}${last}`, {
+        method: 'PUT',
+        body: body.slice(off, end),
+      });
+    }
   }
 
   getWriter() {
@@ -385,9 +452,36 @@ export class NativeFileHandle extends NativeHandle {
     return file;
   }
 
+  /**
+   * Файл без чтения байтов: имя, размер, дата из списка папки; байты по запросу (Range).
+   * A file without reading its bytes: name, size and date from the folder listing; bytes on demand (Range).
+   */
+  async getLazyFile(): Promise<LazyFile> {
+    let meta = this.known;
+    if (!meta) meta = (await stat(this.path)) || undefined;
+    if (!meta) throw domError('NotFoundError', this.path);
+    if (meta.kind !== 'file') throw domError('TypeMismatchError', this.path);
+    return new LazyFile(this.path, this.name, meta.size, meta.mtime);
+  }
+
   async createWritable(opts?: { keepExistingData?: boolean }): Promise<any> {
     return new NativeWritable(this, Boolean(opts?.keepExistingData));
   }
+}
+
+/**
+ * Файл для скана: в своём окне — LazyFile без загрузки байтов, иначе обычный getFile().
+ * Скан держит найденные файлы до конца сеанса; если каждый ром и каждую картинку читать целиком,
+ * десятки тысяч файлов забивают хранилище Blob окна, и дальше любой запрос к Go падает с «Failed to fetch».
+ *
+ * A file for scanning: a LazyFile without reading bytes in the native layer, else plain getFile().
+ * A scan keeps the files it found for the whole session; reading every ROM and picture whole fills the
+ * window's Blob storage with tens of thousands of files, after which any request to Go fails with
+ * "Failed to fetch".
+ */
+export async function getScanFile(entry: any): Promise<File> {
+  if (entry instanceof NativeFileHandle) return (await entry.getLazyFile()) as unknown as File;
+  return entry.getFile();
 }
 
 export class NativeDirectoryHandle extends NativeHandle {
