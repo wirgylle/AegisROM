@@ -87,8 +87,8 @@ export const JA: TranslationDict = {
   'cat.allAge': 'すべての年齢',
   'cat.unknownGenre': 'その他 / 未分類',
   'cat.bit8': '8ビット (NES / GB / SMS)',
-  'cat.bit16': '16ビット (SNES / MD / GBA)',
-  'cat.bit32_64': '32/64ビット (PSX / N64 / PSP)',
+  'cat.bit16': '16ビット (SNES / MD / PCE)',
+  'cat.bit32_64': '32/64ビット (PSX / GBA / N64 / PSP)',
   'cat.portmaster': 'PortMaster (PC移植版)',
 
   // Tools Tabs
@@ -401,6 +401,7 @@ export const JA: TranslationDict = {
   'preset.cat.audience': 'おすすめ層',
   'preset.cat.genre': 'ジャンル別',
   'preset.cat.generation': '世代別',
+  'preset.cat.bitness': 'ビット別',
   'preset.preset_age_6.badge': '6+ キッズ＆ファミリー',
   'preset.preset_age_6.title': 'ファミリー＆キッズ向け名作 (6+)',
   'preset.preset_age_6.sub': 'マリオ、ソニック、カービィ、スパイロなど暴力的でない楽しい名作集',
@@ -435,10 +436,10 @@ export const JA: TranslationDict = {
   'preset.preset_bits_8.title': '8ビット名作選 (FC / GB / マスターシステム)',
   'preset.preset_bits_8.sub': '80〜90年代初頭の純粋なドット絵＆チップチューン体験',
   'preset.preset_bits_16.badge': '16ビット黄金期',
-  'preset.preset_bits_16.title': '16ビット傑作選 (SFC / メガドライブ / GBA)',
+  'preset.preset_bits_16.title': '16ビット傑作選 (SFC / メガドライブ / PC Engine)',
   'preset.preset_bits_16.sub': '美麗スプライトアートと名曲サウンドが光る不朽の名作たち',
   'preset.preset_bits_32_64.badge': '32/64ビット革命',
-  'preset.preset_bits_32_64.title': '32＆64ビット CD＆3D名作 (PS1 / N64 / PSP)',
+  'preset.preset_bits_32_64.title': '32＆64ビット CD＆3D名作 (PS1 / GBA / N64 / PSP)',
   'preset.preset_bits_32_64.sub': '初期3D大作、FMVムービー作品、携帯機PSPの人気タイトル',
 
   'profile.r36s_arkos.name': 'R36S / PowKiddy (ArkOS · DarkOS)',

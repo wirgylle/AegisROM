@@ -87,8 +87,8 @@ export const DE: TranslationDict = {
   'cat.allAge': 'Alle Altersstufen',
   'cat.unknownGenre': 'Sonstige / Ohne Kategorie',
   'cat.bit8': '8-Bit (NES / GB / SMS)',
-  'cat.bit16': '16-Bit (SNES / MD / GBA)',
-  'cat.bit32_64': '32/64-Bit (PSX / N64 / PSP)',
+  'cat.bit16': '16-Bit (SNES / MD / PCE)',
+  'cat.bit32_64': '32/64-Bit (PSX / GBA / N64 / PSP)',
   'cat.portmaster': 'PortMaster (PC-Ports)',
 
   // Tools Tabs
@@ -401,6 +401,7 @@ export const DE: TranslationDict = {
   'preset.cat.audience': 'Für Zielgruppe',
   'preset.cat.genre': 'Nach Genre',
   'preset.cat.generation': 'Nach Generation',
+  'preset.cat.bitness': 'Nach Bitness',
   'preset.preset_age_6.badge': '6+ Kinder & Familie',
   'preset.preset_age_6.title': 'Familien- & Kindersammlung (6+)',
   'preset.preset_age_6.sub': 'Bunte freundliche Abenteuer ohne Gewalt: Mario, Sonic, Kirby, Spyro und Rätselspiele',
@@ -435,10 +436,10 @@ export const DE: TranslationDict = {
   'preset.preset_bits_8.title': '8-Bit Klassiker (NES / GB / Master System)',
   'preset.preset_bits_8.sub': 'Pure Pixel-Nostalgie der 80er und frühen 90er auf kompakten Modulen',
   'preset.preset_bits_16.badge': '16-Bit Goldene Ära',
-  'preset.preset_bits_16.title': '16-Bit Meisterwerke (SNES / Mega Drive / GBA)',
+  'preset.preset_bits_16.title': '16-Bit Meisterwerke (SNES / Mega Drive / PC Engine)',
   'preset.preset_bits_16.sub': 'Höhepunkt der Sprite-Kunst, Chiptune-Soundtracks und zeitloser Arcade-Spiele',
   'preset.preset_bits_32_64.badge': '32/64-Bit Revolution',
-  'preset.preset_bits_32_64.title': '32- & 64-Bit CD- & 3D-Hits (PSX / N64 / PSP)',
+  'preset.preset_bits_32_64.title': '32- & 64-Bit CD- & 3D-Hits (PSX / GBA / N64 / PSP)',
   'preset.preset_bits_32_64.sub': 'Erste 3D-Blockbuster, FMV-Epen und tragbare PSP-Meilensteine',
 
   'profile.r36s_arkos.name': 'R36S / PowKiddy (ArkOS · DarkOS)',

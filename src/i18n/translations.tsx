@@ -312,6 +312,7 @@ export function localizePresetCategory(
   if (c.includes('сложн') || c.includes('diff')) return t('preset.cat.difficulty');
   if (c.includes('аудитор') || c.includes('aud')) return t('preset.cat.audience');
   if (c.includes('жанр') || c.includes('genre')) return t('preset.cat.genre');
+  if (c.includes('битност') || c.includes('bit')) return t('preset.cat.bitness');
   if (c.includes('поколен') || c.includes('gen')) return t('preset.cat.generation');
   if (c.includes('статус') || c.includes('status')) return t('preset.cat.status');
   return category;

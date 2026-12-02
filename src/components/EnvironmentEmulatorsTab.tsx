@@ -678,7 +678,8 @@ export const EnvironmentEmulatorsTab: React.FC<EnvironmentEmulatorsTabProps> = (
                     </div>
                     <div className="text-[10px] font-mono text-slate-500 truncate flex items-center gap-1">
                       <Terminal className="w-3 h-3 shrink-0" />
-                      <span>{emu.cliTemplate}</span>
+                      {/* Команда с тем EXE, который реально запустится (B15). / Command with the EXE that will actually run (B15). */}
+                      <span>{emu.cliTemplate.replace(emu.defaultExePath, () => effectiveExe)}</span>
                     </div>
                   </div>
                 )}
