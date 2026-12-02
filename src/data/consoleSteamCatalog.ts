@@ -393,7 +393,7 @@ export const EXTENDED_CONSOLE_CATALOG: Record<string, ExtendedConsoleMeta> = {
   },
   ports: {
     code: 'ports',
-    displayName: 'PortMaster (PC / Linux Порты)',
+    displayName: 'PortMaster (PC / Linux)',
     generationFolder: '5_HD_Consoles (PS3, Nintendo Switch, Xbox)',
     generationShort: 'PortMaster',
     bitness: 'HD / 7-8 Gen',
@@ -938,7 +938,8 @@ export function inferGenreAndYear(cleanTitle: string, consoleCode: string): {
   // Whole-word match: "sonic" no longer hits "Aerobiz Supersonic" (Q3).
   const has = (word: string) => titleHasWord(t, word);
 
-  let genre = 'Action / Экшен';
+  // Нет совпадения — жанр неизвестен (QA B6). / No match: genre unknown.
+  let genre = '';
   if (
     has('final fantasy') ||
     has('chrono') ||

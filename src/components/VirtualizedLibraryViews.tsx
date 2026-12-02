@@ -1,7 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, CheckCircle2, CheckSquare, FolderPlus, Layers, LibraryBig, Pencil, Plus } from 'lucide-react';
 import type { EnrichedBuildGame } from '../utils/buildsAndConverterEngine';
-import { localizeGenre, useI18n } from '../i18n/translations';
+import { getActiveLanguage, localizeGenre, localizeStoredStatus, tfStatic, tStatic, useI18n } from '../i18n/translations';
+import { localizeSizeUnits } from '../i18n/format';
+
+/** Возраст для подписи: «возраст ?», если неизвестен (QA B6). / Age for captions: "age ?" when unknown. */
+const ageText = (a: string) => (a === 'unknown' ? tStatic('age.unknownShort') : a);
 import { MEDIA_FRAME_RATIO, mediaCandidates, mediaSetOf, type MediaKind, type PickedMedia } from '../utils/mediaKinds';
 import { DEFAULT_MEDIA_PREFS, type LibraryMediaPrefs } from './LibraryViewControls';
 
@@ -300,9 +304,9 @@ const MemoGridCard = React.memo<MemoGridCardProps>(
             <span className="truncate">
               {game.discCount && game.discCount > 1
                 ? `${game.year} · ${discLabel}`
-                : `${game.year} · ${game.ageRating}`}
+                : `${game.year} · ${ageText(game.ageRating)}`}
             </span>
-            <span className="shrink-0 whitespace-nowrap">{game.size}</span>
+            <span className="shrink-0 whitespace-nowrap">{localizeSizeUnits(game.size, tStatic)}</span>
           </div>
         </div>
       </div>
@@ -416,9 +420,9 @@ const MemoCompactRow = React.memo<MemoCompactRowProps>(
       {showGenre && (
         <td
           className="px-3 text-slate-600 dark:text-slate-400 truncate align-middle"
-          title={`${genreLabel} (${game.ageRating})`}
+          title={`${genreLabel} (${ageText(game.ageRating)})`}
         >
-          {genreLabel} ({game.ageRating})
+          {genreLabel} ({ageText(game.ageRating)})
         </td>
       )}
       {showRegion && (
@@ -429,7 +433,7 @@ const MemoCompactRow = React.memo<MemoCompactRowProps>(
         </td>
       )}
       <td className="px-3 font-mono text-right tabular-nums whitespace-nowrap align-middle">
-        {game.size}
+        {localizeSizeUnits(game.size, tStatic)}
       </td>
       <td className="px-2 text-right whitespace-nowrap align-middle">
         {onAddToGroup && (
@@ -568,13 +572,13 @@ const MemoEditorRow = React.memo<MemoEditorRowProps>(
         )}
       </td>
       <td className="px-3 font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap truncate align-middle">
-        {game.consoleShort} · {game.discCount && game.discCount > 1 ? discLabel : game.bitnessGroup} · {game.ageRating}
+        {game.consoleShort} · {game.discCount && game.discCount > 1 ? discLabel : game.bitnessGroup} · {ageText(game.ageRating)}
       </td>
       <td
         className="px-3 text-emerald-700 dark:text-emerald-400 font-semibold truncate align-middle"
-        title={game.status}
+        title={localizeStoredStatus(game.status, getActiveLanguage(), tfStatic)}
       >
-        {game.status}
+        {localizeStoredStatus(game.status, getActiveLanguage(), tfStatic)}
       </td>
       <td className="px-2 text-right whitespace-nowrap align-middle">
         {onAddToGroup && (

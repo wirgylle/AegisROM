@@ -45,8 +45,28 @@
   .aegis-shell .aegis-nav-count,
   .aegis-shell .aegis-nav-heading,
   .aegis-shell .aegis-nav-cats { display: none; }
-  .aegis-shell .aegis-nav-item { justify-content: center; width: 44px; padding-left: 0; padding-right: 0; }
+  .aegis-shell .aegis-nav { padding-left: 4px; padding-right: 4px; }
+  .aegis-shell .aegis-nav-item {
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    width: 56px;
+    height: auto;
+    min-height: 44px;
+    padding: 5px 0 4px;
+  }
+  .aegis-shell .aegis-nav-rail-label {
+    display: block;
+    max-width: 54px;
+    font-size: 9px;
+    line-height: 1.1;
+    font-weight: 600;
+    text-align: center;
+    overflow-wrap: anywhere;
+    hyphens: auto;
+  }
 }
+.aegis-nav-rail-label { display: none; }
 @media (max-width: 1023.98px) {
   .aegis-shell { grid-template-columns: 64px minmax(0, 1fr); }
   .aegis-shell .aegis-insp {
@@ -78,6 +98,8 @@
   .aegis-shell .aegis-nav-sections > nav > * { margin: 0 !important; }
   .aegis-shell .aegis-nav-item { width: auto; padding-left: 12px; padding-right: 12px; }
   .aegis-shell .aegis-nav-label { display: inline; }
+  .aegis-shell .aegis-nav-item { flex-direction: row; width: auto; min-height: 0; height: 36px; padding: 0 12px; }
+  .aegis-shell .aegis-nav-rail-label { display: none; }
 }
 .aegis-insp-backdrop { display: none; }
 /* Редактору нужна вся ширина под «было → станет»: на 1024–1279 px правая колонка у него скрыта (QA B2, B18).

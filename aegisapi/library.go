@@ -2,6 +2,7 @@ package aegisapi
 
 import (
 	"aegisgui/aegiscore"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -97,12 +98,19 @@ func RegisterLibraryRoutes(mux *http.ServeMux, appDir string, touch func()) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		forceRefresh := r.URL.Query().Get("refresh") == "1" || r.URL.Query().Get("refresh") == "true"
 
+		// Сеть только по кнопке «Обновить каталог» (refresh=1). Без неё отдаём кэш любого
+		// возраста; cached=1 — без кэша не ходим в сеть, а отвечаем «не загружен».
+		// Network only on the "Refresh catalog" button (refresh=1). Otherwise serve the cache
+		// of any age; with cached=1 and no cache, answer "not loaded" instead of going online.
+		cacheOnly := r.URL.Query().Get("cached") == "1"
 		if !forceRefresh {
-			if st, err := os.Stat(portMasterCachePath); err == nil && time.Since(st.ModTime()) < 6*time.Hour {
-				if raw, err := os.ReadFile(portMasterCachePath); err == nil && len(raw) > 20 {
-					_, _ = w.Write(raw)
-					return
-				}
+			if raw, err := os.ReadFile(portMasterCachePath); err == nil && len(raw) > 20 {
+				_, _ = w.Write(bytes.Replace(raw, []byte(`"fromCache":false`), []byte(`"fromCache":true`), 1))
+				return
+			}
+			if cacheOnly {
+				_, _ = w.Write([]byte(`{"ok":true,"notLoaded":true,"fromCache":true,"games":[]}`))
+				return
 			}
 		}
 

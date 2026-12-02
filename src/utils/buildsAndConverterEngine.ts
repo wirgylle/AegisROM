@@ -1,8 +1,10 @@
 import { UnifiedGameRow } from '../components/FigmaConceptStudio';
 import { tStatic, tfStatic } from '../i18n/translations';
 import { detectRomMod } from './romHacks';
+import { knownGenre } from './gameMeta';
 
-export type AgeRatingTag = '6+' | '10+' | '14+' | '18+';
+// 'unknown' — нет данных о возрасте (QA B6). / 'unknown': no age data.
+export type AgeRatingTag = '6+' | '10+' | '14+' | '18+' | 'unknown';
 export type DifficultyTag = 'easy_relax' | 'medium' | 'hardcore';
 export type BitnessGroupTag = '8-bit' | '16-bit' | '32/64-bit';
 
@@ -752,7 +754,7 @@ export const BUILTIN_EXTENDED_GAMES: UnifiedGameRow[] = [
     title: 'Celeste (PortMaster)',
     oldFile: 'Celeste.sh',
     cleanFile: 'Celeste.sh',
-    console: 'PortMaster (PC / Linux Порты)',
+    console: 'PortMaster (PC / Linux)',
     consoleShort: 'PORTS',
     bitness: '32/64-bit',
     region: 'World',
@@ -772,7 +774,7 @@ export const BUILTIN_EXTENDED_GAMES: UnifiedGameRow[] = [
     title: 'Stardew Valley (PortMaster)',
     oldFile: 'Stardew Valley.sh',
     cleanFile: 'Stardew Valley.sh',
-    console: 'PortMaster (PC / Linux Порты)',
+    console: 'PortMaster (PC / Linux)',
     consoleShort: 'PORTS',
     bitness: '32/64-bit',
     region: 'RUS',
@@ -792,7 +794,7 @@ export const BUILTIN_EXTENDED_GAMES: UnifiedGameRow[] = [
     title: 'Balatro (PortMaster)',
     oldFile: 'Balatro.sh',
     cleanFile: 'Balatro.sh',
-    console: 'PortMaster (PC / Linux Порты)',
+    console: 'PortMaster (PC / Linux)',
     consoleShort: 'PORTS',
     bitness: '32/64-bit',
     region: 'World',
@@ -841,7 +843,8 @@ export function enrichGameForBuild(g: UnifiedGameRow): EnrichedBuildGame {
   const modLang = g.modLang || modInfo?.language;
 
   const title = g.title || '';
-  const genre = g.genre || '';
+  // Заглушки старых версий («Action / Экшен») — это «жанр неизвестен». / Old placeholders mean unknown genre.
+  const genre = knownGenre(g.genre);
   const lowerFile = (g.oldFile || g.cleanFile || '').toLowerCase();
   const cShort = (g.consoleShort || '').toUpperCase();
 
@@ -856,7 +859,9 @@ export function enrichGameForBuild(g: UnifiedGameRow): EnrichedBuildGame {
   }
 
   // 2. Age Rating (6+, 10+, 14+, 18+)
-  let ageRating: AgeRatingTag = '10+';
+  // Возраст знаем только по списку известных серий; иначе «неизвестно», а не «10+».
+  // Age is known only from the list of known series; otherwise "unknown", not "10+".
+  let ageRating: AgeRatingTag = 'unknown';
   if (RE_AGE_18.test(title) || RE_AGE_18_GENRE.test(genre)) {
     ageRating = '18+';
   } else if (RE_AGE_6.test(title)) {
@@ -921,6 +926,9 @@ export function enrichGameForBuild(g: UnifiedGameRow): EnrichedBuildGame {
 
   const enriched: EnrichedBuildGame = {
     ...g,
+    // Старое имя консоли с русским словом из прежних баз. / Old console name with a Russian word from older databases.
+    console: g.console === 'PortMaster (PC / Linux Порты)' ? 'PortMaster (PC / Linux)' : g.console,
+    genre,
     modKind,
     modLang,
     ageRating,

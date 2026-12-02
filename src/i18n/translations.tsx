@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { EN, type TranslationDict } from './locales/en';
+import { isUnknownGenre } from '../utils/gameMeta';
+import { fillVars } from './format';
 import { RU } from './locales/ru';
 import { DE } from './locales/de';
 import { ES } from './locales/es';
@@ -160,13 +162,8 @@ export function tfStatic(
   fallback?: string
 ): string {
   const dict = DICTS[activeLangRuntime] as Record<string, string>;
-  let txt = dict?.[key] ?? (EN_ALL as Record<string, string>)[key] ?? fallback ?? key;
-  if (vars) {
-    for (const [k, v] of Object.entries(vars)) {
-      txt = txt.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
-    }
-  }
-  return txt;
+  const txt = dict?.[key] ?? (EN_ALL as Record<string, string>)[key] ?? fallback ?? key;
+  return fillVars(txt, vars, getActiveLocale());
 }
 
 export interface I18nContextValue {
@@ -187,13 +184,8 @@ const I18nContext = createContext<I18nContextValue>({
   setLang: () => {},
   t: (key, fallback) => (EN_ALL as Record<string, string>)[key] || fallback || key,
   tf: (key, vars, fallback) => {
-    let txt = (EN_ALL as Record<string, string>)[key] || fallback || key;
-    if (vars) {
-      for (const [k, v] of Object.entries(vars)) {
-        txt = txt.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
-      }
-    }
-    return txt;
+    const txt = (EN_ALL as Record<string, string>)[key] || fallback || key;
+    return fillVars(txt, vars, 'en-US');
   },
 });
 
@@ -234,13 +226,8 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
       fallback?: string
     ): string => {
       const dict = DICTS[lang] as Record<string, string>;
-      let txt = dict?.[key] ?? (EN_ALL as Record<string, string>)[key] ?? fallback ?? key;
-      if (vars) {
-        for (const [k, v] of Object.entries(vars)) {
-          txt = txt.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
-        }
-      }
-      return txt;
+      const txt = dict?.[key] ?? (EN_ALL as Record<string, string>)[key] ?? fallback ?? key;
+      return fillVars(txt, vars, LOCALE_MAP[lang] || lang);
     },
     [lang]
   );
@@ -268,8 +255,10 @@ export function useI18n(): I18nContextValue {
  * Localizes genre strings extracted from catalogs or ROM metadata across all 9 languages.
  */
 export function localizeGenre(rawGenre: string | undefined, t: (k: string, fb?: string) => string): string {
+  // Пусто или заглушка старых версий — «Жанр неизвестен» (QA B6). / Empty or an old placeholder: "Genre unknown".
+  if (isUnknownGenre(rawGenre)) return t('genre.unknown');
   const g = (rawGenre || '').trim().toLowerCase();
-  if (!g || g === 'прочее' || g === 'other' || g === 'arcade' || g === 'classic') {
+  if (g === 'прочее' || g === 'other' || g === 'arcade' || g === 'classic') {
     return t('genre.other', rawGenre);
   }
   if (g.includes('portmaster')) return t('genre.portmaster', rawGenre);
@@ -317,4 +306,113 @@ export function localizePresetCategory(
   if (c.includes('поколен') || c.includes('gen')) return t('preset.cat.generation');
   if (c.includes('статус') || c.includes('status')) return t('preset.cat.status');
   return category;
+}
+
+// Имя базы в списке. Раньше имя сохранялось уже переведённым и со счётчиком («Библиотека ромов:
+// AegisROM (14177 игр)»), а список дописывал счётчик ещё раз и не менял язык (QA B9, B11).
+// Теперь сохранённое имя любого языка узнаём по шаблону и показываем на текущем языке без счётчика.
+// Database name in the list. The name used to be saved already translated and with a counter, the
+// list added the counter again and kept the old language (QA B9, B11). Now a saved name in any
+// language is matched against the templates and shown in the current language without a counter.
+const DB_NAME_KINDS = [
+  { full: 'lib.scannedDbName', title: 'lib.scannedDbTitle', slot: 'folder' },
+  { full: 'lib.fileDbName', title: 'lib.fileDbTitle', slot: 'file' },
+  { full: 'lib.combinedDbName', title: 'lib.combinedDbTitle', slot: '' },
+] as const;
+
+let dbNamePatterns: { re: RegExp; title: string; slot: string }[] | null = null;
+
+function buildDbNamePatterns() {
+  const out: { re: RegExp; title: string; slot: string }[] = [];
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (const dict of Object.values(DICTS) as Record<string, string>[]) {
+    for (const kind of DB_NAME_KINDS) {
+      for (const tpl of [dict[kind.full], dict[kind.title]]) {
+        if (!tpl) continue;
+        // Счётчик в скобках может повторяться: «(14177 игр) (14177 игр)». / The counter may repeat.
+        const body = esc(tpl.replace(/\s*\(\{count\}[^)]*\)\s*$/, ''))
+          .replace(/\\\{(?:folder|file)\\\}/, '(.*?)');
+        out.push({ re: new RegExp(`^${body}(?:\\s*\\([\\d\\s.,\\u00a0\\u202f]+[^)]*\\))*\\s*$`), title: kind.title, slot: kind.slot });
+      }
+    }
+  }
+  return out;
+}
+
+export function localizeDbName(stored: string, t: (k: string) => string): string {
+  if (!dbNamePatterns) dbNamePatterns = buildDbNamePatterns();
+  for (const p of dbNamePatterns) {
+    const m = p.re.exec(stored);
+    if (!m) continue;
+    const tpl = t(p.title);
+    return p.slot ? tpl.split(`{${p.slot}}`).join(m[1] ?? '') : tpl;
+  }
+  return stored;
+}
+
+// Статусы ромов («✔ Распознан: 2Xtreme», «Готов к скрапингу») сохраняются в базе уже переведёнными
+// на язык, который был при скане. Узнаём их по шаблонам всех языков и показываем на текущем (QA B11).
+// ROM statuses are saved already translated to the language active at scan time. Match them against
+// the templates of every language and show them in the current one (QA B11).
+const STORED_STATUS_KEYS = [
+  'app.scan.recognizedMedia',
+  'app.scan.readyToScrape',
+  'app.scan.mediaBoth',
+  'app.scan.mediaCovered',
+  'app.scan.numberedStatus',
+  'app.scan.setReadyStatus',
+  'app.lib.importedJsonStatus',
+  'app.lib.importedXmlStatus',
+  'lib.loadedFromFileStatus',
+  'lib.addedFromSyncStatus',
+  'lib.replacedFromSyncStatus',
+  'lib.extraEditionStatus',
+];
+
+type StatusPattern = { re: RegExp; key: string; slots: string[] };
+let statusPatterns: StatusPattern[] | null = null;
+const statusCache = new Map<string, string>();
+
+function buildStatusPatterns(): StatusPattern[] {
+  const out: StatusPattern[] = [];
+  const seen = new Set<string>();
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (const dict of Object.values(DICTS) as Record<string, string>[]) {
+    for (const key of STORED_STATUS_KEYS) {
+      const tpl = dict[key];
+      if (!tpl || seen.has(`${key}\u0000${tpl}`)) continue;
+      seen.add(`${key}\u0000${tpl}`);
+      const slots: string[] = [];
+      const body = esc(tpl).replace(/\\\{(\w+)\\\}/g, (_w, name: string) => {
+        slots.push(name);
+        return '(.*?)';
+      });
+      out.push({ re: new RegExp(`^${body}$`, 's'), key, slots });
+    }
+  }
+  return out;
+}
+
+export function localizeStoredStatus(
+  stored: string | undefined,
+  lang: SupportedLanguage,
+  tf: (k: string, vars?: Record<string, string | number>) => string
+): string {
+  if (!stored) return '';
+  const cacheKey = `${lang}\u0000${stored}`;
+  const hit = statusCache.get(cacheKey);
+  if (hit !== undefined) return hit;
+  if (!statusPatterns) statusPatterns = buildStatusPatterns();
+  let result = stored;
+  for (const p of statusPatterns) {
+    const m = p.re.exec(stored);
+    if (!m) continue;
+    const vars: Record<string, string> = {};
+    p.slots.forEach((name, i) => (vars[name] = m[i + 1] ?? ''));
+    result = tf(p.key, vars);
+    break;
+  }
+  if (statusCache.size > 5000) statusCache.clear();
+  statusCache.set(cacheKey, result);
+  return result;
 }

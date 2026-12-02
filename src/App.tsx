@@ -2690,49 +2690,11 @@ export function App() {
       } catch {}
     }
 
-    // 3. Fallback online hydration via /api/r36s/scrape-batch (capped to immediate visible screen window + buffer)
-    const needRemote = afterNative
-      .slice(0, 80)
-      .filter((r) => (!r.boxArtUrl || !r.videoUrl) && r.consoleShort.toUpperCase() !== 'PORTS');
-    if (needRemote.length > 0) {
-      try {
-        const payload = needRemote.map((r) => {
-          const cKey = r.consoleShort.toLowerCase();
-          const meta = CONSOLE_CATALOG[cKey] || CONSOLE_CATALOG.psx;
-          return {
-            id: r.id,
-            cleanTitle: r.title,
-            comparisonKey: buildComparisonKey(r.title),
-            region: r.region || 'USA',
-            libretroSystem: meta.libretroSystem,
-            archiveVideoId: meta.archiveVideoId,
-          };
-        });
-        const resp = await fetch('/api/r36s/scrape-batch', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ items: payload }),
-        });
-        if (resp.ok) {
-          const data = await resp.json();
-          const resMap = new Map<string, any>();
-          for (const item of data?.results || []) {
-            resMap.set(item.id, item);
-          }
-          for (let i = 0; i < Math.min(80, afterNative.length); i++) {
-            const m = resMap.get(afterNative[i].id);
-            if (m) {
-              afterNative[i] = {
-                ...afterNative[i],
-                boxArtUrl: afterNative[i].boxArtUrl || m.boxArtUrl,
-                videoUrl: afterNative[i].videoUrl || m.videoUrl,
-              };
-            }
-          }
-        }
-      } catch {}
-    }
-
+    // Раньше здесь шёл запрос /api/r36s/scrape-batch (индекс и обложки libretro) для первых 80 строк
+    // при каждом открытии и прокрутке базы, без действия пользователя. Теперь медиа из сети
+    // берёт только скраппер по кнопке. / The /api/r36s/scrape-batch call (libretro index and covers)
+    // for the first 80 rows used to run on every database open and scroll without a user action.
+    // Online media now comes only from the scraper button.
     return afterNative;
   };
 

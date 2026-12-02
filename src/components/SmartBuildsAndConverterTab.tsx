@@ -3328,7 +3328,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
                       <td className="py-2 px-3">
                         <div className="flex flex-wrap items-center gap-1">
                           <span className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 font-mono font-bold text-[10px]">
-                            {g.ageRating}
+                            {g.ageRating === 'unknown' ? t('age.unknownShort') : g.ageRating}
                           </span>
                           <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px]">
                             {localizeDifficulty(g.difficulty, t)}

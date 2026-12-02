@@ -154,10 +154,12 @@ import {
   SUPPORTED_LANGUAGES,
   useI18n,
   localizeGenre,
+  localizeDbName,
   tStatic,
   tfStatic,
   type SupportedLanguage,
 } from '../i18n/translations';
+import { formatCount, localizeSizeUnits } from '../i18n/format';
 import {
   buildSyncComparisonKey,
   loadSavedBuildsLocal,
@@ -1495,11 +1497,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
       const scanDbName =
         targetId === 'db_scanned_live'
-          ? tf('lib.scannedDbName', {
+          ? tf('lib.scannedDbTitle', {
               folder: selectedFolderName || t('app.defaultFolderLabel'),
-              count: nextRows.length,
             })
-          : tf('lib.combinedDbName', { count: nextRows.length });
+          : t('lib.combinedDbTitle');
 
       const nextEntry: NamedDatabaseEntry = {
         id: targetId,
@@ -1615,7 +1616,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           consoleShort: (rec.consoleShort || rec.consoleCode || 'PSX').toUpperCase(),
           bitness: rec.bitness || rec.generationShort || '32-bit',
           region: rec.region || (rec.isRussian ? 'RUS' : 'USA'),
-          genre: rec.genre || t('genre.action'),
+          genre: rec.genre || '',
           year: Number(rec.year) || 1998,
           size:
             rec.size ||
@@ -1643,7 +1644,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         const pathHint = parsed?.libraryPath || libraryPath || file.name;
         const newEntry: NamedDatabaseEntry = {
           id: newDbId,
-          name: tf('lib.fileDbName', { file: file.name, count: sanitizedRows.length }),
+          name: tf('lib.fileDbTitle', { file: file.name }),
           pathHint,
           updatedAt: new Date().toLocaleTimeString(locale, { hour12: false }),
           rows: sanitizedRows,
@@ -1864,9 +1865,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             ? t('cat.bit16')
             : t('cat.bit32_64');
       } else if (sidebarGroupBy === 'genre') {
-        const primaryGenre = (g.genre || t('app.miscGenre')).split('/')[0].trim();
-        key = primaryGenre;
-        label = localizeGenre(primaryGenre, t);
+        const primaryGenre = g.genre ? g.genre.split('/')[0].trim() : '';
+        key = primaryGenre || 'unknown';
+        label = primaryGenre ? localizeGenre(primaryGenre, t) : t('genre.unknown');
       } else {
         // 'age'
         key = g.ageRating;
@@ -1877,7 +1878,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             ? t('cat.age10')
             : g.ageRating === '14+'
             ? t('cat.age14')
-            : t('cat.age18');
+            : g.ageRating === '18+'
+            ? t('cat.age18')
+            : t('cat.ageUnknown');
       }
 
       const prev = map.get(key);
@@ -1890,7 +1893,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
     const list = Array.from(map.values());
     if (sidebarGroupBy === 'age') {
-      const order: Record<string, number> = { '6+': 1, '10+': 2, '14+': 3, '18+': 4 };
+      const order: Record<string, number> = { '6+': 1, '10+': 2, '14+': 3, '18+': 4, unknown: 5 };
       list.sort((a, b) => (order[a.key] || 99) - (order[b.key] || 99));
     } else if (sidebarGroupBy === 'bitness') {
       const order: Record<string, number> = { '8-bit': 1, '16-bit': 2, '32/64-bit': 3 };
@@ -2818,7 +2821,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               {selectedGame.title}
             </h3>
             <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              {[selectedGame.genre ? localizeGenre(selectedGame.genre, t) : '', selectedGame.year ? `${selectedGame.year}${t('lib.yearSuffix')}` : '', selectedGame.region, selectedGame.size]
+              {[selectedGame.genre ? localizeGenre(selectedGame.genre, t) : '', selectedGame.year ? `${selectedGame.year}${t('lib.yearSuffix')}` : '', selectedGame.region, localizeSizeUnits(selectedGame.size, t)]
                 .filter(Boolean)
                 .join(' · ')}
             </div>
@@ -2985,7 +2988,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         {t('insp.discLabel')} {disc.discNumber}: {disc.cleanFile || disc.oldFile}
                       </span>
                       <span className={`shrink-0 tabular-nums ${isActive ? 'text-indigo-100' : 'text-slate-500 dark:text-slate-400'}`}>
-                        {disc.size}
+                        {localizeSizeUnits(disc.size, t)}
                       </span>
                     </button>
                   );
@@ -3263,8 +3266,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     },
                     { id: 'tools', label: t('nav.tools'), icon: Wrench },
                     { id: 'builds', label: t('nav.builds'), icon: Share2 },
-                    { id: 'env', label: t('nav.env'), icon: Gamepad2 },
-                  ].map((tab) => {
+                    { id: 'env', label: t('nav.env'), short: t('nav.short.env'), icon: Gamepad2 },
+                  ].map((tab: { id: string; label: string; short?: string; icon: any; count?: string }) => {
                     const Icon = tab.icon;
                     const active = previewTab === tab.id;
                     return (
@@ -3290,6 +3293,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         <span className="flex items-center gap-2.5">
                           <Icon className="w-4 h-4 shrink-0" />
                           <span className="aegis-nav-label">{tab.label}</span>
+                        </span>
+                        {/* Подпись под значком в узкой колонке (QA U5). / Caption under the icon in the narrow rail. */}
+                        <span className="aegis-nav-rail-label" aria-hidden="true">
+                          {tab.short || tab.label}
                         </span>
                         {tab.count && (
                           <span
@@ -3425,15 +3432,15 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     <span>{t('lib.title')}</span>
                     <span className="text-sm font-medium text-slate-500 dark:text-slate-400 tabular-nums">
                       {filteredGames.length === enrichedGamesSource.length
-                        ? `${enrichedGamesSource.length} ${t('lib.gamesSuffix')}`
-                        : `${filteredGames.length} ${t('lib.gamesOf')} ${enrichedGamesSource.length} ${t('lib.gamesSuffix')}`}
+                        ? tf('lib.gamesCount', { count: enrichedGamesSource.length })
+                        : `${formatCount(filteredGames.length, locale)} ${t('lib.gamesOf')} ${tf('lib.gamesCount', { count: enrichedGamesSource.length })}`}
                       {groupedLibraryView && groupedLibraryView.games.length < filteredGames.length
-                        ? ` · ${groupedLibraryView.games.length} ${t(groupedLibraryView.mode === 'series' ? 'series.countSuffix' : 'coll.countSuffix')}`
+                        ? ` · ${tf(groupedLibraryView.mode === 'series' ? 'series.countN' : 'coll.countN', { count: groupedLibraryView.games.length })}`
                         : ''}
                     </span>
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-all">
-                    {t('lib.activeDb')} <strong className="text-slate-700 dark:text-slate-200">{activeDbEntry?.name}</strong> · {t('lib.activePath')} <code className="font-mono">{effectiveLibraryPath}</code>
+                    {t('lib.activeDb')} <strong className="text-slate-700 dark:text-slate-200">{activeDbEntry ? localizeDbName(activeDbEntry.name, t) : ''}</strong> · {t('lib.activePath')} <code className="font-mono">{effectiveLibraryPath}</code>
                   </p>
                 </div>
 
@@ -3672,7 +3679,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                             ? t('lib.defaultDbFullName')
                             : found.id === 'db_portable_retro'
                             ? t('lib.defaultDbPortableName')
-                            : found.name;
+                            : localizeDbName(found.name, t);
                         if (found.rows[0]) setSelectedGameId(found.rows[0].id);
                         onAddLog?.(
                           `🔄 ${tf('lib.switchedDbLog', { name: displayName, count: found.rows.length })}`
@@ -3688,10 +3695,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                           ? t('lib.defaultDbFullName')
                           : db.id === 'db_portable_retro'
                           ? t('lib.defaultDbPortableName')
-                          : db.name;
+                          : localizeDbName(db.name, t);
                       return (
                         <option key={db.id} value={db.id}>
-                          {displayName} ({db.rows.length} {t('lib.gamesSuffix')})
+                          {displayName} ({tf('lib.gamesCount', { count: db.rows.length })})
                         </option>
                       );
                     })}
@@ -5127,7 +5134,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                             {bld.name}
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {bld.items.length} {t('lib.gamesSuffix')} · {bld.targetProfileName}
+                            {tf('lib.gamesCount', { count: bld.items.length })} · {bld.targetProfileName}
                           </div>
                         </div>
                         <button
