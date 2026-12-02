@@ -41,6 +41,8 @@ import {
   Image as ImageIcon,
   Loader2,
   Maximize2,
+  Pencil,
+  ArrowLeft,
 } from 'lucide-react';
 import { GameInspectorCoverVideo } from './GameInspectorCoverVideo';
 import { MediaVersionsPanel, type MediaVersionsView } from './MediaVersionsPanel';
@@ -2221,6 +2223,85 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     });
   }, []);
 
+  // Коллекция или серия плиткой на всю среднюю колонку («Развернуть» в окне группы).
+  // Если развернули из полного вида игры, «Назад» возвращает к нему.
+  // A collection or series as tiles over the whole middle column ("Expand" in the group window).
+  // When expanded from the full game view, "Back" returns to it.
+  const [groupPage, setGroupPage] = useState<{ id: string; kind: GroupBadgeKind; fromDetail: string | null } | null>(null);
+  const groupPageScrollRef = useRef<number | null>(null);
+  const expandGroup = useCallback(
+    (id: string, kind: GroupBadgeKind) => {
+      const fromDetail = gameDetailOpenRef.current ? id : null;
+      if (!gameDetailOpenRef.current && groupPageScrollRef.current === null) {
+        groupPageScrollRef.current = mainScrollRef.current?.scrollTop || 0;
+      }
+      gameDetailOpenRef.current = false;
+      setGameDetailOpen(false);
+      setGroupPage({ id, kind, fromDetail });
+      requestAnimationFrame(() => mainScrollRef.current?.scrollTo({ top: 0 }));
+    },
+    []
+  );
+  const closeGroupPage = useCallback(() => {
+    const page = groupPage;
+    setGroupPage(null);
+    if (page?.fromDetail) {
+      gameDetailOpenRef.current = true;
+      handleSelectGame(page.fromDetail);
+      setGameDetailOpen(true);
+      requestAnimationFrame(() => mainScrollRef.current?.scrollTo({ top: 0 }));
+      return;
+    }
+    const top = groupPageScrollRef.current || 0;
+    groupPageScrollRef.current = null;
+    requestAnimationFrame(() => {
+      if (mainScrollRef.current) mainScrollRef.current.scrollTop = top;
+    });
+  }, [groupPage, handleSelectGame]);
+
+  // Игры развёрнутой группы: серия по году выхода, коллекция по консоли и региону (как в окне группы).
+  // Games of the expanded group: a series by release year, a collection by console and region (as in the group window).
+  const groupPageData = React.useMemo(() => {
+    if (!groupPage) return null;
+    const isSeries = groupPage.kind === 'series';
+    let title = '';
+    let members: typeof enrichedGamesSource = [];
+    if (isSeries) {
+      const sr = libraryGroups.seriesOf.get(groupPage.id);
+      if (!sr) return null;
+      title = sr.label;
+      members = sr.members;
+    } else {
+      const c = libraryGroups.collectionOf.get(groupPage.id);
+      if (!c) return null;
+      title = c.label || c.lead.title;
+      members = c.members;
+    }
+    const sorted = [...members].sort(
+      isSeries
+        ? (a, b) =>
+            (a.year || 9999) - (b.year || 9999) ||
+            a.title.localeCompare(b.title, undefined, { numeric: true }) ||
+            a.consoleShort.localeCompare(b.consoleShort)
+        : (a, b) =>
+            a.consoleShort.localeCompare(b.consoleShort) || (a.year || 0) - (b.year || 0) || a.region.localeCompare(b.region)
+    );
+    const consoles = new Set(members.map((m) => m.consoleShort.toUpperCase())).size;
+    return { kind: groupPage.kind, title, members: sorted, consoles };
+  }, [groupPage, libraryGroups]);
+
+  // Esc на развёрнутой группе — назад, если не открыто окно поверх. / Esc on the expanded group goes back unless a dialog is on top.
+  useEffect(() => {
+    if (!groupPage || gameDetailOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"], .fixed.inset-0')) return;
+      closeGroupPage();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [groupPage, gameDetailOpen, closeGroupPage]);
+
   // Удаление игр (окно RomDeleteModal): из полного вида, правой панели, Редактора и Комбайна.
   // Deleting games (RomDeleteModal): from the full view, the right panel, the Editor and the Combine tool.
   // Снимок записей на момент открытия: окно не закрывается, когда они уходят из базы.
@@ -2443,6 +2524,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     setInspectorOpen(false);
     gameDetailOpenRef.current = false;
     setGameDetailOpen(false);
+    setGroupPage(null);
+    groupPageScrollRef.current = null;
   }, [previewTab]);
 
   // Tools: the right panel describes the tool under the pointer / keyboard focus.
@@ -2755,7 +2838,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         videoUrl={selectedGame.videoUrl}
       />
     );
-    const playButton = (
+    const playButtonEl = (wide: boolean) => (
       <button
         type="button"
         onClick={qtCore ? handleQuickTest : handleLaunchGame}
@@ -2764,7 +2847,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             ? tf('qt.buttonHint', { core: qtCore.label })
             : `${tf('qt.unsupported', { console: selectedGame.consoleShort })} (${activeEmuName})`
         }
-        className="flex-1 min-w-[12rem] h-10 px-4 rounded-lg bg-accent hover:bg-accent-hover text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition"
+        data-testid="panel-play"
+        className={`${wide ? 'flex-1 min-w-[12rem]' : 'min-w-0'} h-10 px-3 rounded-lg bg-accent hover:bg-accent-hover text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition`}
       >
         <Play className="w-4 h-4 fill-white shrink-0" />
         <span className="truncate">
@@ -2776,7 +2860,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         </span>
       </button>
     );
-    const addToBuildButton = (
+    const playButton = playButtonEl(true);
+    const addToBuildButtonEl = (wide: boolean) => (
       <button
         type="button"
         onClick={() => {
@@ -2784,15 +2869,53 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           setNewBuildNameInput('');
         }}
         title={t('lib.addToBuild')}
-        className="h-10 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition"
+        data-testid="panel-add-build"
+        className={`${wide ? 'px-3.5' : 'min-w-0 px-3'} h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition`}
       >
-        <Plus className="w-4 h-4" />
-        <span>{t('lib.addToBuild')}</span>
+        <Plus className="w-4 h-4 shrink-0" />
+        <span className="truncate">{t('lib.addToBuild')}</span>
       </button>
     );
+    const addToBuildButton = addToBuildButtonEl(true);
 
-    // Правая панель: только главное. Остальное — в полном виде игры.
-    // Right panel: only the essentials. Everything else is in the full game view.
+    // Правая панель: обложка, данные об игре, описание и основные действия. Остальное — в полном виде.
+    // Right panel: cover, game facts, description and the main actions. Everything else is in the full view.
+    const panelBadges = groupBadgesOf(selectedGame.id);
+    const panelFacts: Array<[string, string]> = (
+      [
+        ['gd.developer', selectedGame.developer],
+        ['gd.publisher', selectedGame.publisher],
+        ['gd.players', selectedGame.players],
+        ['gd.rating', selectedGame.rating],
+      ] as Array<[string, string | undefined]>
+    ).filter((f): f is [string, string] => Boolean(f[1] && String(f[1]).trim()));
+    const panelGroupRow = (kind: GroupBadgeKind) => {
+      const b = kind === 'series' ? panelBadges?.series : panelBadges?.collection;
+      if (!b) return null;
+      const Icon = kind === 'series' ? LibraryBig : Layers;
+      return (
+        <button
+          key={kind}
+          type="button"
+          onClick={() => openGroupModal(selectedGame.id, kind)}
+          data-testid={`panel-group-${kind}`}
+          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left cursor-pointer transition min-w-0"
+        >
+          <Icon className="w-4 h-4 text-accent shrink-0" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
+              {t(kind === 'series' ? 'gd.inSeries' : 'gd.inCollection')}
+            </span>
+            <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+              {b.label || selectedGame.title}
+            </span>
+          </span>
+          <span className="text-xs font-semibold tabular-nums text-slate-500 dark:text-slate-400 shrink-0">{b.count}</span>
+        </button>
+      );
+    };
+    const secondaryBtn =
+      'min-w-0 h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition';
     const panel = (
       <>
         <div className="space-y-4">
@@ -2833,33 +2956,85 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             )}
           </div>
 
-          {groupPills(false)}
+          {panelFacts.length > 0 && (
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs" data-testid="panel-facts">
+              {panelFacts.map(([key, v]) => (
+                <div key={key} className="min-w-0">
+                  <dt className="text-slate-500 dark:text-slate-400">{t(key)}</dt>
+                  <dd className="font-semibold text-slate-800 dark:text-slate-100 truncate" title={v}>{v}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+
+          {(panelBadges?.collection || panelBadges?.series) && (
+            <div className="space-y-1.5">
+              {panelGroupRow('collection')}
+              {panelGroupRow('series')}
+            </div>
+          )}
+
+          <div className="space-y-1" data-testid="panel-desc">
+            {selectedGame.desc ? (
+              <>
+                <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-200 whitespace-pre-line line-clamp-5">
+                  {selectedGame.desc}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => openGameDetail(selectedGame.id)}
+                  className="text-xs font-semibold text-accent dark:text-accent-dark hover:underline cursor-pointer"
+                >
+                  {t('gd.more')}
+                </button>
+              </>
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400">{t('gd.noDesc')}</p>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-stretch gap-2">
-          {playButton}
-          {addToBuildButton}
+        {/* Кнопки сеткой 2×2 одинаковой ширины, прилипают к низу панели при прокрутке.
+            Buttons in an even 2×2 grid, stuck to the bottom of the panel while it scrolls. */}
+        <div
+          className="sticky bottom-0 -mx-5 -mb-5 px-5 pt-3 pb-5 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-2"
+          data-testid="panel-actions"
+        >
+          {playButtonEl(false)}
+          {addToBuildButtonEl(false)}
           <button
             type="button"
-            onClick={() => openGameDetail(selectedGame.id)}
-            title={t('gd.openHint')}
-            className="basis-full h-9 px-3 rounded-lg text-sm font-semibold text-accent hover:bg-accent-soft dark:hover:bg-accent-soft-dark inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
+            onClick={() => openEditorForOne(selectedGame.id)}
+            title={t('gd.editHint')}
+            data-testid="panel-edit"
+            className={`${secondaryBtn} text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800`}
           >
-            <Maximize2 className="w-4 h-4" />
-            <span>{t('gd.open')}</span>
+            <Pencil className="w-4 h-4 shrink-0" />
+            <span className="truncate">{t('gd.edit')}</span>
           </button>
-          {romDelete && (
+          {romDelete ? (
             <button
               type="button"
               onClick={() => openDeleteRoms([selectedGame.id])}
               title={t('del.buttonHint')}
               data-testid="panel-delete"
-              className="basis-full h-9 px-3 rounded-lg text-sm font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
+              className={`${secondaryBtn} text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40`}
             >
-              <Trash2 className="w-4 h-4" />
-              <span>{t('del.button')}</span>
+              <Trash2 className="w-4 h-4 shrink-0" />
+              <span className="truncate">{t('del.button')}</span>
             </button>
+          ) : (
+            <span />
           )}
+          <button
+            type="button"
+            onClick={() => openGameDetail(selectedGame.id)}
+            title={t('gd.openHint')}
+            className="col-span-2 h-9 px-3 rounded-lg text-sm font-semibold text-accent hover:bg-accent-soft dark:hover:bg-accent-soft-dark inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
+          >
+            <Maximize2 className="w-4 h-4" />
+            <span>{t('gd.open')}</span>
+          </button>
         </div>
       </>
     );
@@ -3424,7 +3599,58 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           {/* TAB 1: БИБЛИОТЕКА (Чистое отображение ромов + Открыть/Сохранить БД + «+» в сборку) */}
           {/* ============================================================ */}
           {previewTab === 'library' && gameDetailOpen && gameView?.detail}
-          {previewTab === 'library' && !(gameDetailOpen && gameView) && (
+          {previewTab === 'library' && !(gameDetailOpen && gameView) && groupPageData && (
+            <div className="space-y-3.5" data-testid="group-page">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={closeGroupPage}
+                  data-testid="group-page-back"
+                  className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer transition shadow-2xs"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>{t('gp.back')}</span>
+                  <kbd className="ml-1 text-[10px] font-mono text-slate-400 border border-slate-300 dark:border-slate-700 rounded px-1">Esc</kbd>
+                </button>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2 min-w-0">
+                    {groupPageData.kind === 'series' ? (
+                      <LibraryBig className="w-5 h-5 text-accent shrink-0" />
+                    ) : (
+                      <Layers className="w-5 h-5 text-accent shrink-0" />
+                    )}
+                    <span className="text-sm font-medium text-slate-500 dark:text-slate-400 shrink-0">
+                      {t(groupPageData.kind === 'series' ? 'gp.series' : 'gp.collection')}:
+                    </span>
+                    <span className="truncate">{groupPageData.title}</span>
+                  </h2>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                    {tf('gp.count', { count: groupPageData.members.length, consoles: groupPageData.consoles })}
+                  </div>
+                </div>
+              </div>
+              <VirtualizedLibraryViews
+                onEditGame={openEditorForOne}
+                games={groupPageData.members}
+                viewMode="concept_a_sidebar"
+                scrollContainerRef={mainScrollRef}
+                selectedGameId={selectedGame?.id || ''}
+                groupBadgesOf={groupBadgesOf}
+                onOpenGroup={openGroupModal}
+                onAddToGroup={onCardAddToGroup}
+                mediaPrefs={libraryMediaPrefs}
+                checkedGameIds={checkedGameIds}
+                onSelectGame={handleSelectGame}
+                onOpenGame={openGameDetail}
+                onToggleCheck={toggleCheckGame}
+                onAddToBuild={(game) => {
+                  setAddToBuildGame(game);
+                  setNewBuildNameInput('');
+                }}
+              />
+            </div>
+          )}
+          {previewTab === 'library' && !(gameDetailOpen && gameView) && !groupPageData && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-slate-200 dark:border-slate-800">
                 <div>
@@ -4981,6 +5207,14 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             setGroupModal(null);
             setManualGroupsTab('groups');
           }}
+          onExpand={
+            previewTab === 'library'
+              ? () => {
+                  expandGroup(groupModal.id, groupModal.kind);
+                  setGroupModal(null);
+                }
+              : undefined
+          }
         />
       )}
 
