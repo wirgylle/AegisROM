@@ -375,6 +375,21 @@ import {
   type SdRepairFirmwareId,
   type SdRepairPlan,
 } from './utils/sdLayout';
+import { findBlockingTask, taskLabelKey, type RunningTask, type TaskKind } from './utils/taskConflicts';
+
+// Вид задачи для операций из Studio через runWithSessionRoms (taskConflicts.ts).
+// Task kind of Studio operations run through runWithSessionRoms (taskConflicts.ts).
+const SESSION_OP_KIND: Record<string, TaskKind> = {
+  handleRun1G1R: 'organize',
+  handleGroupMultiDiscFolders: 'organize',
+  handleOnlineRenameRoms: 'rename',
+  handleScanPhantomFolders: 'checkRoms',
+  handleMassDeleteRoms: 'organize',
+  handleMassMoveRoms: 'organize',
+  handleEditorWriteGamelist: 'organize',
+  handleEditorScrapeMedia: 'scrape',
+  handleMassSplitRoms: 'organize',
+};
 
 interface ConsoleMeta {
   code: string;
@@ -2179,6 +2194,30 @@ export function App() {
     isCheckingRoms ||
     isProcessingBuffer;
 
+  // Какие задачи идут сейчас и можно ли запустить новую (src/utils/taskConflicts.ts). Конфликт —
+  // сообщение «Занято: идёт X» в строке состояния и журнале, а не молчаливый выход.
+  // Which tasks are running and whether a new one may start (src/utils/taskConflicts.ts). A conflict
+  // shows "Busy: X is running" in the status line and the log instead of silently returning.
+  const runningTasks: Record<RunningTask, boolean> = {
+    scan: isScanning,
+    organize: isOrganizing,
+    rename: isRenamingNumbered,
+    applyXml: isApplyingXml,
+    scrape: isScraping,
+    cleanMedia: isCleaningMedia,
+    checkRoms: isCheckingRoms,
+    sdRepair: isRepairingSd,
+    buffer: isProcessingBuffer,
+  };
+  const reportBusy = (kind: TaskKind): boolean => {
+    const blocker = findBlockingTask(kind, runningTasks);
+    if (!blocker) return false;
+    const msg = tf('task.busy', { task: t(taskLabelKey(blocker)) });
+    setCurrentActionText(msg);
+    addLog(msg);
+    return true;
+  };
+
   const handleEmergencyStop = () => {
     stopRequestedRef.current = true;
     // Immediately unlock all UI state flags so buttons never stay disabled after clicking STOP!
@@ -3710,7 +3749,7 @@ export function App() {
 
   // Выбор главного пути к Библиотеке (где хранятся xml, db, roms, images, videos)
   const handleSelectLibraryPath = async () => {
-    if (isAnyProcessRunning) return;
+    if (reportBusy('libraryPick')) return;
 
     const win = window as any;
     if (typeof win.showDirectoryPicker === 'function') {
@@ -4044,7 +4083,7 @@ export function App() {
   };
 
   const handleSelectAndScanFolder = async (mode: 'append' | 'replace' = 'replace') => {
-    if (isAnyProcessRunning) return;
+    if (reportBusy('scan')) return;
     scanModeRef.current = mode;
     setLastScanMode(mode);
 
@@ -4708,7 +4747,7 @@ export function App() {
   };
 
   const handleRenameNumberedRoms = async () => {
-    if (roms.length === 0 || isAnyProcessRunning) return;
+    if (roms.length === 0 || reportBusy('rename')) return;
 
     stopRequestedRef.current = false;
     setIsRenamingNumbered(true);
@@ -5277,7 +5316,7 @@ export function App() {
 
   const handleRepairR36SSDCard = async (firmwareOverride?: string) => {
     const fw = (firmwareOverride || sdFirmwareId) as SdRepairFirmwareId;
-    if (isRepairingSd || isScanning || isOrganizing) return;
+    if (reportBusy('sdRepair')) return;
     const profile = getSdFirmwareProfile(fw);
     const activeSdHandle = sdTargetDirHandle || rootDirHandle;
     setSdRepairLoading(true);
@@ -5844,7 +5883,7 @@ export function App() {
   };
 
   const handleApplySortRulesInFolder = async (renameUsingConstructor = true) => {
-    if (isAnyProcessRunning) return;
+    if (reportBusy('organize')) return;
 
     let activeTargetHandle = sortTargetDirHandle || rootDirHandle || libraryDirHandle;
     const win = window as any;
@@ -6144,7 +6183,7 @@ export function App() {
 
   // 1-click button: move/group all multi-disc games into their own dedicated subfolder + .m3u
   const handleGroupMultiDiscFolders = async () => {
-    if (isAnyProcessRunning) return;
+    if (reportBusy('organize')) return;
     const currentRoms = romsRef.current;
     const multiItems = currentRoms.filter(
       (r) => r.status === 'verified' && r.isMultiDisc && Array.isArray(r.discs) && r.discs.length > 1
@@ -6592,7 +6631,7 @@ export function App() {
   // 1G1R: ТОЛЬКО ОТБОР ДУБЛЕЙ (без сортировки, переименования и скрапинга)
   // =========================================================================
   const handleRun1G1R = async (onlyIds?: string[]) => {
-    if (isAnyProcessRunning) return;
+    if (reportBusy('organize')) return;
     const activeRoms = romsRef.current;
     // Область: дубли считаем по всей библиотеке, а переносим только выбранные.
     // Scope: duplicates are found across the whole library, only the chosen ones are moved.
@@ -6770,7 +6809,7 @@ export function App() {
   // Перенос выбранных хаков в hackroms/ рядом с ромом (в папке консоли).
   // Moves the chosen hacks into hackroms/ next to the ROM (inside the console folder).
   const handleMoveHacksToHackroms = async (ids: string[]) => {
-    if (isAnyProcessRunning || ids.length === 0) return;
+    if (reportBusy('organize') || ids.length === 0) return;
     const idSet = new Set(ids);
     setIsOrganizing(true);
     setProgressPct(0);
@@ -6917,7 +6956,7 @@ export function App() {
   };
 
   const handleSelectBufferFolder = async () => {
-    if (isAnyProcessRunning) return;
+    if (reportBusy('bufferPick')) return;
     const win = window as any;
 
     const processDiscoveredBuffer = async (
@@ -7188,7 +7227,7 @@ export function App() {
     /** Хаки и переводы — в <консоль>/hackroms/. / Hacks and translations into <console>/hackroms/. */
     hacksToHackroms?: boolean;
   }): Promise<{ moved: number; dups: number; media: number; resumed: number } | void> => {
-    if (isAnyProcessRunning && !override) return;
+    if (!override && reportBusy('buffer')) return;
     const sourceList =
       override?.sourceList ??
       (bufferScannedRoms.length > 0 ? bufferScannedRoms : romsRef.current);
@@ -8407,7 +8446,7 @@ export function App() {
   };
 
   const handleCleanOrphanedMedia = async () => {
-    if (isScanning || isOrganizing || isScraping || isCleaningMedia) return;
+    if (reportBusy('cleanMedia')) return;
 
     if (!rootDirHandle) {
       addLog(t('app.orphan.needDirLog'));
@@ -8851,7 +8890,7 @@ export function App() {
     }
   };
   const runWithSessionRoms = async (name: string, ...args: any[]) => {
-    if (isAnyProcessRunning) return;
+    if (reportBusy(SESSION_OP_KIND[name] || 'organize')) return;
     const hadRoms = romsRef.current.some((r) => r.status === 'verified');
     if (!hadRoms) {
       const ok = await ensureSessionRoms();
@@ -8866,7 +8905,7 @@ export function App() {
   // Scraper from Tools. After a restart the library comes from the database and the session has no
   // ROMs: they are taken from database records without a full scan (ensureSessionRoms). onlyIds narrows the scope.
   const handleScrapeLibraryMedia = async (onlyIds?: string[], opts: ScrapeOptions | null = null) => {
-    if (isAnyProcessRunning) return;
+    if (reportBusy('scrape')) return;
     const hasScanned = romsRef.current.some((r) => r.status === 'verified');
     const plan = planScrapeStart(hasScanned, true);
     if (plan !== 'scrape') {
@@ -8893,7 +8932,7 @@ export function App() {
   // BIOS present. With no session ROMs, database records are used without a scan; records not found on
   // disk go into the report as a "missing file" error.
   const handleCheckRoms = async (onlyIds?: string[], deepChd = false) => {
-    if (isAnyProcessRunning) return;
+    if (reportBusy('checkRoms')) return;
     const ids = onlyIds ? new Set(onlyIds) : null;
     let roms: ScannedRomFile[] = romsRef.current.filter((r) => r.status === 'verified');
     const missingTargets: RomCheckTarget[] = [];
@@ -10024,7 +10063,7 @@ export function App() {
 
   const handleOnlineRenameRoms = async (onlyIds?: string[]) => {
     const activeList = romsRef.current;
-    if (activeList.length === 0 || isAnyProcessRunning) return;
+    if (activeList.length === 0 || reportBusy('rename')) return;
     const scopeIds = onlyIds ? expandScopeIds(activeList, onlyIds) : null;
 
     stopRequestedRef.current = false;
@@ -10358,7 +10397,7 @@ export function App() {
   };
 
   const handleMassDeleteRoms = async (targetIds: string[]) => {
-    if (targetIds.length === 0 || isAnyProcessRunning) return;
+    if (targetIds.length === 0 || reportBusy('organize')) return;
     stopRequestedRef.current = false;
     setIsOrganizing(true);
     setProgressPct(5);
@@ -10410,7 +10449,7 @@ export function App() {
   };
 
   const handleMassMoveRoms = async (targetIds: string[]) => {
-    if (targetIds.length === 0 || isAnyProcessRunning) return;
+    if (targetIds.length === 0 || reportBusy('organize')) return;
     const win = window as any;
     let destRoot = combineTargetDirHandle;
     if (!destRoot && typeof win.showDirectoryPicker === 'function') {
@@ -10515,7 +10554,7 @@ export function App() {
   };
 
   const handleRomRenameFile = async (row: UnifiedGameRow, rawStem: string): Promise<RomRowActionResult> => {
-    if (isAnyProcessRunning) return { ok: false, code: 'busy' };
+    if (reportBusy('organize')) return { ok: false, code: 'busy' };
     const newStem = sanitizeFileStem(rawStem);
     if (!newStem) return { ok: false, code: 'renameEmpty' };
     const found = await resolveRomForRow(row);
@@ -10572,7 +10611,7 @@ export function App() {
   // Перенос в выбранную папку: ром, дорожки, медиа, сохранения и готовые копии.
   // Move into a chosen folder: the ROM, its tracks, media, saves and prepared copies.
   const handleRomMove = async (row: UnifiedGameRow): Promise<RomRowActionResult> => {
-    if (isAnyProcessRunning) return { ok: false, code: 'busy' };
+    if (reportBusy('organize')) return { ok: false, code: 'busy' };
     const win = window as any;
     if (typeof win.showDirectoryPicker !== 'function') return { ok: false, code: 'noPicker' };
     let dest: any;
@@ -10634,7 +10673,7 @@ export function App() {
   // Удаление с диска: в своём окне — в корзину, иначе через папку. Затем ром уходит из базы.
   // Delete from disk: to the Recycle Bin in the own window, otherwise through the folder. Then the ROM leaves the database.
   const handleRomDelete = async (row: UnifiedGameRow): Promise<RomRowActionResult> => {
-    if (isAnyProcessRunning) return { ok: false, code: 'busy' };
+    if (reportBusy('organize')) return { ok: false, code: 'busy' };
     const found = await resolveRomForRow(row);
     if (!found) return { ok: false, code: 'noFile' };
     const r = found.rom;
@@ -10748,7 +10787,7 @@ export function App() {
   // Копия рома в формате устройства: chdman (CD → .chd) или встроенная правка картриджа.
   // A device-format copy of the ROM: chdman (CD → .chd) or the built-in cartridge fix.
   const handleRomCreateCopy = async (row: UnifiedGameRow, targetExt: string): Promise<RomActionResult> => {
-    if (isAnyProcessRunning) return { ok: false, code: 'busy' };
+    if (reportBusy('organize')) return { ok: false, code: 'busy' };
     const ext = targetExt.toLowerCase();
     if (ext === '.chd') {
       if (!isNativeDesktopHost) return { ok: false, code: 'copyNeedsApp' };
@@ -11133,7 +11172,7 @@ export function App() {
   const handleMassSplitRoms = async (
     splitMode: 'by_console' | 'alphabetical' | 'disc_vs_cartridge' | 'multidisc_subfolders'
   ) => {
-    if (isAnyProcessRunning) return;
+    if (reportBusy('organize')) return;
     if (splitMode === 'multidisc_subfolders') {
       await handleGroupMultiDiscFolders();
       return;
