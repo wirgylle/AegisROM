@@ -11836,7 +11836,7 @@ export function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'AegisROM_Hierarchy_R36S.bat';
+    a.download = 'AegisROM_Hierarchy.bat';
     document.body.appendChild(a);
     a.click();
     a.remove();

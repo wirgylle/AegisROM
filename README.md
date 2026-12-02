@@ -24,7 +24,7 @@ Tidies up your collection, removes duplicates, downloads box art and builds a re
 
 ## What is it
 
-AegisROM is for anyone who owns a retro console or handheld (**R36S, Anbernic, Miyoo, Retroid, TrimUI, Steam Deck**) and has a ROM folder that is hard to make sense of.
+AegisROM is for anyone with a retro game collection that is hard to make sense of: ROMs for emulators on a PC, a handheld (**Anbernic, Miyoo, Retroid, TrimUI, R36S and others**), a Steam Deck or a frontend like ES-DE. It is not tied to one device: pick your console or firmware and the app lays the files out for it.
 
 The app scans your collection and identifies games by checksums and disc serial numbers, checking them against online databases or a prepared XML file (`gamelist.xml`). It then keeps one best version of each game, renames files, downloads box art and video previews, and finally builds an SD card of the size and folder layout you need.
 
@@ -204,7 +204,7 @@ AegisROM does not download or distribute games. Use copies of games you own.
 **Does the app delete files?**
 By default, duplicates found by 1G1R are moved to the `_Duplicates_1G1R` quarantine folder, not deleted. Permanent deletion is enabled by a separate checkbox.
 
-**My R36S card has files named `000001.chd`, `000002.chd`… Is that supported?**
+**My card has files named `000001.chd`, `000002.chd`… (as on stock cards of some handhelds, e.g. R36S). Is that supported?**
 Yes. Renaming by `gamelist.xml` and headers parses these numbered files and gives them proper names back.
 
 **Where do I get DAT files for hash matching?**
@@ -249,7 +249,7 @@ AegisROM does not host media or game databases itself. It uses these open projec
 | **0.7.1** (released) | Full game view on double click with all information about the game and every action on the ROM (edit, rename and move the file, device copies, media); a lighter right panel. Tools as picture cards in groups. Achievements (RetroAchievements + Hasheous) and soundtrack player in the game view; PDF manuals and maps in the media gallery. "Single folder" storage mode. "Update from library" for a build already written to the card. The scan skips BIOS folders and files. Studio filter removed. Hacks & patches moved to Combine; full buffer list with a keep / replace / keep both choice. The setup wizard no longer hangs at 90 % and carries media, BIOS, themes and emulators. The Windows installer in 9 languages, the own window follows the system language. |
 | **0.7.x** | Moving an existing library into the single folder (plan before applying). Achievements check for the whole library with a badge and filter. Cheats in the game view. Checking achievements, the single folder and build update on real devices. |
 | **0.6.4** (released) | Themes & tools: a kit of themes and apps for your firmware, copied to the card with one button `beta`. SD card repair creates the system folders of 12 firmwares, with a plan shown before applying. Collection and series badges across the library. All Skraper media folders, background "Tidy media", a media gallery and filter. Games launch without asking for the file path. One "Install" button for PortMaster, ROM check can fix, delete and show in folder. Sharp own window on high-DPI screens. |
-| **0.6.2** (released) | WebDAV upload and save sync over Wi-Fi. The app's own window by default on Windows (Edge as the fallback). ROM check and CHD for R36S, "Find media in folders" and "Tidy media" for Skraper folders, image versions with a default pick. Compressed xdelta patches and patches for ROMs over 16 MB. Builds take media from the same sources as the Library. PortMaster catalog fixed. |
+| **0.6.2** (released) | WebDAV upload and save sync over Wi-Fi. The app's own window by default on Windows (Edge as the fallback). ROM check and CHD for handhelds (PCSX ReARMed), "Find media in folders" and "Tidy media" for Skraper folders, image versions with a default pick. Compressed xdelta patches and patches for ROMs over 16 MB. Builds take media from the same sources as the Library. PortMaster catalog fixed. |
 | **0.6.0** (released) | Saves next to the ROM with history, saves follow renames and go with builds. Upload over Wi-Fi (SFTP / SMB). macOS version `beta`. Your own collections and series with suggestions, game data in CSV / XML. Scraper source choice (Libretro, ScreenScraper, Skraper / ES-DE folder), settings window and system theme, faster build export with media and `gamelist.xml`. |
 | **0.5.6** (released) | Hacks and patches module with an IPS/UPS/BPS/xdelta patcher, BIOS section with MD5 check, playing games in the app window, first-run setup wizard and tour, library collections and series, Editor view, settings stored on disk. |
 | **later** | Checking macOS and Wi-Fi upload on real devices. PortMaster on Windows through a Linux environment (WSL). Linux version. |
