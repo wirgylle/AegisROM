@@ -375,6 +375,13 @@ interface FigmaConceptStudioProps {
   sessionSource?: { dbId: string; ids: Set<string> } | null;
   /** Сообщает App, какая база открыта. / Tells App which database is open. */
   onActiveDbChange?: (id: string, rows: UnifiedGameRow[], builtin: boolean) => void;
+  /**
+   * Библиотека из файла в папке пользователя (ядро: src/core/libraryFile.ts). Новый nonce —
+   * заменить ею базу папки (db_scanned_live) и открыть её.
+   * The library from the file in the user's folder. A new nonce replaces the folder database
+   * (db_scanned_live) with it and opens it.
+   */
+  folderDatabase?: { payload: any; pathHint: string; folderName: string; nonce: number } | null;
   isAnyProcessRunning?: boolean;
   progressPct?: number;
   currentActionText?: string;
@@ -800,6 +807,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   scannedRows = [],
   sessionSource = null,
   onActiveDbChange,
+  folderDatabase = null,
   isAnyProcessRunning = false,
   progressPct = 0,
   currentActionText = '',
@@ -1215,6 +1223,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     let alive = true;
     loadMultiDbsFromIndexedDB().then((idbDbs) => {
       if (!alive || !idbDbs || idbDbs.length === 0) return;
+      // Библиотека уже пришла из файла папки: кеш её не перекрывает. / The folder file already gave the library.
+      if (lastFolderDbNonceRef.current > 0) return;
       const sanitized = sanitizeDatabasesForStorage(idbDbs as NamedDatabaseEntry[]);
       setSavedDatabases((prev) => {
         const prevMax = prev.reduce((m, d) => Math.max(m, d.rows?.length || 0), 0);
@@ -1601,13 +1611,11 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     );
   };
 
-  // Open an existing Database file (.json) directly without scanning folders!
-  const handleOpenDatabaseFromFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
+  // Строки базы из содержимого файла (выгрузка «Сохранить базу», файл библиотеки в папке, старые records).
+  // Ручные правки и группы из файла применяются сразу.
+  // Database rows from a file payload ("Save database" export, the folder library file, old records).
+  // Manual edits and groups from the file are applied right away.
+  const rowsFromDatabasePayload = (parsed: any): UnifiedGameRow[] => {
       let loadedRows: UnifiedGameRow[] = [];
 
       if (parsed && !Array.isArray(parsed) && parsed.manualEdits) {
@@ -1644,6 +1652,51 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           videoUrl: rec.videoUrl || rec.scrapedVideoUrl,
         }));
       }
+      return loadedRows;
+  };
+
+  // Библиотека из файла в папке: заменяет базу папки и открывается. / The folder library file replaces the folder database.
+  const lastFolderDbNonceRef = useRef(0);
+  useEffect(() => {
+    const fd = folderDatabase;
+    if (!fd || fd.nonce === lastFolderDbNonceRef.current) return;
+    lastFolderDbNonceRef.current = fd.nonce;
+    const loadedRows = rowsFromDatabasePayload(fd.payload);
+    if (loadedRows.length === 0) return;
+    const rows = collapseMultiDiscUnifiedRows(loadedRows).map((r) => ({
+      ...r,
+      boxArtUrl: isDeadOrLocalBlobUrl(r.boxArtUrl) ? undefined : r.boxArtUrl,
+      videoUrl: isDeadOrLocalBlobUrl(r.videoUrl) ? undefined : r.videoUrl,
+      media: stripBlobMedia(r.media),
+    }));
+    const id = 'db_scanned_live';
+    const entry: NamedDatabaseEntry = {
+      id,
+      name: tf('lib.scannedDbTitle', { folder: fd.folderName || t('app.defaultFolderLabel') }),
+      pathHint: fd.pathHint,
+      updatedAt: new Date().toLocaleTimeString(locale, { hour12: false }),
+      rows,
+    };
+    hydratedDbIdsRef.current.delete(id);
+    setSavedDatabases((prev) => {
+      const next = [entry, ...prev.filter((d) => d.id !== id)];
+      persistDatabasesSafely(next);
+      return next;
+    });
+    setActiveDbId(id);
+    setActiveSidebarFilterKey('ALL');
+    if (rows[0]) setSelectedGameId(rows[0].id);
+    void hydrateDbRowsMedia(id, rows, fd.pathHint);
+  }, [folderDatabase]);
+
+  // Open an existing Database file (.json) directly without scanning folders!
+  const handleOpenDatabaseFromFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const loadedRows = rowsFromDatabasePayload(parsed);
 
       if (loadedRows.length > 0) {
         const collapsedLoaded = collapseMultiDiscUnifiedRows(loadedRows);

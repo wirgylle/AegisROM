@@ -16,7 +16,7 @@ import {
   setActiveStorageLayout,
   themeCacheFileName,
   writeThemeCache,
-} from './storageLayout.ts';
+} from './storage.ts';
 
 // Папка в памяти с API как у FileSystemDirectoryHandle. / In-memory directory handle.
 class MemFile {

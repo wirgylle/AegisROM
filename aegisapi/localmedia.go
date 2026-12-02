@@ -634,6 +634,45 @@ func (idx *LocalMediaIndex) bestScope(keys []string, romScope []string) (string,
 	return best, found
 }
 
+// LayoutMediaDirForRomDir — зеркало папки рома в media/ единой папки (ядро путей, как
+// mediaHomeFor во фронте, src/core/storage.ts). Ищет вверх папку roms/, у родителя которой есть
+// метка aegisrom-layout.json или папка media/, и возвращает <корень>/media/<путь от roms/>.
+// "" — ром не в единой папке.
+// LayoutMediaDirForRomDir mirrors a ROM folder into the single-folder media/ (the path core, like
+// mediaHomeFor in src/core/storage.ts). "" when the ROM is not inside a single folder.
+func LayoutMediaDirForRomDir(romDir string) string {
+	dir := filepath.Clean(strings.TrimSpace(romDir))
+	if dir == "" || dir == "." {
+		return ""
+	}
+	rel := []string{}
+	for cur := dir; ; {
+		if strings.EqualFold(filepath.Base(cur), "roms") {
+			root := filepath.Dir(cur)
+			media := filepath.Join(root, "media")
+			_, markerErr := os.Stat(filepath.Join(root, "aegisrom-layout.json"))
+			if st, err := os.Stat(media); err == nil && st.IsDir() || markerErr == nil {
+				parts := append([]string{media}, reverseStrings(rel)...)
+				return filepath.Join(parts...)
+			}
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return ""
+		}
+		rel = append(rel, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func reverseStrings(in []string) []string {
+	out := make([]string, len(in))
+	for i, v := range in {
+		out[len(in)-1-i] = v
+	}
+	return out
+}
+
 // siblingMediaRoot: у папки roms/ единой папки медиа лежит рядом, в media/ (зеркало дерева roms/).
 // siblingMediaRoot: for the single-folder roms/, media sits next to it in media/ (mirrors roms/).
 func siblingMediaRoot(libraryPath string) string {

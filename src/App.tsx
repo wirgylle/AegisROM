@@ -22,17 +22,24 @@ import {
 import { mergeSessionRowIntoDbRow } from './utils/sessionRowMerge';
 import {
   AEGIS_ROOT_HANDLE_KEY,
+  type ActiveStorageLayout,
   getActiveStorageLayout,
+  isInsideActiveLayout,
   isLayoutServiceDirName,
   layoutDir,
   libraryDbDirFor,
   mediaHomeFor,
+  mediaSearchDirsFor,
+  mediaWriteDirFor,
   openStorageLayout,
   pickerStartIn,
+  resolvePickedFolder,
+  romsRootFor,
   scanRootFor,
   setActiveStorageLayout,
   subscribeStorageLayout,
-} from './utils/storageLayout';
+} from './core/storage';
+import { buildLibraryFile, readLibraryFile, tidyLayoutRoot, writeLibraryFile } from './core/libraryFile';
 import {
   applyRelayout,
   catalogSegments,
@@ -2300,6 +2307,10 @@ export function App() {
       setLibraryDirHandle(rec.handle);
       setRootDirHandle((prev: any) => prev || rec.handle);
       setSelectedFolderName((prev) => prev || rec.folderName);
+      // «Отдельные папки»: библиотека из aegisrom_db.json папки библиотеки. В единой папке её
+      // загрузит включение раскладки (base/). / Separate folders: the library comes from the library
+      // folder's file. In single-folder mode the layout switch-on loads it from base/.
+      if (loadAppSettings().storageMode !== 'unified') void loadLibraryFromFolder(rec.handle);
     } else if (rec.key === 'scan_root') {
       setRootDirHandle(rec.handle);
       setSelectedFolderName(rec.folderName);
@@ -2377,8 +2388,12 @@ export function App() {
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const { grantedNames } = await restoreSavedFolderPermissions(false);
+      const { grantedNames, stillPrompt } = await restoreSavedFolderPermissions(false);
       if (!mounted) return;
+      // Доступа к папке библиотеки ещё нет: на экране копия из кеша, файл папки загрузится после доступа.
+      // No access to the library folder yet: the screen shows the cache copy; the folder file loads once access is given.
+      const waitLib = stillPrompt.find((h) => h.key === AEGIS_ROOT_HANDLE_KEY || h.key === 'library_root');
+      if (waitLib) addLog(tf('core.lib.cacheLog', { name: waitLib.folderName }));
       const legacy = await listLegacyBrowserFolderNames();
       if (mounted && legacy.length > 0) addLog(tf('app.perm.legacyBrowserFolders', { names: legacy.join(', ') }));
       if (grantedNames.length > 0) {
@@ -2409,18 +2424,40 @@ export function App() {
         void (async () => {
           // Ромы, библиотека, сортировка и комбайн смотрят в roms/. При восстановлении — только если пусто.
           // ROMs, library, sorting and combine point at roms/. On restore only where nothing is saved.
+          // При восстановлении оставляем только папки внутри этой единой папки: сохранённые
+          // ссылки на старое место (прошлая база, источник мастера) заменяются на roms/.
+          // On restore only folders inside this single folder are kept: saved links to an old
+          // location (the previous library, the wizard source) are replaced with roms/.
           const keys = ['library_root', 'scan_root', 'sort_target', 'combine_target'];
+          let keptInside = 0;
           for (const key of keys) {
-            if (restoring && (await loadDirectoryHandleRecord(key))) continue;
+            if (restoring) {
+              const rec = await loadDirectoryHandleRecord(key);
+              if (rec?.handle && (await isInsideActiveLayout(rec.handle))) {
+                keptInside++;
+                continue;
+              }
+              if (rec?.handle) addLog(tf('core.layout.relinkLog', { key, from: rec.folderName, to: `${rootName}/roms` }));
+            }
             await saveDirectoryHandle(key, roms, roms.name);
             applyGrantedHandle({ key, folderName: roms.name, handle: roms, updatedAt: new Date().toISOString() });
           }
           setPendingRestoreHandles((prev) => prev.filter((h) => !keys.includes(h.key)));
-          if (!restoring) {
+          if (!restoring || keptInside < keys.length) {
             setLibraryDirHandle(roms);
             setRootDirHandle(roms);
             setSelectedFolderName(roms.name);
           }
+          // Следы старых ошибок в корне (лишний aegisrom_db.json, пустые images/videos/marquees).
+          // Traces of old bugs in the root (a stray aegisrom_db.json, empty images/videos/marquees).
+          try {
+            const tidy = await tidyLayoutRoot(layout);
+            if (tidy.movedDb) addLog(tf('core.layout.movedDbLog', { name: rootName, file: tidy.movedDb }));
+            if (tidy.removedDirs.length) addLog(tf('core.layout.removedDirsLog', { list: tidy.removedDirs.join(', ') }));
+            if (tidy.keptDirs.length) addLog(tf('core.layout.keptDirsLog', { list: tidy.keptDirs.join(', ') }));
+          } catch {}
+          // Библиотека — из base/aegisrom_db.json этой папки. / The library comes from this folder's base/aegisrom_db.json.
+          await loadLibraryFromFolder(roms);
           // BIOS: папка bios/, если своя ещё не выбрана. / BIOS: bios/ unless one is already chosen.
           if (layout.dirs.bios && !(await loadDirectoryHandleRecord(BIOS_HANDLE_KEY))) {
             await saveDirectoryHandle(BIOS_HANDLE_KEY, layout.dirs.bios, layout.dirs.bios.name);
@@ -2494,7 +2531,7 @@ export function App() {
       )
     );
     if (row.parentHandle && !multi) return { dir: row.parentHandle, stems };
-    const base = libraryDirHandle || rootDirHandle;
+    const base = romsRootFor(libraryDirHandle || rootDirHandle);
     if (!base || parts.length < 2) return null;
     const dirParts = parts.slice(0, multi ? -2 : -1);
     const walk = async (segs: string[]) => {
@@ -2514,6 +2551,14 @@ export function App() {
     return null;
   };
 
+  // Папка медиа рома (ядро путей): media/<путь от roms/> единой папки или папка рома.
+  // A ROM's media folder (path core): the single-folder media/<path under roms/> or the ROM folder.
+  const resolveRowMediaHome = async (row: UnifiedGameRow): Promise<{ dir: any; stems: string[] } | null> => {
+    const loc = await resolveRowMediaDir(row);
+    if (!loc) return null;
+    return { dir: await mediaHomeFor(loc.dir), stems: loc.stems };
+  };
+
   // «Медиа игры» в карточке: все файлы рома в images/, marquees/, videos/, manuals/ и media/<вид>/.
   // Ссылки blob: прошлой игры отзываются при выборе следующей.
   // "Game media" in the card: every file of the ROM in the layout folders and media/<kind>/.
@@ -2525,7 +2570,20 @@ export function App() {
     const loc = await resolveRowMediaDir(row).catch(() => null);
     if (!loc) return null;
     const stems = Array.from(new Set([...loc.stems, row.title].filter(Boolean)));
-    const found = await listGameMediaInDir<File>(loc.dir, stems);
+    // Ядро путей: медиа в media/<путь от roms/> единой папки и (старое) рядом с ромом.
+    // Раньше искалось только рядом с ромом, поэтому «Медиа игры» было пустым при видимой обложке.
+    // Path core: media in the single-folder media/<path under roms/> and (old) next to the ROM.
+    // Only the ROM folder used to be searched, so "Game media" was empty while the cover showed.
+    const found: Awaited<ReturnType<typeof listGameMediaInDir<File>>> = [];
+    const seenMedia = new Set<string>();
+    for (const dir of await mediaSearchDirsFor(loc.dir)) {
+      for (const f of await listGameMediaInDir<File>(dir, stems)) {
+        const key = `${f.kind}::${f.name}`.toLowerCase();
+        if (seenMedia.has(key)) continue;
+        seenMedia.add(key);
+        found.push(f);
+      }
+    }
     // Большие файлы нативного окна — LazyFile, не Blob: тогда пусть ответит Go (/api/native/fs/game-media).
     // Large native-window files are LazyFile, not Blob: then Go answers instead.
     if (found.some((f) => !(f.file instanceof Blob))) return null;
@@ -2537,7 +2595,7 @@ export function App() {
   };
 
   const handleLoadMediaVersions = async (row: UnifiedGameRow): Promise<MediaVersionsView | null> => {
-    const loc = await resolveRowMediaDir(row);
+    const loc = await resolveRowMediaHome(row);
     if (!loc) return null;
     const mf = await loadMediaVersionsManifest(loc.dir);
     const stem = loc.stems.find((s) => mf.items[s]) || loc.stems[0];
@@ -2563,7 +2621,7 @@ export function App() {
     slot: VersionSlot,
     id: string | null
   ): Promise<string | null> => {
-    const loc = await resolveRowMediaDir(row);
+    const loc = await resolveRowMediaHome(row);
     if (!loc) {
       addLog(t('mv.noFolder'));
       return null;
@@ -2741,6 +2799,112 @@ export function App() {
     // for the first 80 rows used to run on every database open and scroll without a user action.
     // Online media now comes only from the scraper button.
     return afterNative;
+  };
+
+  // ---------------------------------------------------------------------------------------------
+  // Файл библиотеки в папке пользователя (ядро: core/libraryFile.ts + core/storage.ts).
+  // Папка файла = libraryDbDirFor(папка библиотеки): base/ единой папки или сама папка.
+  // Пока доступа к папке нет, показывается копия из кеша приложения. Как только доступ есть,
+  // библиотека читается из файла (он главный), а изменения базы папки (db_scanned_live) пишутся
+  // в него с задержкой. Пока файл папки не прочитан, в него ничего не пишется, чтобы старый кеш
+  // не затёр новую базу.
+  // The library file in the user's folder. Until folder access exists, the app cache copy shows.
+  // With access the library is read from the file (it wins), and changes to the folder database
+  // (db_scanned_live) are written back with a delay. Nothing is written before the folder file is
+  // read, so an old cache never overwrites a new library.
+  // ---------------------------------------------------------------------------------------------
+  const FOLDER_DB_ID = 'db_scanned_live';
+  const [folderDatabase, setFolderDatabase] = useState<{
+    payload: any;
+    pathHint: string;
+    folderName: string;
+    nonce: number;
+  } | null>(null);
+  /** Папка файла библиотеки, уже прочитанная в этом сеансе (в неё можно писать). / The library file folder read this session. */
+  const libraryFileDirRef = useRef<{ dir: any; label: string } | null>(null);
+  const libraryWriteTimerRef = useRef<number | null>(null);
+  const libraryLoadingRef = useRef<any>(null);
+
+  const writeLibraryFileNow = async (): Promise<boolean> => {
+    const target = libraryFileDirRef.current;
+    const active = activeDbRef.current;
+    if (!target || !active || active.builtin || active.id !== FOLDER_DB_ID) return false;
+    try {
+      await writeLibraryFile(
+        target.dir,
+        buildLibraryFile({
+          name: target.label,
+          libraryPath: target.label,
+          rows: active.rows,
+          manualEdits: exportManualEdits(),
+          manualGroups: exportManualGroups(),
+          state: dbStateRef.current,
+        })
+      );
+      return true;
+    } catch (e) {
+      addLog(tf('core.lib.writeFailLog', { dir: target.label, err: String((e as any)?.message || e) }));
+      return false;
+    }
+  };
+
+  function scheduleLibraryFileWrite() {
+    if (!libraryFileDirRef.current) return;
+    if (libraryWriteTimerRef.current) window.clearTimeout(libraryWriteTimerRef.current);
+    libraryWriteTimerRef.current = window.setTimeout(() => {
+      libraryWriteTimerRef.current = null;
+      void writeLibraryFileNow();
+    }, 4000);
+  }
+
+  /**
+   * Читает библиотеку из папки (libraryDir — папка библиотеки или roms/ единой папки) и делает
+   * её текущей. После этого изменения пишутся в этот файл.
+   * Reads the library from the folder and makes it current. Changes then go to this file.
+   */
+  const loadLibraryFromFolder = async (libraryDir: any): Promise<'loaded' | 'empty' | 'none'> => {
+    if (!libraryDir) return 'none';
+    const dir = libraryDbDirFor(libraryDir);
+    const layout = getActiveStorageLayout();
+    const label = layout ? `${layout.root.name}/base` : libraryDir.name;
+    const prev = libraryFileDirRef.current;
+    let same = false;
+    try {
+      same = Boolean(prev && (prev.dir === dir || (await prev.dir.isSameEntry?.(dir))));
+    } catch {}
+    if (same || libraryLoadingRef.current === dir) return 'none';
+    libraryLoadingRef.current = dir;
+    let file: Awaited<ReturnType<typeof readLibraryFile>> = null;
+    try {
+      file = await readLibraryFile(dir);
+    } finally {
+      libraryLoadingRef.current = null;
+    }
+    libraryFileDirRef.current = { dir, label };
+    if (file?.state && Array.isArray(file.state.records)) {
+      const nextState = { ...dbStateRef.current, ...file.state } as PersistentDbState;
+      dbStateRef.current = nextState;
+      setDbState(nextState);
+    }
+    if (file?.rows && file.rows.length > 0) {
+      setFolderDatabase({
+        payload: file.raw,
+        pathHint: `${label}/aegisrom_db.json`,
+        folderName: layout ? layout.root.name : libraryDir.name,
+        nonce: Date.now(),
+      });
+      // Ромы сеанса от прежней базы больше не годятся. / Session ROMs of the previous library no longer apply.
+      sessionSourceRef.current = null;
+      setSessionSource(null);
+      romsRef.current = [];
+      setRoms([]);
+      addLog(tf('core.lib.loadedLog', { dir: label, count: file.rows.length }));
+      return 'loaded';
+    }
+    addLog(tf('core.lib.noFileLog', { dir: label }));
+    // Файла с играми нет: текущая база папки запишется туда. / No file with games: the folder database is written there.
+    scheduleLibraryFileWrite();
+    return 'empty';
   };
 
   useEffect(() => {
@@ -3744,6 +3908,24 @@ export function App() {
   };
 
   // Выбор главного пути к Библиотеке (где хранятся xml, db, roms, images, videos)
+
+  /**
+   * Папка, выбранная пользователем, через ядро путей. Если это единая папка (есть метка),
+   * она включается (режим «Единая папка», корень сохраняется), а работать дальше надо в её roms/.
+   * A folder the user picked, through the path core. A single folder (with the marker) is switched
+   * on (single-folder mode, root saved), and work continues in its roms/.
+   */
+  const adoptPickedFolder = async (picked: any): Promise<any> => {
+    const { dir, layout } = await resolvePickedFolder(picked);
+    if (layout && getActiveStorageLayout()?.root !== layout.root) {
+      await saveDirectoryHandle(AEGIS_ROOT_HANDLE_KEY, layout.root, layout.root.name);
+      const mode = layout.marker?.catalogMode;
+      updateAppSettings({ storageMode: 'unified', ...(mode ? { catalogMode: mode as any } : {}) });
+      setActiveStorageLayout(layout);
+    }
+    return dir;
+  };
+
   const handleSelectLibraryPath = async () => {
     if (reportBusy('libraryPick')) return;
 
@@ -3751,8 +3933,9 @@ export function App() {
     if (typeof win.showDirectoryPicker === 'function') {
       try {
         const pickedHandle = await win.showDirectoryPicker({ mode: 'readwrite' });
-        // Корень единой папки → её roms/. / The single-folder root → its roms/.
-        const dirHandle = await scanRootFor(pickedHandle);
+        // Ядро путей: корень единой папки (или папка с её меткой) → её roms/, раскладка включается.
+        // Path core: a single-folder root (or a folder with its marker) → its roms/, the layout is switched on.
+        const dirHandle = await adoptPickedFolder(pickedHandle);
         if (dirHandle !== pickedHandle) addLog(tf('storage.redirectLog', { name: pickedHandle.name }));
         await saveDirectoryHandle('library_root', dirHandle, dirHandle.name);
         await saveDirectoryHandle('scan_root', dirHandle, dirHandle.name);
@@ -3765,49 +3948,22 @@ export function App() {
         }
         setSelectedFolderName(dirHandle.name);
         setMediaAccessVersion((v) => v + 1);
-
-        // Создаем стандартную структуру папок Библиотеки AegisROM v0.5 (roms, images, marquees, videos, xml)
-        // В единой папке структура уже есть (roms, media…). / The single folder already has its structure.
-        if (!getActiveStorageLayout()) {
-          try {
-            await dirHandle.getDirectoryHandle('roms', { create: true });
-            await dirHandle.getDirectoryHandle('images', { create: true });
-            await dirHandle.getDirectoryHandle('marquees', { create: true });
-            await dirHandle.getDirectoryHandle('videos', { create: true });
-          } catch {}
-        }
+        // Папки images/marquees/videos/roms здесь больше не создаются: медиа кладёт ядро путей
+        // туда, где ему место, и только когда есть что класть.
+        // images/marquees/videos/roms are no longer created here: the path core puts media where
+        // it belongs, and only when there is something to put.
 
         const newLibPath = tf('app.lib.pathBadge', { name: dirHandle.name });
         const nextDb: PersistentDbState = {
-          ...dbState,
+          ...dbStateRef.current,
           masterLibraryPath: dirHandle.name,
           sdCardMountPath: dirHandle.name,
           lastSyncedAt: new Date().toISOString(),
         };
-
-        try {
-          const dbFh = await libraryDbDirFor(dirHandle).getFileHandle('aegisrom_db.json');
-          const dbFile = await dbFh.getFile();
-          const parsed = JSON.parse(await dbFile.text());
-          if (parsed && Array.isArray(parsed.records) && parsed.records.length > 0) {
-            nextDb.records = parsed.records;
-            addLog(
-              tf('app.lib.loadedFromDirLog', {
-                dir: dirHandle.name,
-                count: parsed.records.length,
-              })
-            );
-          }
-        } catch {
-          try {
-            const dbFh = await libraryDbDirFor(dirHandle).getFileHandle('aegisrom_db.json', { create: true });
-            const w = await dbFh.createWritable();
-            await w.write(JSON.stringify(nextDb, null, 2));
-            await w.close();
-          } catch {}
-        }
-
         await handleUpdateDbState(nextDb);
+        // Библиотека из файла этой папки (base/ единой папки). / The library from this folder's file.
+        const fromFile = await loadLibraryFromFolder(dirHandle);
+        if (fromFile === 'loaded') addLog(tf('app.lib.loadedFromDirLog', { dir: dirHandle.name, count: activeDbRef.current?.rows.length || 0 }));
         addLog(tf('app.lib.pathSelectedLog', { path: newLibPath }));
 
         // База уже есть: выбор папки только выдаёт доступ (обложки, операции), без полного скана.
@@ -3816,7 +3972,9 @@ export function App() {
         // no full scan. Operations later take ROMs from the database. Scan only for a new library.
         const active = activeDbRef.current;
         const hasDb =
-          (nextDb.records?.length || 0) > 0 || Boolean(active && !active.builtin && active.rows.length > 0);
+          fromFile === 'loaded' ||
+          (nextDb.records?.length || 0) > 0 ||
+          Boolean(active && !active.builtin && active.rows.length > 0);
         if (hasDb) {
           const msg = tf('app.lib.accessOnlyLog', { name: dirHandle.name });
           setCurrentActionText(msg);
@@ -4004,10 +4162,9 @@ export function App() {
 
     if (activeHandle) {
       try {
-        const dbFh = await libraryDbDirFor(activeHandle).getFileHandle('aegisrom_db.json', { create: true });
-        const dbW = await dbFh.createWritable();
-        await dbW.write(jsonContent);
-        await dbW.close();
+        // Файл библиотеки пишет ядро (с играми), а не только состояние. / The core writes the library file (with games).
+        if (!libraryFileDirRef.current) libraryFileDirRef.current = { dir: libraryDbDirFor(activeHandle), label: activeHandle.name };
+        await writeLibraryFileNow();
 
         const xmlFh = await activeHandle.getFileHandle('gamelist.xml', { create: true });
         const xmlW = await xmlFh.createWritable();
@@ -4086,7 +4243,7 @@ export function App() {
     const win = window as any;
     if (typeof win.showDirectoryPicker === 'function') {
       try {
-        const dirHandle = await scanRootFor(await win.showDirectoryPicker({ mode: 'readwrite' }));
+        const dirHandle = await adoptPickedFolder(await win.showDirectoryPicker({ mode: 'readwrite' }));
         await saveDirectoryHandle('scan_root', dirHandle, dirHandle.name);
         setPendingRestoreHandles((prev) => prev.filter((h) => h.key !== 'scan_root'));
         if (mode === 'replace' || !rootDirHandle) {
@@ -5849,6 +6006,9 @@ export function App() {
     baseRootHandle: any,
     r: ScannedRomFile
   ): Promise<{ dirHandle: any; subPath: string }> => {
+    // Ядро путей: корень единой папки → её roms/ (папки консолей не создаются рядом с media/, base/…).
+    // Path core: the single-folder root → its roms/ (console folders never land next to media/, base/…).
+    baseRootHandle = await scanRootFor(baseRootHandle);
     const segs = consoleFolderSegments(r.consoleCode, r.generationFolder);
     if (segs.length === 1 && baseRootHandle.name.toLowerCase() === r.consoleCode) {
       return { dirHandle: baseRootHandle, subPath: r.consoleCode };
@@ -8253,13 +8413,14 @@ export function App() {
           sdCardMountPath: storage.name,
           lastSyncedAt: new Date().toISOString(),
         });
-        const dbFh = await libraryDbDirFor(library).getFileHandle('aegisrom_db.json', { create: true });
-        if ((await dbFh.getFile()).size === 0) {
-          const w = await dbFh.createWritable();
-          await w.write(JSON.stringify(dbStateRef.current, null, 2));
-          await w.close();
-        }
-        updateSetupStage('library', { status: 'done', detail: library.name });
+        // Файл библиотеки — там, где говорит ядро путей (base/ единой папки). Мастер собирает
+        // библиотеку заново, поэтому старый файл не читается, а будет перезаписан в конце.
+        // The library file goes where the path core says (base/ of the single folder). The wizard
+        // rebuilds the library, so the old file is not read; it is rewritten at the end.
+        const dbDir = libraryDbDirFor(library);
+        const layoutNow = getActiveStorageLayout();
+        libraryFileDirRef.current = { dir: dbDir, label: layoutNow ? `${layoutNow.root.name}/base` : library.name };
+        updateSetupStage('library', { status: 'done', detail: libraryFileDirRef.current.label });
       } catch (e) {
         updateSetupStage('library', { status: 'error', detail: errText(e) });
       }
@@ -8527,17 +8688,14 @@ export function App() {
       // 5. Save the library file next to the chosen folder
       updateSetupStage('save', { status: 'running' });
       try {
-        const dbFh = await libraryDbDirFor(library).getFileHandle('aegisrom_db.json', { create: true });
-        const w = await dbFh.createWritable();
-        await w.write(
-          JSON.stringify(
-            { ...dbStateRef.current, exportedAt: new Date().toISOString() },
-            null,
-            2
-          )
-        );
-        await w.close();
-        updateSetupStage('save', { status: 'done', detail: 'aegisrom_db.json' });
+        // Ждём, пока база папки получит ромы сеанса (обновляется через рендер), и пишем файл.
+        // Wait until the folder database gets the session ROMs (updated through a render), then write.
+        for (let i = 0; i < 4; i++) await nextFrame();
+        if (!(await writeLibraryFileNow())) scheduleLibraryFileWrite();
+        updateSetupStage('save', {
+          status: 'done',
+          detail: `${libraryFileDirRef.current?.label || library.name}/aegisrom_db.json`,
+        });
       } catch (e) {
         updateSetupStage('save', { status: 'error', detail: errText(e) });
       }
@@ -8723,6 +8881,7 @@ export function App() {
 
   const handleActiveDbChange = (id: string, rows: UnifiedGameRow[], builtin: boolean) => {
     activeDbRef.current = { id, rows, builtin };
+    if (id === FOLDER_DB_ID) scheduleLibraryFileWrite();
     // Открыли другую базу: ромы сеанса от прежней больше не годятся.
     // Another database was opened: session ROMs from the previous one no longer apply.
     const src = sessionSourceRef.current;
@@ -8737,6 +8896,10 @@ export function App() {
   /** Папка библиотеки с разрешением: из сеанса или из сохранённых (запрос по жесту). */
   /** The library folder with permission: from the session or from saved handles (asked on a gesture). */
   const resolveLibraryRootWithPermission = async (): Promise<any> => {
+    // Единая папка: ромы всегда в её roms/ (ядро путей), а не в сохранённой когда-то папке.
+    // Single folder: ROMs always live in its roms/ (path core), not in a folder saved long ago.
+    const layoutRoms = layoutDir('roms');
+    if (layoutRoms) return layoutRoms;
     const live = rootDirHandle || libraryDirHandle;
     if (live) return live;
     for (const key of ['scan_root', 'library_root']) {
@@ -9043,7 +9206,7 @@ export function App() {
       addLog(msg);
       return;
     }
-    await handleScrapeR36SMedia(list, false, rootDirHandle || libraryDirHandle || null, opts);
+    await handleScrapeR36SMedia(list, false, romsRootFor(rootDirHandle || libraryDirHandle), opts);
   };
 
   // «Разбор доп. файлов» (Инструменты): ромы библиотеки и куда класть файлы. Ромов в сеансе нет —
@@ -9106,7 +9269,7 @@ export function App() {
     const ids = onlyIds ? new Set(onlyIds) : null;
     let roms: ScannedRomFile[] = romsRef.current.filter((r) => r.status === 'verified');
     const missingTargets: RomCheckTarget[] = [];
-    let checkRoot: any = rootDirHandle || libraryDirHandle || null;
+    let checkRoot: any = romsRootFor(rootDirHandle || libraryDirHandle);
     stopRequestedRef.current = false;
     setIsCheckingRoms(true);
     setRomCheckProgress('');
@@ -9370,6 +9533,8 @@ export function App() {
     // Media types and retrying past misses (the start dialog). Without it: the old behaviour.
     opts: ScrapeOptions | null = null
   ) => {
+    // Ром вне хранилища: предупреждаем в журнале один раз за запуск. / A ROM outside the storage: warn once per run.
+    let outsideWarned = false;
     // Без окна (автоскраппер после сортировки, редактор): типы как раньше, источники — последний выбор.
     // Without the dialog (auto-scrape after sorting, editor): old types, the last chosen sources.
     const runOpts = opts || {
@@ -9822,7 +9987,16 @@ export function App() {
         const hasDisk = Boolean(activeRoot && consoleDirHandle);
         const saved: Partial<Record<MediaSlot, boolean>> | null = hasDisk ? {} : null;
         let romVersionsAdded = 0;
-        if (hasDisk && titleMatched && saved) {
+        // Ядро путей: куда писать медиа этого рома. null — ром вне roms/ единой папки (старое место):
+        // туда не пишем, иначе медиа уезжает обратно в старую базу.
+        // Path core: where this ROM's media goes. null: the ROM is outside the single-folder roms/
+        // (an old location); nothing is written there, or media would go back into the old library.
+        const mediaOut = hasDisk && titleMatched ? await mediaWriteDirFor(consoleDirHandle) : null;
+        if (hasDisk && titleMatched && !mediaOut && !outsideWarned) {
+          outsideWarned = true;
+          addLog(tf('core.media.outsideLog', { name: r.fileName, dir: consoleDirHandle?.name || '' }));
+        }
+        if (hasDisk && titleMatched && saved && mediaOut) {
           const slotAudit = auditsById.get(r.id) || null;
           const toDownload = slotsToDownload(slotAudit, wantVideo);
           // «Искать варианты лучше»: картинки ищем и для слотов с рабочим файлом (идут в версии).
@@ -9837,7 +10011,7 @@ export function App() {
           ).trim();
           const dirFor = async (name: string) => {
             try {
-              return await (await mediaHomeFor(consoleDirHandle, { create: true })).getDirectoryHandle(name, { create: true });
+              return await mediaOut.getDirectoryHandle(name, { create: true });
             } catch {
               return null;
             }
@@ -9902,7 +10076,7 @@ export function App() {
               const primaryValid =
                 (slot === 'marquee' ? slotAudit?.marquee.status : slotAudit?.image.status) === 'valid';
               try {
-                const mediaDirHandle = await mediaHomeFor(consoleDirHandle, { create: true });
+                const mediaDirHandle = mediaOut;
                 const mf = await manifestFor(mediaDirHandle);
                 const res = await offerMediaVersion(
                   mediaDirHandle,
@@ -12169,6 +12343,7 @@ export function App() {
         scannedRows={unifiedScannedRows}
         sessionSource={sessionSource}
         onActiveDbChange={handleActiveDbChange}
+        folderDatabase={folderDatabase}
         isAnyProcessRunning={isAnyProcessRunning}
         progressPct={progressPct}
         currentActionText={currentActionText || logs[logs.length - 1] || ''}
