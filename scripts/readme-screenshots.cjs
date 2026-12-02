@@ -42,7 +42,7 @@ const out = process.argv[2] || 'docs/screenshots';
   const vb = p.getByRole('button', { name: /View build/ });
   console.log('viewbuild buttons', await vb.count());
   if (await vb.count()) { await vb.first().click(); await shot('build-view'); await p.keyboard.press('Escape'); await p.waitForTimeout(500); }
-  await click(/^Environment/, {exact:false}); await shot('environment');
+  await click(/^Emulators & BIOS/, {exact:false}); await shot('environment');
   const bios = p.getByRole('button', { name: /^BIOS/ });
   console.log('bios', await bios.count());
   if (await bios.count()) { await bios.first().click(); await shot('bios'); }
@@ -72,6 +72,6 @@ const out = process.argv[2] || 'docs/screenshots';
   await click(/^Tools/, {exact:false}); await p.waitForTimeout(800);
   // С 0.7.0 инструменты открываются карточкой в окне / Since 0.7.0 tools open from a card in a window.
   await p.locator('[data-hub-group="library.media"]').first().click(); await p.waitForTimeout(800);
-  await p.locator('[role="dialog"] [data-tool="scraper"]').first().click(); await shot('scope-scraper'); await esc();
+  await p.locator('[data-hub-window]:not([hidden]) [data-tool="scraper"]').first().click(); await shot('scope-scraper'); await esc();
   await b.close();
 })().catch(e => { console.error(e.message); process.exit(1); });

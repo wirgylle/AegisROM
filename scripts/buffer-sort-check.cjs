@@ -83,6 +83,9 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
   await p.waitForTimeout(400);
   await p.evaluate(() => { window.__pick = 'BUF'; });
   await p.locator('[data-tool="bufferPick"]').first().click();
+  // С аудита UI 2026-12-02 разбор буфера — мастер: предпросмотр на шаге 3. / Since the UI audit the buffer is a wizard: preview is step 3.
+  await p.waitForTimeout(1500);
+  await p.locator('[data-buffer-step="2"]').first().click();
   await p.waitForSelector('[data-buf="totals"]', { timeout: 20000 });
   await p.waitForTimeout(800);
 
@@ -103,7 +106,7 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
   await rowSel('Mega Racer').selectOption('replace');
   await rowSel('Tango Legend').selectOption('keep_both');
   await p.waitForTimeout(300);
-  const modal = p.locator('[data-buf="list"]').locator('xpath=ancestor::div[contains(@class,"overflow-hidden")][1]');
+  const modal = p.locator('[data-hub-window="buffer"]');
   await modal.screenshot({ path: `${OUT}/buffer-conflicts-${lang}.png` });
 
   await p.locator('[data-tool="runBuffer"]').click();

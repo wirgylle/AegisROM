@@ -17,6 +17,13 @@
 | `data/` | DAT No-Intro / Redump | при включении режима DAT из `data/` загружаются в приложение, загруженные и скачанные DAT копируются в `data/` |
 | `export/` | выгрузка сборок | окно выбора папки при выгрузке и синхронизации сборки открывается здесь |
 | `themes/` | архивы скачанных тем (`Название.ключ.zip`) | «Скачать темы» и «Загрузить на флешку» сначала берут тему отсюда, скачанная кладётся сюда |
+| `tools/` | внешние утилиты (`chdman.exe` / `chdman`) | конвертер и «Проверка ромов» ищут chdman здесь первым делом (см. ниже) |
+
+### Поиск chdman / chdman lookup
+
+Порядок: `<корень>/tools` единой папки → папка tools, указанная вручную в «Настройки → Хранение» (режим «Отдельные папки») → файл, выбранный кнопкой в «Сборки и Конвертер» (`chdman_path.txt`) → папка `tools` приложения (AppData\AegisROM\tools, на macOS папка данных) → рядом с exe → известные места (RetroArch, MAME, Homebrew) → PATH. Путь `tools/` фронтенд отправляет в Go (`POST /api/native/tools/dir {"kind":"root"|"manual","path"}`), Go хранит его в `<appTools>/tools_dirs.json`. `/api/native/converter/status` возвращает `chdmanPath`, `chdmanSource` (откуда взят) и `toolsDir` (куда класть, если нет). Код: `aegisapi/tools.go`, `src/utils/toolsDir.ts`, `src/components/ToolsFolderSetting.tsx`.
+
+Order: single-folder `<root>/tools` → the tools folder set by hand in Settings → Storage (separate-folders mode) → the file picked in Builds & Converter → the app's own `tools` folder → next to the exe → known places → PATH. Only chdman is looked up today; other tools (maxcso etc.) are not called by the app yet.
 
 В корне лежит метка `aegisrom-layout.json` (`app`, `layout: 1`, `catalogMode`, `createdAt`). По ней приложение узнаёт корень: если выбрать корень как папку библиотеки или скана, используется его `roms/`.
 
@@ -46,7 +53,7 @@
 Two modes, chosen in Settings → Storage and on the second step of the setup wizard:
 
 - **Separate folders** (default, the old behaviour): every folder is picked on its own, media sits next to the ROMs.
-- **Single folder**: one root with `roms/`, `media/` (mirrors the `roms/` tree), `bios/`, `emuls/`, `base/` (`aegisrom_db.json`), `data/` (DAT files, synced with the app DAT folder), `export/` (default for build export pickers), `themes/` (cache of downloaded themes). The root carries `aegisrom-layout.json`; picking the root as the library or scan folder uses its `roms/`.
+- **Single folder**: one root with `roms/`, `media/` (mirrors the `roms/` tree), `bios/`, `emuls/`, `base/` (`aegisrom_db.json`), `data/` (DAT files, synced with the app DAT folder), `export/` (default for build export pickers), `themes/` (cache of downloaded themes), `tools/` (external tools such as chdman, looked up first). The root carries `aegisrom-layout.json`; picking the root as the library or scan folder uses its `roms/`.
 
 Code: `src/utils/storageLayout.ts`; the root handle is saved under the IndexedDB key `aegis_root`, the mode in settings (`storageMode`). Without an active layout every helper returns the folder it was given, so the separate-folders mode is unchanged.
 

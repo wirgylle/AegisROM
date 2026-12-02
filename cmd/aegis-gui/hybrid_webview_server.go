@@ -91,13 +91,25 @@ func getAegisToolsDir() string {
 }
 
 func findChdmanExecutable() string {
+	p, _ := findChdmanWithSource()
+	return p
+}
+
+// findChdmanWithSource: tools/ единой папки, папка tools, указанная вручную, путь из
+// кнопки выбора, AppData\AegisROM\tools, рядом с exe, известные места, PATH.
+// findChdmanWithSource: single-folder tools/, the manual tools folder, the picked
+// path, AppData\AegisROM\tools, next to the exe, known places, PATH.
+func findChdmanWithSource() (string, string) {
 	toolsDir := getAegisToolsDir()
+	if p, src := aegisapi.FindInUserToolDirs(toolsDir, "chdman"); p != "" {
+		return p, src
+	}
 	pathCfg := filepath.Join(toolsDir, "chdman_path.txt")
 	if raw, err := os.ReadFile(pathCfg); err == nil {
 		p := strings.TrimSpace(string(raw))
 		if p != "" {
 			if st, err := os.Stat(p); err == nil && !st.IsDir() {
-				return p
+				return p, aegisapi.ToolSourcePicked
 			}
 		}
 	}
@@ -108,33 +120,39 @@ func findChdmanExecutable() string {
 		exeDir = filepath.Dir(selfExe)
 	}
 
-	candidates := []string{
-		filepath.Join(toolsDir, "chdman.exe"),
-		filepath.Join(getAegisAppDataDir(), "chdman.exe"),
+	type cand struct{ path, src string }
+	candidates := []cand{
+		{filepath.Join(toolsDir, "chdman.exe"), aegisapi.ToolSourceApp},
+		{filepath.Join(getAegisAppDataDir(), "chdman.exe"), aegisapi.ToolSourceApp},
 	}
 	if exeDir != "" {
 		candidates = append(candidates,
-			filepath.Join(exeDir, "chdman.exe"),
-			filepath.Join(exeDir, "tools", "chdman.exe"),
+			cand{filepath.Join(exeDir, "chdman.exe"), aegisapi.ToolSourceExeDir},
+			cand{filepath.Join(exeDir, "tools", "chdman.exe"), aegisapi.ToolSourceExeDir},
 		)
 	}
 	candidates = append(candidates,
-		filepath.Join(os.Getenv("APPDATA"), "RetroArch", "chdman.exe"),
-		`C:\RetroArch-Win64\chdman.exe`,
-		`C:\Program Files\MAME\chdman.exe`,
-		`C:\MAME\chdman.exe`,
+		cand{filepath.Join(os.Getenv("APPDATA"), "RetroArch", "chdman.exe"), aegisapi.ToolSourceKnown},
+		cand{`C:\RetroArch-Win64\chdman.exe`, aegisapi.ToolSourceKnown},
+		cand{`C:\Program Files\MAME\chdman.exe`, aegisapi.ToolSourceKnown},
+		cand{`C:\MAME\chdman.exe`, aegisapi.ToolSourceKnown},
 	)
 	for _, c := range candidates {
-		if c != "" {
-			if st, err := os.Stat(c); err == nil && !st.IsDir() {
-				return c
+		if c.path != "" {
+			if st, err := os.Stat(c.path); err == nil && !st.IsDir() {
+				return c.path, c.src
 			}
 		}
 	}
 	if p, err := exec.LookPath("chdman.exe"); err == nil {
-		return p
+		return p, aegisapi.ToolSourcePath
 	}
-	return ""
+	return "", ""
+}
+
+func chdmanStatusMap() map[string]any {
+	p, src := findChdmanWithSource()
+	return aegisapi.ToolStatus(getAegisToolsDir(), p, src)
 }
 
 func promptSelectChdmanExecutable() (string, error) {
@@ -548,30 +566,23 @@ func runHybridModernDesktopApp() bool {
 		atomic.StoreInt64(&lastHeartbeatUnix, time.Now().Unix())
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		chdmanPath := findChdmanExecutable()
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"ok":              true,
-			"chdmanAvailable": chdmanPath != "",
-			"chdmanPath":      chdmanPath,
-			"toolsDir":        getAegisToolsDir(),
-		})
+		_ = json.NewEncoder(w).Encode(chdmanStatusMap())
 	})
+	// Папка tools единой папки или указанная вручную. / Single-folder tools/ or a folder set by hand.
+	aegisapi.RegisterToolsRoutes(mux, getAegisToolsDir(), touch, chdmanStatusMap)
 
 	mux.HandleFunc("/api/native/converter/select-chdman", func(w http.ResponseWriter, r *http.Request) {
 		atomic.StoreInt64(&lastHeartbeatUnix, time.Now().Unix())
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		chosen, err := promptSelectChdmanExecutable()
-		chdmanPath := findChdmanExecutable()
 		errMsg := ""
 		if err != nil {
 			errMsg = err.Error()
 		}
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"ok":              err == nil && chosen != "",
-			"chdmanAvailable": chdmanPath != "",
-			"chdmanPath":      chdmanPath,
-			"error":           errMsg,
-		})
+		res := chdmanStatusMap()
+		res["ok"] = err == nil && chosen != ""
+		res["error"] = errMsg
+		_ = json.NewEncoder(w).Encode(res)
 	})
 
 	// Проверка готового CHD (заголовок, дорожки, chdman verify). / Checking a finished CHD (header, tracks, chdman verify).
@@ -603,7 +614,7 @@ func runHybridModernDesktopApp() bool {
 			w.WriteHeader(http.StatusPreconditionFailed)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"ok":    false,
-				"error": "chdman.exe не найден. Укажите путь к chdman.exe (из пакета MAME / RetroArch) в разделе «Сборки и Конвертер».",
+				"error": aegisapi.ChdmanMissingError(getAegisToolsDir()),
 			})
 			return
 		}

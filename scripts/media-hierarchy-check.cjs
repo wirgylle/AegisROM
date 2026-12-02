@@ -94,7 +94,7 @@ const SHOT = process.argv[3] || '';
   await p.waitForTimeout(600);
   await p.locator('[data-hub-group="library.base"]').first().click();
   await p.waitForTimeout(800);
-  await p.locator('[role="dialog"] [data-tool="fullScan"]').first().click();
+  await p.locator('[data-hub-window]:not([hidden]) [data-tool="fullScan"]').first().click();
   await p.waitForTimeout(6000);
   if (process.env.DEBUG_SHOT) await p.screenshot({ path: process.env.DEBUG_SHOT });
   await p.mouse.click(20, 980);

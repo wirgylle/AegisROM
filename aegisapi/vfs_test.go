@@ -148,3 +148,45 @@ func TestVFSCopyCreatesFoldersAndSkipsSameSize(t *testing.T) {
 		t.Fatalf("recopied content: %q", got)
 	}
 }
+
+// Запись частями: повтор куска безопасен, файл появляется только после last=1.
+// Chunked write: resending a piece is safe, the file appears only after last=1.
+func TestVFSChunkedWrite(t *testing.T) {
+	mux, root := newVFSTestMux(t)
+	vfsDo(mux, http.MethodPost, "/api/native/vfs/pick", `{}`)
+	file := filepath.Join(root, "aegisrom_db.json")
+	base := "/api/native/vfs/write?path=" + q(file) + "&upload=abc-1"
+	steps := []struct{ off, body, last string }{
+		{"0", "HELLO-", ""},
+		{"6", "WORLD", ""},
+		{"6", "WORLD", ""}, // повтор после обрыва / resend after a lost reply
+		{"11", "!", "1"},
+	}
+	for i, s := range steps {
+		target := base + "&offset=" + s.off
+		if s.last != "" {
+			target += "&last=1"
+		}
+		if rec := vfsDo(mux, http.MethodPut, target, s.body); rec.Code != http.StatusOK {
+			t.Fatalf("step %d: %d %s", i, rec.Code, rec.Body)
+		}
+		if i < len(steps)-1 {
+			if _, err := os.Stat(file); err == nil {
+				t.Fatalf("step %d: file must not exist before last=1", i)
+			}
+		}
+	}
+	if raw, _ := os.ReadFile(file); string(raw) != "HELLO-WORLD!" {
+		t.Fatalf("content: %q", raw)
+	}
+	if left, _ := filepath.Glob(filepath.Join(root, ".aegis-upload-*")); len(left) != 0 {
+		t.Fatalf("temp left: %v", left)
+	}
+	// Кусок с дырой и плохой id отклоняются. / A piece with a gap and a bad id are refused.
+	if rec := vfsDo(mux, http.MethodPut, base+"&offset=50", "x"); rec.Code == http.StatusOK {
+		t.Fatal("gap must fail")
+	}
+	if rec := vfsDo(mux, http.MethodPut, "/api/native/vfs/write?path="+q(file)+"&upload=../x&offset=0", "x"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad id: %d", rec.Code)
+	}
+}

@@ -133,9 +133,11 @@ func RegisterRoutes(mux *http.ServeMux, o Options) {
 	})
 
 	chdmanStatus := func() map[string]any {
-		c := plat.FindChdman(appDir)
-		return map[string]any{"ok": true, "chdmanAvailable": c != "", "chdmanPath": c, "toolsDir": ToolsDir(appDir)}
+		c, src := plat.FindChdmanSource(appDir)
+		return aegisapi.ToolStatus(ToolsDir(appDir), c, src)
 	}
+	// Папка tools единой папки или указанная вручную. / Single-folder tools/ or a folder set by hand.
+	aegisapi.RegisterToolsRoutes(mux, ToolsDir(appDir), o.Touch, chdmanStatus)
 	h("/api/native/converter/status", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, chdmanStatus())
 	})
@@ -157,7 +159,7 @@ func RegisterRoutes(mux *http.ServeMux, o Options) {
 		aegisapi.HandleChdVerify(w, r, plat.FindChdman(appDir), nil)
 	})
 	h("/api/native/converter/chd", func(w http.ResponseWriter, r *http.Request) {
-		handleChd(w, r, plat.FindChdman(appDir))
+		handleChd(w, r, plat.FindChdman(appDir), aegisapi.ChdmanMissingError(ToolsDir(appDir)))
 	})
 
 	emuState := func(cfg EmulatorConfig) map[string]any {
@@ -321,7 +323,7 @@ func indexMedia(root string) (map[string]string, map[string]string) {
 }
 
 // handleChd converts disc images with chdman (same form fields and answers as the Windows build).
-func handleChd(w http.ResponseWriter, r *http.Request, chdman string) {
+func handleChd(w http.ResponseWriter, r *http.Request, chdman, missingErr string) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -331,7 +333,7 @@ func handleChd(w http.ResponseWriter, r *http.Request, chdman string) {
 		w.WriteHeader(http.StatusPreconditionFailed)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":    false,
-			"error": "chdman не найден. Установите его (brew install rom-tools) или укажите путь в «Сборки и Конвертер». / chdman not found. Install it (brew install rom-tools) or set its path in Builds & Converter.",
+			"error": missingErr + " (brew install rom-tools)",
 		})
 		return
 	}
