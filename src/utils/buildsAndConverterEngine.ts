@@ -754,7 +754,7 @@ export const BUILTIN_EXTENDED_GAMES: UnifiedGameRow[] = [
     title: 'Celeste (PortMaster)',
     oldFile: 'Celeste.sh',
     cleanFile: 'Celeste.sh',
-    console: 'PortMaster (PC / Linux Порты)',
+    console: 'PortMaster (PC / Linux)',
     consoleShort: 'PORTS',
     bitness: '32/64-bit',
     region: 'World',
@@ -774,7 +774,7 @@ export const BUILTIN_EXTENDED_GAMES: UnifiedGameRow[] = [
     title: 'Stardew Valley (PortMaster)',
     oldFile: 'Stardew Valley.sh',
     cleanFile: 'Stardew Valley.sh',
-    console: 'PortMaster (PC / Linux Порты)',
+    console: 'PortMaster (PC / Linux)',
     consoleShort: 'PORTS',
     bitness: '32/64-bit',
     region: 'RUS',
@@ -794,7 +794,7 @@ export const BUILTIN_EXTENDED_GAMES: UnifiedGameRow[] = [
     title: 'Balatro (PortMaster)',
     oldFile: 'Balatro.sh',
     cleanFile: 'Balatro.sh',
-    console: 'PortMaster (PC / Linux Порты)',
+    console: 'PortMaster (PC / Linux)',
     consoleShort: 'PORTS',
     bitness: '32/64-bit',
     region: 'World',
@@ -925,6 +925,8 @@ export function enrichGameForBuild(g: UnifiedGameRow): EnrichedBuildGame {
 
   const enriched: EnrichedBuildGame = {
     ...g,
+    // Старое имя консоли с русским словом из прежних баз. / Old console name with a Russian word from older databases.
+    console: g.console === 'PortMaster (PC / Linux Порты)' ? 'PortMaster (PC / Linux)' : g.console,
     genre,
     modKind,
     modLang,

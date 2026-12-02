@@ -393,7 +393,7 @@ export const EXTENDED_CONSOLE_CATALOG: Record<string, ExtendedConsoleMeta> = {
   },
   ports: {
     code: 'ports',
-    displayName: 'PortMaster (PC / Linux Порты)',
+    displayName: 'PortMaster (PC / Linux)',
     generationFolder: '5_HD_Consoles (PS3, Nintendo Switch, Xbox)',
     generationShort: 'PortMaster',
     bitness: 'HD / 7-8 Gen',
