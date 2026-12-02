@@ -288,7 +288,7 @@ import {
 import { computeRomCrc } from './utils/patchRunner';
 import { isPatchFileName, readPatchInfo } from './utils/romPatcher';
 import { runRomCheck, type ChdVerifyAnswer, type NamedBlob, type RomCheckAction, type RomCheckReport, type RomCheckTarget } from './utils/romCheck';
-import { nativePathOf, nativeReadUrl, isNativeFsEnabled } from './utils/nativeFs';
+import { nativePathOf, nativeReadUrl, isNativeFsEnabled, getScanFile, isNativeNetworkError } from './utils/nativeFs';
 import {
   COPIES_DIR,
   companionNewName,
@@ -3691,8 +3691,10 @@ export function App() {
       const updatedBatch = scannedList.map((r) => {
         const m = matchMap.get(r.id);
         if (!m) return r;
-        const hasLocalBlobImg = r.scrapedBoxArtUrl?.startsWith('blob:');
-        const hasLocalBlobVid = r.scrapedVideoUrl?.startsWith('blob:');
+        // Локальный файл: blob: или чтение через Go (/api/native/…). / A local file: blob: or a read via Go.
+        const isLocalUrl = (u?: string) => Boolean(u && (u.startsWith('blob:') || u.includes('/api/native/')));
+        const hasLocalBlobImg = isLocalUrl(r.scrapedBoxArtUrl);
+        const hasLocalBlobVid = isLocalUrl(r.scrapedVideoUrl);
 
         const nextBoxArt = hasLocalBlobImg ? r.scrapedBoxArtUrl : m.boxArtUrl || r.scrapedBoxArtUrl;
         const nextVideo = hasLocalBlobVid ? r.scrapedVideoUrl : m.videoUrl || r.scrapedVideoUrl;
@@ -4272,7 +4274,7 @@ export function App() {
           if (stopRequestedRef.current) break;
           if (mEntry.kind === 'file') {
             try {
-              const mFile = await mEntry.getFile();
+              const mFile = await getScanFile(mEntry);
               if (registerManualFile(mFile, `${relPath}/${mEntry.name}`, localManuals)) continue;
               registerLocalMediaFile(mFile, localMedia, mediaDirHandle.name, `${relPath}/${mEntry.name}`);
             } catch {}
@@ -4361,10 +4363,10 @@ export function App() {
             saveNamesByDir.set(key, set);
           } else if (isPatchFileName(entry.name) && isInPatchFolder(relCandidate)) {
             try {
-              discoveredPatches.push({ file: await entry.getFile(), relPath: relCandidate });
+              discoveredPatches.push({ file: await getScanFile(entry), relPath: relCandidate });
             } catch {}
           } else if (EXT_TO_DEFAULT_CONSOLE[ext] || isPortScript) {
-            const file = await entry.getFile();
+            const file = await getScanFile(entry);
             discovered.push({
               file,
               relPath: relCandidate,
@@ -4375,12 +4377,12 @@ export function App() {
             ['.png', '.jpg', '.jpeg', '.bmp', '.webp', '.mp4', '.webm'].includes(ext)
           ) {
             try {
-              const mFile = await entry.getFile();
+              const mFile = await getScanFile(entry);
               registerLocalMediaFile(mFile, localMedia, dirHandle.name, relCandidate);
             } catch {}
           } else if (ext === '.pdf') {
             try {
-              registerManualFile(await entry.getFile(), relCandidate, localManuals);
+              registerManualFile(await getScanFile(entry), relCandidate, localManuals);
             } catch {}
           }
         }
@@ -7049,7 +7051,7 @@ export function App() {
           const dot = entry.name.lastIndexOf('.');
           const ext = dot !== -1 ? entry.name.slice(dot).toLowerCase() : '';
           if (EXT_TO_DEFAULT_CONSOLE[ext]) {
-            const file = await entry.getFile();
+            const file = await getScanFile(entry);
             entries.push({
               file,
               relPath: prefix ? `${prefix}/${entry.name}` : entry.name,
@@ -8215,7 +8217,11 @@ export function App() {
     addLog(t('setup.log.start'));
     stopRequestedRef.current = false;
     const stopped = () => stopRequestedRef.current;
-    const errText = (e: any) => String(e?.message || e);
+    // «Failed to fetch» от ядра — понятной фразой с операцией и путём. / A core "Failed to fetch" as a readable line.
+    const errText = (e: any) =>
+      isNativeNetworkError(e)
+        ? tf('setup.err.network', { what: [e.aegisOp, e.aegisPath].filter(Boolean).join(' ') })
+        : String(e?.message || e);
     const verifiedCount = () => romsRef.current.filter((r) => r.status === 'verified').length;
 
     let cfg = filenameConfigRef.current;
