@@ -2749,6 +2749,33 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
         </div>
       </div>
 
+      {/* Моё устройство: на чём будете играть. Наверху, потому что от него зависят папки и форматы. */}
+      {/* My device: what you will play on. On top because folders and formats depend on it. */}
+      <div
+        data-builds-device
+        className="flex flex-wrap items-center gap-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 rounded-xl p-3 text-xs"
+      >
+        <label
+          htmlFor="builds-my-device"
+          className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100"
+        >
+          <Cpu className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+          <span>{t('builds.conv.targetSystemLabel')}</span>
+        </label>
+        <select
+          id="builds-my-device"
+          value={selectedTargetProfileId}
+          onChange={(e) => handleSelectTargetProfile(e.target.value)}
+          className="min-w-0 flex-1 sm:flex-none sm:min-w-[16rem] bg-white dark:bg-slate-900 border border-blue-500 dark:border-blue-500 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-900 dark:text-slate-100"
+        >
+          {TARGET_SYSTEM_PROFILES.map((prof) => (
+            <option key={prof.id} value={prof.id}>
+              {t(`profile.${prof.id}.name`, prof.name)}
+            </option>
+          ))}
+        </select>
+      </div>
+
       {/* ================================================================== */}
       {/* FLASH DRIVE CAPACITY FILTER & CALCULATOR (16/32/64/128/256 GB)      */}
       {/* ================================================================== */}
@@ -3377,7 +3404,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
       {buildsSubTab === 'converter_export' && (
         <div className="space-y-4">
           <div className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1">
                   {t('builds.conv.buildNameLabel')}
@@ -3390,22 +3417,6 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1">
-                  {t('builds.conv.targetSystemLabel')}
-                </label>
-                <select
-                  value={selectedTargetProfileId}
-                  onChange={(e) => handleSelectTargetProfile(e.target.value)}
-                  className="w-full bg-white dark:bg-slate-900 border border-blue-500 dark:border-blue-500 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-900 dark:text-slate-100"
-                >
-                  {TARGET_SYSTEM_PROFILES.map((prof) => (
-                    <option key={prof.id} value={prof.id}>
-                      {t(`profile.${prof.id}.name`, prof.name)}
-                    </option>
-                  ))}
-                </select>
-              </div>
             </div>
 
             <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs space-y-1">

@@ -33,14 +33,14 @@ var screenScraperAPIBase = "https://api.screenscraper.fr/api2"
 
 const screenScraperSoftName = "AegisROM"
 
-// Ключ разработчика ScreenScraper, вшитый при сборке (как у EmulationStation на R36S):
+// Ключ разработчика ScreenScraper, вшитый при сборке (как у EmulationStation на портативках):
 // пользователю хватает своего логина и пароля. В git ключа нет, его подставляет CI из секретов:
 //
 //	go build -ldflags "-X aegisgui/aegisapi.ssBuiltinDevID=... -X aegisgui/aegisapi.ssBuiltinDevPassword=..."
 //
 // Если ключ не вшит (локальная сборка), его можно ввести вручную в «Дополнительно».
 //
-// ScreenScraper developer key baked in at build time (as EmulationStation on the R36S does), so the user
+// ScreenScraper developer key baked in at build time (as EmulationStation on handhelds does), so the user
 // only needs their own login and password. The key is not in git; CI injects it from secrets via -ldflags.
 // Without a baked key (local builds) it can be entered by hand under "Advanced".
 var (

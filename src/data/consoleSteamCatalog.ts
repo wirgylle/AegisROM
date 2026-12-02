@@ -452,7 +452,7 @@ export const EMULATOR_CATALOG: EmulatorOption[] = [
     websiteLabel: 'retroarch.com',
     defaultExePath: 'C:\\RetroArch-Win64\\retroarch.exe',
     cliTemplate: '"C:\\RetroArch-Win64\\retroarch.exe" -L "C:\\RetroArch-Win64\\cores\\picodrive_libretro.dll" "{ROM_PATH}"',
-    description: 'Оптимизированное ядро для Sega 32X и тяжелых игр Mega Drive (стандарт для R36S ArkOS).',
+    description: 'Оптимизированное ядро для Sega 32X и тяжелых игр Mega Drive (стандарт для ArkOS).',
     isUniversalRetroArch: true,
   },
   {

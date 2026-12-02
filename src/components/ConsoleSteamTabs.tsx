@@ -1231,10 +1231,10 @@ export const ConsoleSteamTabs: React.FC<ConsoleSteamTabsProps> = ({
             <div className="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
               <div>
                 <div className="text-xs font-extrabold uppercase text-blue-700 dark:text-blue-400">
-                  Инструменты • Комбайн (Авто-разбор и распознавание)
+                  Инструменты • Добавить новые ромы (авторазбор и распознавание)
                 </div>
                 <h3 className="text-base font-extrabold text-slate-900 dark:text-slate-100 mt-0.5">
-                  Комбайн: приём сырых ромов, чтение заголовков и сверка с базой
+                  Добавить новые ромы: приём сырых ромов, чтение заголовков и сверка с базой
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
                   Загружайте сюда любые неразобранные ромы (даже с именами <code className="font-mono font-bold">000005.pbp</code> или <code className="font-mono font-bold">000001 (World).chd</code>): Комбайн сам прочитает внутренний бинарный заголовок, определит консоль, жанр, язык и предложит заменить старую версию на флешке.
@@ -1245,7 +1245,7 @@ export const ConsoleSteamTabs: React.FC<ConsoleSteamTabsProps> = ({
             <div className="flex flex-wrap items-center gap-2.5">
               <label className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer shadow-xs">
                 <FolderInput className="w-4 h-4" />
-                <span>Загрузить ромы в Комбайн</span>
+                <span>Добавить новые ромы</span>
                 <input
                   type="file"
                   multiple
