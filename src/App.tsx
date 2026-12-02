@@ -93,13 +93,28 @@ import { computeCRC32Hex } from './utils/crc32';
 import { isBiosDirName, isInBiosDir, isKnownBiosFile } from './utils/biosFilter';
 import {
   applyServiceCarry,
+  buildExtraMediaIndex,
+  carryExtraMedia,
+  carryOneFile,
   carryRomMedia,
+  emptyLooseResult,
   fileAlreadyPlaced,
   planServiceCarry,
   SERVICE_KINDS,
+  type ExtraMediaIndex,
   type ServiceKind,
   type ServicePlanItem,
 } from './utils/setupCarry';
+import {
+  addRomsToInventory,
+  buildConsolesByDir,
+  consoleForLooseFile,
+  inventoryRows,
+  inventorySourceFolder,
+  selectedExtraKinds,
+  selectedMediaSlots,
+  type CarryCategory,
+} from './utils/sourceInventory';
 import { groupByDirHandle } from './utils/dirGroups';
 import { romanToArabicInKey } from './utils/titleAliases';
 import {
@@ -256,6 +271,7 @@ import {
 import { useI18n, tStatic, tfStatic, getActiveLocale } from './i18n/translations';
 import {
   HACKROMS_DIR,
+  PATCH_DIR,
   describeRomMod,
   detectRomMod,
   isInPatchFolder,
@@ -7159,6 +7175,14 @@ export function App() {
     /** Ром уже есть в хранилище и отличается: что делать (мастер спрашивает один раз). Одинаковые пропускаются. /
      *  A ROM already in the storage that differs: what to do (the wizard asks once). Identical ones are skipped. */
     existingPolicy?: BufferExistingPolicy;
+    /** Какие слоты медиа переносить (выбор в мастере). / Media slots to carry (wizard selection). */
+    mediaSlots?: ReadonlySet<MediaSlot>;
+    /** Фон, карты, мануалы и прочие виды сверх 4 слотов. / Fan art, maps, manuals and other extra kinds. */
+    extraMediaKinds?: ReadonlySet<GameMediaKind>;
+    /** Переносить сейвы рома (по умолчанию да). / Carry the ROM's saves (yes by default). */
+    carrySaves?: boolean;
+    /** Хаки и переводы — в <консоль>/hackroms/. / Hacks and translations into <console>/hackroms/. */
+    hacksToHackroms?: boolean;
   }): Promise<{ moved: number; dups: number; media: number; resumed: number } | void> => {
     if (isAnyProcessRunning && !override) return;
     const sourceList =
@@ -7285,6 +7309,9 @@ export function App() {
     const carryMedia = Boolean(override?.carryMedia);
     const mediaNorm = (n: string) => buildComparisonKey(extractCleanTitle(n));
     const srcMediaIdx = new Map<any, LocalConsoleIndex | null>();
+    const extraKinds = override?.extraMediaKinds;
+    const srcExtraIdx = new Map<any, ExtraMediaIndex | null>();
+    const carrySaves = override?.carrySaves !== false;
     let mediaCopied = 0;
     let mediaGames = 0;
     let mediaSkipped = 0;
@@ -7297,11 +7324,34 @@ export function App() {
           if (idx && idx.mediaFiles === 0 && idx.fromGamelist === 0) idx = null;
           srcMediaIdx.set(srcDir, idx);
         }
-        if (!idx) return;
-        const res = await carryRomMedia(idx, srcStem, title, mediaNorm, destHome, newStem, override?.existingPolicy || 'keep_old');
-        mediaSkipped += res.skipped;
-        if (res.copied > 0) {
-          mediaCopied += res.copied;
+        let copied = 0;
+        if (idx && (!override?.mediaSlots || override.mediaSlots.size > 0)) {
+          const res = await carryRomMedia(
+            idx,
+            srcStem,
+            title,
+            mediaNorm,
+            destHome,
+            newStem,
+            override?.existingPolicy || 'keep_old',
+            override?.mediaSlots
+          );
+          mediaSkipped += res.skipped;
+          copied += res.copied;
+        }
+        // Фон, карты, мануалы и т. п. — если выбраны. / Fan art, maps, manuals etc. when selected.
+        if (extraKinds && extraKinds.size > 0) {
+          let ex = srcExtraIdx.get(srcDir);
+          if (ex === undefined) {
+            ex = await buildExtraMediaIndex(srcDir, extraKinds, () => stopRequestedRef.current).catch(() => null);
+            srcExtraIdx.set(srcDir, ex);
+          }
+          const res = await carryExtraMedia(ex, srcStem, title, destHome, newStem, override?.existingPolicy || 'keep_old');
+          mediaSkipped += res.skipped;
+          copied += res.copied;
+        }
+        if (copied > 0) {
+          mediaCopied += copied;
           mediaGames++;
         }
       } catch {}
@@ -7500,6 +7550,14 @@ export function App() {
           continue;
         }
 
+        // Хаки и переводы — в <консоль>/hackroms/ (правило проекта). / Hacks and translations into <console>/hackroms/.
+        let romRelFolder = relFolder;
+        const toHackDir = Boolean(override?.hacksToHackroms && isModded(r.mod));
+        if (toHackDir) {
+          destDirHandle = await destDirHandle.getDirectoryHandle(HACKROMS_DIR, { create: true });
+          romRelFolder = relFolder ? `${relFolder}/${HACKROMS_DIR}` : HACKROMS_DIR;
+        }
+
         let newFileName = computeCanonicalNameForRom(r, filenameConfig);
         if (policy === 'keep_both') {
           const taken = await dirNames(destDirHandle);
@@ -7512,11 +7570,24 @@ export function App() {
         await carryMediaFor(r.parentHandle, romStem(r.fileName), r.cleanTitle, destMediaHome, romStem(newFileName));
         // Сохранения из буфера едут в библиотеку вместе с ромом (копией или переносом, как сам ром).
         // Saves from the buffer go to the library with the ROM (copied or moved, like the ROM).
-        try {
-          await carryRomSaves(r.parentHandle, destDirHandle, romStem(r.fileName), romStem(newFileName), {
-            mode: combineMoveMode === 'move' ? 'move' : 'copy',
-          });
-        } catch {}
+        if (carrySaves) {
+          // Рядом с ромом и в его подпапках saves/ и states/. / Next to the ROM and in its saves/, states/ subfolders.
+          const saveSrcs: any[] = [r.parentHandle];
+          if (override && r.parentHandle) {
+            for (const sub of ['saves', 'states', 'savestates']) {
+              try {
+                saveSrcs.push(await r.parentHandle.getDirectoryHandle(sub));
+              } catch {}
+            }
+          }
+          for (const srcDir of saveSrcs) {
+            try {
+              await carryRomSaves(srcDir, destDirHandle, romStem(r.fileName), romStem(newFileName), {
+                mode: combineMoveMode === 'move' ? 'move' : 'copy',
+              });
+            } catch {}
+          }
+        }
 
         if (
           combineMoveMode === 'move' &&
@@ -7535,7 +7606,7 @@ export function App() {
         }
 
         movedOrCopied++;
-        const nextPath = relFolder ? `${relFolder}/${newFileName}` : newFileName;
+        const nextPath = romRelFolder ? `${romRelFolder}/${newFileName}` : newFileName;
         addLog(tf('app.buf.logToLib', { src: r.fileName, dst: nextPath }));
 
         if (policy === 'replace' && libMatch) {
@@ -7573,10 +7644,11 @@ export function App() {
           ...r,
           fileName: newFileName,
           canonicalName: newFileName,
-          sourceSubfolder: relFolder || t('cat.rootFolder'),
+          sourceSubfolder: romRelFolder || t('cat.rootFolder'),
           relativePath: nextPath,
           parentHandle: destDirHandle,
           targetDirHandle: destDirHandle,
+          mod: toHackDir && r.mod ? { ...r.mod, inHackFolder: true } : r.mod,
           mediaStatus: tf('app.buf.statusResolved', { file: newFileName }),
         });
       }
@@ -7718,6 +7790,8 @@ export function App() {
   const setupRunningRef = useRef(false);
   // Ответ на вопрос «ром уже в хранилище». / Answer to the "ROM already in the storage" question.
   const setupAskResolveRef = useRef<((p: BufferExistingPolicy | null) => void) | null>(null);
+  // Ответ «что переносить» (галочки после анализа папки-источника). / Answer to "what to carry".
+  const setupPickResolveRef = useRef<((sel: CarryCategory[] | null) => void) | null>(null);
   const setupFsSupported =
     typeof window !== 'undefined' && typeof (window as any).showDirectoryPicker === 'function';
 
@@ -7821,6 +7895,7 @@ export function App() {
   const handleSetupStop = () => {
     handleEmergencyStop();
     setupAskResolveRef.current?.(null);
+    setupPickResolveRef.current?.(null);
     setupRelayoutResolveRef.current?.(null);
     setSetupRun((prev) =>
       prev
@@ -8050,6 +8125,56 @@ export function App() {
           });
         }
 
+        // 3a. Что переносить: обходим всю папку-источник, считаем виды файлов (количество, размер)
+        //     и даём выбрать галочками. Без ответа мастер дальше не идёт.
+        // 3a. What to carry: walk the whole source folder, count file kinds (count, size) and let the
+        //     user tick what to carry. The wizard waits for the answer.
+        let carrySel: Set<CarryCategory> | null = null;
+        let looseFiles: Awaited<ReturnType<typeof inventorySourceFolder>>['loose'] = [];
+        if (!scanOwnFailed && !stopped()) {
+          setCurrentActionText(tf('carry.scanning', { name: own.name }));
+          const isRomFile = (name: string) => {
+            const dot = name.lastIndexOf('.');
+            return dot >= 0 && Boolean(EXT_TO_DEFAULT_CONSOLE[name.slice(dot).toLowerCase()]);
+          };
+          const inv = await inventorySourceFolder(own, isRomFile, stopped).catch(() => null);
+          if (stopped()) return;
+          if (inv) {
+            const romBytes = (r: ScannedRomFile) =>
+              (r.isMultiDisc && r.discs?.length ? r.discs : [r]).reduce(
+                (n, d) => n + (d.fileObj?.size || 0) + (d.companionFiles || []).reduce((m, c) => m + (c.size || 0), 0),
+                0
+              );
+            addRomsToInventory(
+              inv,
+              found.map((r) => ({ hack: isModded(r.mod) && !r.isMultiDisc, bytes: romBytes(r), path: r.relativePath }))
+            );
+            const rows = inventoryRows(inv);
+            const unified = result.storageMode === 'unified' && Boolean(result.layout);
+            const files = rows.reduce((n, r) => n + r.count, 0);
+            const bytes = rows.reduce((n, r) => n + r.bytes, 0);
+            addLog(
+              tf('carry.foundLog', {
+                list: rows.map((r) => `${t(`carry.cat.${r.id}`)} ${r.count}`).join(', '),
+              })
+            );
+            setCurrentActionText(t('carry.title'));
+            const answer = await new Promise<CarryCategory[] | null>((resolve) => {
+              setupPickResolveRef.current = resolve;
+              setSetupRun((prev) => (prev ? { ...prev, pick: { rows, unified, source: own.name, files, bytes } } : prev));
+            });
+            setupPickResolveRef.current = null;
+            setSetupRun((prev) => (prev ? { ...prev, pick: undefined } : prev));
+            if (!answer || stopped()) return;
+            carrySel = new Set<CarryCategory>(answer);
+            carrySel.add('roms');
+            looseFiles = inv.loose.filter((f) => carrySel!.has(f.category));
+            addLog(tf('carry.selectedLog', { list: [...carrySel].map((c) => t(`carry.cat.${c}`)).join(', ') }));
+            if (!carrySel.has('hacks')) found = found.filter((r) => !(isModded(r.mod) && !r.isMultiDisc));
+          }
+        }
+        const wantCarry = (c: CarryCategory) => !carrySel || carrySel.has(c);
+
         // Ромы, которые уже есть в хранилище: одинаковые пропускаются молча, про отличающиеся
         // спрашиваем один раз до копирования. / ROMs already in the storage: identical ones are
         // skipped silently, for differing ones we ask once before copying.
@@ -8058,7 +8183,9 @@ export function App() {
         // Service folders (single folder): BIOS, themes, emulators.
         const serviceDests: Partial<Record<ServiceKind, any>> =
           result.storageMode === 'unified' && result.layout
-            ? { bios: result.layout.dirs.bios, themes: result.layout.dirs.themes, emuls: result.layout.dirs.emuls }
+            ? Object.fromEntries(
+                SERVICE_KINDS.filter((k) => wantCarry(k)).map((k) => [k, result.layout!.dirs[k]])
+              )
             : {};
         let servicePlan: ServicePlanItem[] = [];
         if (Object.keys(serviceDests).length > 0 && !stopped()) {
@@ -8099,6 +8226,10 @@ export function App() {
               carryMedia: true,
               resume: true,
               existingPolicy,
+              mediaSlots: carrySel ? selectedMediaSlots(carrySel) : undefined,
+              extraMediaKinds: carrySel ? selectedExtraKinds(carrySel) : undefined,
+              carrySaves: wantCarry('saves'),
+              hacksToHackroms: true,
             });
             if (stopped()) return;
             updateSetupStage('transfer', {
@@ -8137,6 +8268,56 @@ export function App() {
             if (lastMsg) setCurrentActionText(lastMsg);
           } catch (e) {
             addLog(tf('buf.phase.failed', { step: 'BIOS / themes / emuls', err: errText(e) }));
+          }
+        }
+
+        // Патчи → <консоль>/patch/, читы → <консоль>/cheats/. Консоль — по ромам той же папки.
+        // Patches → <console>/patch/, cheats → <console>/cheats/. The console comes from the ROMs nearby.
+        if (looseFiles.length > 0 && !stopped()) {
+          setCurrentActionText(t('carry.looseRunning'));
+          const byDir = buildConsolesByDir(found);
+          const res = emptyLooseResult();
+          const dirCache = new Map<string, any>();
+          for (const f of looseFiles) {
+            if (stopped()) break;
+            const rel = f.dirRel ? `${f.dirRel}/${f.name}` : f.name;
+            const code = consoleForLooseFile(f.dirRel, byDir);
+            if (!code) {
+              res.unplaced.push(rel);
+              continue;
+            }
+            const sub = f.category === 'patches' ? PATCH_DIR : 'cheats';
+            const meta = CONSOLE_CATALOG[code] || CONSOLE_CATALOG.psx;
+            const path = [...resolveFolderPathForCatalogMode(code, meta.generationFolder).split('/').filter(Boolean), sub];
+            const key = path.join('/');
+            try {
+              let dir = dirCache.get(key);
+              if (!dir) {
+                dir = storage;
+                for (const seg of path) dir = await dir.getDirectoryHandle(seg, { create: true });
+                dirCache.set(key, dir);
+              }
+              await carryOneFile(f.handle, dir, f.name, existingPolicy, res);
+            } catch (e) {
+              addLog(tf('buf.phase.failed', { step: rel, err: errText(e) }));
+            }
+          }
+          const msg = tf('carry.looseDone', {
+            copied: res.copied,
+            same: res.same,
+            replaced: res.replaced,
+            kept: res.keptOld,
+            both: res.keptBoth,
+          });
+          addLog(msg);
+          setCurrentActionText(msg);
+          if (res.unplaced.length > 0) {
+            addLog(
+              tf('carry.looseUnplaced', {
+                count: res.unplaced.length,
+                list: res.unplaced.slice(0, 5).join(', ') + (res.unplaced.length > 5 ? '…' : ''),
+              })
+            );
           }
         }
       }
@@ -11993,6 +12174,7 @@ export function App() {
         onNavigate={handleTourNavigate}
         onAnswerExisting={(p) => setupAskResolveRef.current?.(p)}
         onAnswerRelayout={(yes) => setupRelayoutResolveRef.current?.(yes)}
+        onAnswerPick={(sel) => setupPickResolveRef.current?.(sel)}
       />
 
       {/* R36S (ArkOS / DarkOS) Media Preview Modal */}

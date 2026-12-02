@@ -89,6 +89,8 @@ if (OUT) fs.mkdirSync(OUT, { recursive: true });
         await click(relayoutAnswer === 'no' ? /^Оставить как есть/ : /^Перенести в выбранную схему/);
         continue;
       }
+      // Выбор «Что перенести» (PR о переносе из старой базы): берём набор по умолчанию. / Default carry choice.
+      if (await p.getByRole('button', { name: /^Перенести: / }).count()) { await p.getByRole('button', { name: /^Перенести: / }).first().click(); await p.waitForTimeout(400); continue; }
       if (/Уже есть в хранилище, но отличаются/.test(txt)) { await click(/^Не трогать/); continue; }
       if (/Библиотека готова/.test(txt)) break;
       if (Date.now() - start > 180000) { console.log(label, 'TIMEOUT'); break; }

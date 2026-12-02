@@ -22,6 +22,8 @@ import { loadAppSettings, type CatalogMode, type StorageModeSetting as StorageMo
 import type { ActiveStorageLayout } from '../utils/storageLayout';
 import { StorageModeSetting, catalogModeLabelKey } from './StorageModeSetting';
 import { effectiveCatalogMode } from '../utils/catalogLayout';
+import { SetupCarryPick, type CarryPickState } from './SetupCarryPick';
+import type { CarryCategory } from '../utils/sourceInventory';
 
 /**
  * Режим «клиент + сервер» скрыт, пока серверная часть не реализована.
@@ -549,6 +551,8 @@ export interface SetupRunState {
   ask?: { same: number; differ: number; examples: string[] };
   /** Вопрос: уже разложенное по другой схеме перенести в выбранную. / Question: move content laid out differently. */
   relayout?: { folders: number; files: number; examples: string[] };
+  /** Выбор: что переносить из папки-источника. / Choice: what to carry from the source folder. */
+  pick?: CarryPickState;
 }
 
 export type ExistingAnswer = 'replace' | 'keep_old' | 'keep_both';
@@ -584,6 +588,7 @@ interface SetupRunPanelProps {
   onNavigate: (target: TourTarget) => void;
   onAnswerExisting?: (answer: ExistingAnswer) => void;
   onAnswerRelayout?: (yes: boolean) => void;
+  onAnswerPick?: (sel: CarryCategory[]) => void;
 }
 
 const stageIcon = (status: SetupStageStatus) => {
@@ -610,6 +615,7 @@ export const SetupRunPanel: React.FC<SetupRunPanelProps> = ({
   onNavigate,
   onAnswerExisting,
   onAnswerRelayout,
+  onAnswerPick,
 }) => {
   const { t, tf } = useI18n();
   const [tourIdx, setTourIdx] = useState(0);
@@ -737,6 +743,9 @@ export const SetupRunPanel: React.FC<SetupRunPanelProps> = ({
                 ))}
               </div>
             </div>
+          )}
+          {run.pick && !run.finished && !run.stopped && (
+            <SetupCarryPick pick={run.pick} onAnswer={(sel) => onAnswerPick?.(sel)} />
           )}
           {run.ask && !run.finished && !run.stopped && (
             <div
