@@ -475,6 +475,7 @@ export const IT: TranslationDict = {
   'genre.puzzle': 'Puzzle / Logica',
   'genre.portmaster': 'PortMaster (Port PC)',
   'genre.other': 'Arcade / Classico',
+  'genre.unknown': "Genere sconosciuto",
   'diff.easy_relax': 'Facile / Relax',
   'diff.medium': 'Bilanciato',
   'diff.hardcore': 'Hardcore',
@@ -736,6 +737,8 @@ export const IT: TranslationDict = {
   'cat.age10': '10+ anni (Avventura e Corse)',
   'cat.age14': '14+ anni (Picchiaduro, RPG, Azione)',
   'cat.age18': '18+ anni (Horror e Adulti)',
+  'cat.ageUnknown': "Età sconosciuta",
+  'age.unknownShort': "età ?",
 
   'status.readyIdle': 'Pronto · Seleziona un gioco per vedere copertina e video breve',
   'status.stoppedByUser': 'Operazione interrotta dall’utente tramite STOP. Controlli sbloccati.',

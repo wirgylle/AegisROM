@@ -1619,7 +1619,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           consoleShort: (rec.consoleShort || rec.consoleCode || 'PSX').toUpperCase(),
           bitness: rec.bitness || rec.generationShort || '32-bit',
           region: rec.region || (rec.isRussian ? 'RUS' : 'USA'),
-          genre: rec.genre || t('genre.action'),
+          genre: rec.genre || '',
           year: Number(rec.year) || 1998,
           size:
             rec.size ||
@@ -1868,9 +1868,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             ? t('cat.bit16')
             : t('cat.bit32_64');
       } else if (sidebarGroupBy === 'genre') {
-        const primaryGenre = (g.genre || t('app.miscGenre')).split('/')[0].trim();
-        key = primaryGenre;
-        label = localizeGenre(primaryGenre, t);
+        const primaryGenre = g.genre ? g.genre.split('/')[0].trim() : '';
+        key = primaryGenre || 'unknown';
+        label = primaryGenre ? localizeGenre(primaryGenre, t) : t('genre.unknown');
       } else {
         // 'age'
         key = g.ageRating;
@@ -1881,7 +1881,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             ? t('cat.age10')
             : g.ageRating === '14+'
             ? t('cat.age14')
-            : t('cat.age18');
+            : g.ageRating === '18+'
+            ? t('cat.age18')
+            : t('cat.ageUnknown');
       }
 
       const prev = map.get(key);
@@ -1894,7 +1896,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
     const list = Array.from(map.values());
     if (sidebarGroupBy === 'age') {
-      const order: Record<string, number> = { '6+': 1, '10+': 2, '14+': 3, '18+': 4 };
+      const order: Record<string, number> = { '6+': 1, '10+': 2, '14+': 3, '18+': 4, unknown: 5 };
       list.sort((a, b) => (order[a.key] || 99) - (order[b.key] || 99));
     } else if (sidebarGroupBy === 'bitness') {
       const order: Record<string, number> = { '8-bit': 1, '16-bit': 2, '32/64-bit': 3 };

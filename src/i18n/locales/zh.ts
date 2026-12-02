@@ -475,6 +475,7 @@ export const ZH: TranslationDict = {
   'genre.puzzle': '益智 / 逻辑',
   'genre.portmaster': 'PortMaster (PC移植)',
   'genre.other': '街机 / 经典',
+  'genre.unknown': "类型未知",
   'diff.easy_relax': '简单 / 休闲',
   'diff.medium': '适中',
   'diff.hardcore': '硬核',
@@ -736,6 +737,8 @@ export const ZH: TranslationDict = {
   'cat.age10': '10+ 岁（冒险与竞速）',
   'cat.age14': '14+ 岁（格斗、RPG、动作）',
   'cat.age18': '18+ 岁（恐怖与成人向）',
+  'cat.ageUnknown': "年龄未知",
+  'age.unknownShort': "年龄 ?",
 
   'status.readyIdle': '就绪 · 选择游戏以预览封面图与短视频',
   'status.stoppedByUser': '用户已通过“停止”按钮终止操作，所有控制已解锁。',

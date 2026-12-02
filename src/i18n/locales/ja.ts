@@ -475,6 +475,7 @@ export const JA: TranslationDict = {
   'genre.puzzle': 'パズル / ロジック',
   'genre.portmaster': 'PortMaster (PC移植)',
   'genre.other': 'アーケード / クラシック',
+  'genre.unknown': "ジャンル不明",
   'diff.easy_relax': 'かんたん / リラックス',
   'diff.medium': '標準',
   'diff.hardcore': '高難易度',
@@ -736,6 +737,8 @@ export const JA: TranslationDict = {
   'cat.age10': '10歳以上（アドベンチャー・レース）',
   'cat.age14': '14歳以上（格闘・RPG・アクション）',
   'cat.age18': '18歳以上（ホラー・アダルト）',
+  'cat.ageUnknown': "年齢不明",
+  'age.unknownShort': "年齢 ?",
 
   'status.readyIdle': '待機中 · ゲームを選択するとカバー画像とショート動画を表示します',
   'status.stoppedByUser': '停止ボタンにより操作が中断されました。すべての操作が解除されました。',

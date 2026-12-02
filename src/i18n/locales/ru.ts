@@ -475,6 +475,7 @@ export const RU: TranslationDict = {
   'genre.puzzle': 'Головоломка / Логика',
   'genre.portmaster': 'PortMaster (ПК-порт)',
   'genre.other': 'Аркада / Классика',
+  'genre.unknown': "Жанр неизвестен",
   'diff.easy_relax': 'Лёгкая / Релакс',
   'diff.medium': 'Средняя',
   'diff.hardcore': 'Хардкор',
@@ -736,6 +737,8 @@ export const RU: TranslationDict = {
   'cat.age10': '10+ лет (Приключения и гонки)',
   'cat.age14': '14+ лет (Файтинги, RPG, экшен)',
   'cat.age18': '18+ лет (Хорроры и взрослые)',
+  'cat.ageUnknown': "Возраст неизвестен",
+  'age.unknownShort': "возраст ?",
 
   'status.readyIdle': 'Готов к работе · Выберите игру для предпросмотра обложки и короткого видео',
   'status.stoppedByUser': '⏹ Операция остановлена пользователем по кнопке «СТОП». Все кнопки разблокированы.',

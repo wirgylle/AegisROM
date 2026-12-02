@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { EN, type TranslationDict } from './locales/en';
+import { isUnknownGenre } from '../utils/gameMeta';
 import { RU } from './locales/ru';
 import { DE } from './locales/de';
 import { ES } from './locales/es';
@@ -267,8 +268,10 @@ export function useI18n(): I18nContextValue {
  * Localizes genre strings extracted from catalogs or ROM metadata across all 9 languages.
  */
 export function localizeGenre(rawGenre: string | undefined, t: (k: string, fb?: string) => string): string {
+  // Пусто или заглушка старых версий — «Жанр неизвестен» (QA B6). / Empty or an old placeholder: "Genre unknown".
+  if (isUnknownGenre(rawGenre)) return t('genre.unknown');
   const g = (rawGenre || '').trim().toLowerCase();
-  if (!g || g === 'прочее' || g === 'other' || g === 'arcade' || g === 'classic') {
+  if (g === 'прочее' || g === 'other' || g === 'arcade' || g === 'classic') {
     return t('genre.other', rawGenre);
   }
   if (g.includes('portmaster')) return t('genre.portmaster', rawGenre);

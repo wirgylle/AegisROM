@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, CheckCircle2, FolderPlus, Layers, LibraryBig, Pencil, Plus } from 'lucide-react';
 import type { EnrichedBuildGame } from '../utils/buildsAndConverterEngine';
-import { localizeGenre, useI18n } from '../i18n/translations';
+import { localizeGenre, tStatic, useI18n } from '../i18n/translations';
+
+/** Возраст для подписи: «возраст ?», если неизвестен (QA B6). / Age for captions: "age ?" when unknown. */
+const ageText = (a: string) => (a === 'unknown' ? tStatic('age.unknownShort') : a);
 import { MEDIA_FRAME_RATIO, mediaCandidates, mediaSetOf, type MediaKind, type PickedMedia } from '../utils/mediaKinds';
 import { DEFAULT_MEDIA_PREFS, type LibraryMediaPrefs } from './LibraryViewControls';
 
@@ -264,7 +267,7 @@ const MemoGridCard = React.memo<MemoGridCardProps>(
             <span className="truncate">
               {game.discCount && game.discCount > 1
                 ? `${game.year} · ${discLabel}`
-                : `${game.year} · ${game.ageRating}`}
+                : `${game.year} · ${ageText(game.ageRating)}`}
             </span>
             <span className="shrink-0 whitespace-nowrap">{game.size}</span>
           </div>
@@ -376,9 +379,9 @@ const MemoCompactRow = React.memo<MemoCompactRowProps>(
       </td>
       <td
         className="px-3 text-slate-600 dark:text-slate-400 truncate align-middle"
-        title={`${genreLabel} (${game.ageRating})`}
+        title={`${genreLabel} (${ageText(game.ageRating)})`}
       >
-        {genreLabel} ({game.ageRating})
+        {genreLabel} ({ageText(game.ageRating)})
       </td>
       <td className="px-3 font-mono whitespace-nowrap align-middle">
         <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 font-bold text-[10px]">
@@ -507,7 +510,7 @@ const MemoEditorRow = React.memo<MemoEditorRowProps>(
         </div>
       </td>
       <td className="px-3 font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap truncate align-middle">
-        {game.consoleShort} · {game.discCount && game.discCount > 1 ? discLabel : game.bitnessGroup} · {game.ageRating}
+        {game.consoleShort} · {game.discCount && game.discCount > 1 ? discLabel : game.bitnessGroup} · {ageText(game.ageRating)}
       </td>
       <td
         className="px-3 text-emerald-700 dark:text-emerald-400 font-semibold truncate align-middle"

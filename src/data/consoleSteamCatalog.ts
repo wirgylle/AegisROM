@@ -922,7 +922,8 @@ export function inferGenreAndYear(cleanTitle: string, consoleCode: string): {
 } {
   const t = cleanTitle.toLowerCase();
 
-  let genre = 'Action / Экшен';
+  // Нет совпадения — жанр неизвестен (QA B6). / No match: genre unknown.
+  let genre = '';
   if (
     t.includes('final fantasy') ||
     t.includes('chrono') ||

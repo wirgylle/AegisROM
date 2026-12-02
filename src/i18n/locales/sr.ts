@@ -475,6 +475,7 @@ export const SR: TranslationDict = {
   'genre.puzzle': 'Logička / Zagonetka',
   'genre.portmaster': 'PortMaster (PC Port)',
   'genre.other': 'Arkada / Klasik',
+  'genre.unknown': "Žanr nepoznat",
   'diff.easy_relax': 'Laka / Relaks',
   'diff.medium': 'Umerena',
   'diff.hardcore': 'Hardkor',
@@ -736,6 +737,8 @@ export const SR: TranslationDict = {
   'cat.age10': '10+ god (Avanture i trke)',
   'cat.age14': '14+ god (Tuče, RPG, akcija)',
   'cat.age18': '18+ god (Horori i za odrasle)',
+  'cat.ageUnknown': "Uzrast nepoznat",
+  'age.unknownShort': "uzrast ?",
 
   'status.readyIdle': 'Spreman · Izaberite igru za pregled omota i kratkog videa',
   'status.stoppedByUser': 'Operacija zaustavljena dugmetom STOP. Sve kontrole su otključane.',

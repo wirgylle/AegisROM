@@ -473,6 +473,7 @@ export const EN = {
   'genre.puzzle': 'Puzzle / Logic',
   'genre.portmaster': 'PortMaster (PC Port)',
   'genre.other': 'Arcade / Classic',
+  'genre.unknown': "Genre unknown",
   'diff.easy_relax': 'Relax / Easy',
   'diff.medium': 'Balanced',
   'diff.hardcore': 'Hardcore',
@@ -734,6 +735,8 @@ export const EN = {
   'cat.age10': '10+ yrs (Adventure & Racing)',
   'cat.age14': '14+ yrs (Fighting, RPG, Action)',
   'cat.age18': '18+ yrs (Horror & Mature)',
+  'cat.ageUnknown': "Age unknown",
+  'age.unknownShort': "age ?",
 
   'status.readyIdle': 'Ready · Select a game to preview cover art & short video',
   'status.stoppedByUser': 'Operation stopped by user via STOP button. All controls unlocked.',
