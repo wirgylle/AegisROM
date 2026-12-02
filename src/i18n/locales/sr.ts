@@ -816,6 +816,7 @@ export const SR: TranslationDict = {
   // PortMaster Tab & Engine extra keys
   'pm.retryBtn': 'Pokušaj ponovo',
   'pm.loadingCatalog': 'Učitavanje kataloga sa portmaster.games...',
+  'pm.notLoadedMsg': "PortMaster katalog još nije preuzet. Preuzima se sa portmaster.games samo na dugme „Osveži katalog“, a zatim se otvara iz keša bez mreže.",
   'pm.foundSummary': 'Pronađeno portova: {count} (strana {page} od {total})',
   'pm.defaultDesc': 'Zvanični PortMaster port zajednice za prenosne Linux konzole (R36S / Anbernic / ROCKNIX).',
   'pm.manualPathPlaceholder': 'Npr. C:\\Steam\\steamapps\\common\\... ili putanja do fajlova igre',

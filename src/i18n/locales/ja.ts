@@ -816,6 +816,7 @@ export const JA: TranslationDict = {
   // PortMaster Tab & Engine extra keys
   'pm.retryBtn': '再試行',
   'pm.loadingCatalog': 'portmaster.games から最新カタログを読み込み中...',
+  'pm.notLoadedMsg': "PortMaster カタログはまだダウンロードされていません。「カタログ更新」を押したときだけ portmaster.games から取得し、その後はネットなしでキャッシュから開きます。",
   'pm.foundSummary': '{count}個のポートが見つかりました（{page} / {total} ページ）',
   'pm.defaultDesc': '携帯Linuxゲーム機（R36S / Anbernic / ROCKNIX）向けの公式PortMasterコミュニティポート。',
   'pm.manualPathPlaceholder': '例: C:\\Steam\\steamapps\\common\\... または Linux/ports パス',

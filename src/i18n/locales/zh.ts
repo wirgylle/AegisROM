@@ -816,6 +816,7 @@ export const ZH: TranslationDict = {
   // PortMaster Tab & Engine extra keys
   'pm.retryBtn': '重试',
   'pm.loadingCatalog': '正在从 portmaster.games 加载实时目录...',
+  'pm.notLoadedMsg': "PortMaster 目录尚未下载。只有点击“刷新目录”时才会从 portmaster.games 获取，之后无需联网即从缓存打开。",
   'pm.foundSummary': '共找到 {count} 款移植游戏（第 {page} / {total} 页）',
   'pm.defaultDesc': '适用于开源 Linux 掌机（R36S / Anbernic / ROCKNIX）的 PortMaster 社区官方移植作品。',
   'pm.manualPathPlaceholder': '例：C:\\Steam\\steamapps\\common\\... 或 Linux/ports 路径',

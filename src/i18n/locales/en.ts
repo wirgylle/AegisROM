@@ -814,6 +814,7 @@ export const EN = {
   // PortMaster Tab & Engine extra keys
   'pm.retryBtn': 'Retry',
   'pm.loadingCatalog': 'Loading live catalog from portmaster.games...',
+  'pm.notLoadedMsg': "The PortMaster catalog is not downloaded yet. It is fetched from portmaster.games only when you press \"Refresh Catalog\", then opens from the cache without network.",
   'pm.foundSummary': 'Found {count} ports (page {page} of {total})',
   'pm.defaultDesc': 'Official PortMaster community port for handheld Linux consoles (R36S / Anbernic / ROCKNIX).',
   'pm.manualPathPlaceholder': 'E.g. C:\\Steam\\steamapps\\common\\... or Linux/ports path',

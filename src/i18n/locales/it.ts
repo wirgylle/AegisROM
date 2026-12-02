@@ -816,6 +816,7 @@ export const IT: TranslationDict = {
   // PortMaster Tab & Engine extra keys
   'pm.retryBtn': 'Riprova',
   'pm.loadingCatalog': 'Caricamento catalogo live da portmaster.games...',
+  'pm.notLoadedMsg': "Il catalogo PortMaster non è ancora scaricato. Viene preso da portmaster.games solo premendo «Aggiorna catalogo», poi si apre dalla cache senza rete.",
   'pm.foundSummary': 'Trovati {count} port (pagina {page} di {total})',
   'pm.defaultDesc': 'Port ufficiale della community PortMaster per console Linux portatili (R36S / Anbernic / ROCKNIX).',
   'pm.manualPathPlaceholder': 'Es. C:\\Steam\\steamapps\\common\\... o percorso Linux/ports',
