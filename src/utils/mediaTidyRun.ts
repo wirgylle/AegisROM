@@ -75,17 +75,22 @@ export const isTidyBusy = (s: TidyRunState = state) => s.phase === 'planning' ||
 const isAbort = (e: unknown) => (e as any)?.name === 'AbortError';
 
 /** Строит план для папки. / Builds the plan for a folder. */
-export async function startTidyPlan(root: any): Promise<void> {
+export async function startTidyPlan(
+  root: any,
+  // Папка раскладки проекта для папки ромов (в «Единой папке» — зеркало в media/).
+  // The project layout folder for a ROM folder (the media/ mirror in single-folder mode).
+  opts: { targetFor?: (romDir: any) => Promise<any> } = {}
+): Promise<void> {
   if (isTidyBusy()) return;
   controller = new AbortController();
   const signal = controller.signal;
   set({ ...INITIAL, phase: 'planning', rootName: root?.name || '', startedAt: Date.now() });
   try {
-    const consoles = await findConsoleDirsWithMedia(root);
+    const consoles = await findConsoleDirsWithMedia(root, 4, opts.targetFor);
     let total = 0;
     for (const c of consoles) {
       set({ current: c.path || root.name }, false);
-      total += await countConsoleMediaFiles(c.dir as any, signal);
+      total += await countConsoleMediaFiles(c.dir as any, signal, { direct: c.direct, targetDir: c.targetDir });
     }
     set({ total, done: 0 });
     const out: ConsoleNormPlan[] = [];
@@ -93,6 +98,9 @@ export async function startTidyPlan(root: any): Promise<void> {
     for (const c of consoles) {
       const p = await planConsoleMedia(c.dir as any, c.path || root.name, {
         signal,
+        romDir: c.romDir,
+        targetDir: c.targetDir,
+        direct: c.direct,
         onFile: (rel) => {
           done++;
           set({ done, current: `${c.path || root.name}/${rel}` }, false);

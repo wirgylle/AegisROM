@@ -8,6 +8,7 @@ import { MULTI_DBS_DISK_KEY, writeDiskValue } from './nativeStorage';
 import { reviveNativeHandle } from './nativeFs';
 import { MediaKindIndex, stripBlobMedia, stripMediaSuffix } from './mediaKinds';
 import { isManualFile, isNonCoverDir, manualStem } from './skraperMedia';
+import { ScanMediaIndex } from './scanMediaIndex';
 import { classifyGameMediaFile, gameMediaNameKey, NON_COVER_KINDS, type GameMediaKind } from './gameMediaKinds';
 
 const IDB_NAME = 'AegisROM_FS_Handles_v5';
@@ -185,6 +186,11 @@ export interface HydratedMediaIndex {
    * Which media kinds a name has (cover, fan art, maps, cartridge, manual…), for the "Media" filter.
    */
   kindsByStem: Map<string, Set<GameMediaKind>>;
+  /**
+   * Те же картинки и видео с путём файла: ром берёт медиа из своей папки консоли (иерархия папок).
+   * The same images and videos with their paths: a ROM takes media from its own console folder.
+   */
+  scoped: ScanMediaIndex<File>;
 }
 
 /** Виды медиа строки по индексу. / A row's media kinds from the index. */
@@ -217,6 +223,7 @@ export async function collectLocalMediaFromHandle(
   const kinds = new MediaKindIndex<File>();
   const manualsByStem = new Map<string, { file: File; path: string }>();
   const kindsByStem = new Map<string, Set<GameMediaKind>>();
+  const scoped = new ScanMediaIndex<File>();
 
   const registerFile = (file: File, dirName: string, path: string) => {
     const low = file.name.toLowerCase();
@@ -260,6 +267,7 @@ export async function collectLocalMediaFromHandle(
       if (anySuffix && !imagesByStem.has(anySuffix)) imagesByStem.set(anySuffix, file);
       kinds.addFile([rawNoExt, strippedSuffix, anySuffix, normKey], file.name, dirName, file);
     }
+    scoped.add(isImg ? [rawNoExt, strippedSuffix, stripMediaSuffix(file.name).toLowerCase(), normKey] : [rawNoExt, strippedSuffix, normKey], file.name, dirName, path, file, isVid);
   };
 
   async function walk(dirHandle: any, depth: number, prefix: string) {
@@ -286,7 +294,7 @@ export async function collectLocalMediaFromHandle(
 
   await walk(rootHandle, 0, '');
   for (const extra of extraRoots) if (extra && extra !== rootHandle) await walk(extra, 0, '');
-  return { imagesByStem, videosByStem, kinds, manualsByStem, kindsByStem };
+  return { imagesByStem, videosByStem, kinds, manualsByStem, kindsByStem, scoped };
 }
 
 /**

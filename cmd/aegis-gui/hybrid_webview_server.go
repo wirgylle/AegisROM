@@ -509,13 +509,14 @@ func runHybridModernDesktopApp() bool {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		var req struct {
 			LibraryPath string                      `json:"libraryPath"`
+			MediaRoots  []string                    `json:"mediaRoots"`
 			Items       []aegisapi.ResolveMediaItem `json:"items"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "results": []interface{}{}})
 			return
 		}
-		results := aegisapi.ResolveLocalMedia(req.LibraryPath, req.Items, "/api/native/fs/media?path=")
+		results := aegisapi.ResolveLocalMedia(req.LibraryPath, req.Items, "/api/native/fs/media?path=", req.MediaRoots...)
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "results": results})
 	})
 

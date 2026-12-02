@@ -1417,8 +1417,14 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     pathHint?: string
   ) => {
     if (!onResolveMediaForDbRows || rows.length === 0) return;
+    // Догадка libretro (её ставит база, если локальной обложки не было) не мешает искать свою картинку в папках.
+    // A libretro guess (the database sets it when no local cover was known) must not block the folder lookup.
     const needsHydration = rows.some(
-      (r) => !r.boxArtUrl || isDeadOrLocalBlobUrl(r.boxArtUrl) || isDeadOrLocalBlobUrl(r.videoUrl)
+      (r) =>
+        !r.boxArtUrl ||
+        isDeadOrLocalBlobUrl(r.boxArtUrl) ||
+        isDeadOrLocalBlobUrl(r.videoUrl) ||
+        r.boxArtUrl.startsWith('https://thumbnails.libretro.com/')
     );
     if (!needsHydration) return;
     const hydrated = await onResolveMediaForDbRows(rows, pathHint);
