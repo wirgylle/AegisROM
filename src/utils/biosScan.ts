@@ -21,7 +21,10 @@ export interface BiosScanCache {
 
 export async function scanBiosDirectory(
   root: any,
-  onProgress?: (done: number, current: string) => void
+  onProgress?: (done: number, current: string) => void,
+  // Файл не прочитался: раньше молча пропускался, и при сбое скан выглядел как «ничего не найдено».
+  // A file could not be read: it used to be skipped silently, so a failure looked like "nothing found".
+  onUnreadable?: (relPath: string, err: unknown) => void
 ): Promise<ScannedBiosFile[]> {
   const out: ScannedBiosFile[] = [];
   const walk = async (dir: any, prefix: string, depth: number) => {
@@ -39,8 +42,9 @@ export async function scanBiosDirectory(
         const bytes = new Uint8Array(await file.arrayBuffer());
         out.push({ relPath: rel, size: file.size, md5: md5Hex(bytes), crc32: calculateCRC32(bytes) });
         onProgress?.(out.length, rel);
-      } catch {
-        // Нет доступа к файлу — пропускаем.
+      } catch (err) {
+        // Нет доступа к файлу — пропускаем, но сообщаем. / No access to the file: skip it, but report it.
+        onUnreadable?.(rel, err);
       }
     }
   };

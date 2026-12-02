@@ -70,8 +70,9 @@ func isRunningFromAnyInstalledDir() bool {
 }
 
 func promptSelectFolderDialog(title, initialDir string) (string, error) {
-	chosen := winsetup.BrowseForFolder(0, title)
-	return chosen, nil
+	// Поверх приложения, со стартовой папкой (dialog_foreground_windows.go).
+	// On top of the app, with a start folder (dialog_foreground_windows.go).
+	return strings.TrimSpace(browseForFolderOnTop(title, initialDir)), nil
 }
 
 func copySelfExePayload(destExe string) error {

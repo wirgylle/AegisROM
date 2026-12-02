@@ -305,16 +305,22 @@ func promptSelectExeOrFile(title, filter string) (string, error) {
 	fileBuf := make([]uint16, 1024)
 	winFilter := strings.ReplaceAll(filter, "|", "\x00") + "\x00\x00"
 	filterUTF16 := utf16.Encode([]rune(winFilter))
-	ofn := OPENFILENAMEW{
-		LStructSize:  uint32(unsafe.Sizeof(OPENFILENAMEW{})),
-		LpstrFilter:  &filterUTF16[0],
-		NFilterIndex: 1,
-		LpstrFile:    &fileBuf[0],
-		NMaxFile:     uint32(len(fileBuf)),
-		LpstrTitle:   utf16Ptr(title),
-		Flags:        OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER,
-	}
-	ret, _, _ := procGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
+	var ret uintptr
+	// Поверх приложения: владелец — временное окно поверх всех (dialog_foreground_windows.go).
+	// On top of the app: the owner is a temporary topmost window (dialog_foreground_windows.go).
+	withForegroundDialogOwner(func(owner uintptr) {
+		ofn := OPENFILENAMEW{
+			LStructSize:  uint32(unsafe.Sizeof(OPENFILENAMEW{})),
+			HwndOwner:    owner,
+			LpstrFilter:  &filterUTF16[0],
+			NFilterIndex: 1,
+			LpstrFile:    &fileBuf[0],
+			NMaxFile:     uint32(len(fileBuf)),
+			LpstrTitle:   utf16Ptr(title),
+			Flags:        OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER,
+		}
+		ret, _, _ = procGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
+	})
 	if ret == 0 {
 		return "", nil
 	}
