@@ -1323,6 +1323,7 @@ export const SR: TranslationDict = {
   'app.db.restoredLog': 'AegisDB baza vraćena ({count} igara od NES do PS3/Switch/Xbox).',
   'app.db.deltaSyncLog': '⚡ AegisDB delta-sinhronizacija gotova za 0.2s! Stalna baza: {count} igara.',
   'app.db.cacheSyncLog': '⚡ Lokalni keš baze sinhronizovan.',
+  'app.perm.legacyBrowserFolders': '📂 Ponovo izaberite ove fascikle: {names}. Datoteke sada upisuje sama aplikacija, bez pitanja pregledača „Sačuvati datoteku?“, pa se stari pristup pregledača više ne koristi.',
   'app.perm.restoredLog': '🔓 Automatski vraćen pristup sačuvanim folderima ({names}) bez ponovnog upita!',
   'app.perm.grantedLog': '🔓 Pristup folderima ({names}) vraćen! Lokalne slike i upis su spremni.',
   'app.download.setupStart': 'Preuzimanje AegisROM-Setup-v0.7.2-dev-Win11-x64.exe (GUI instaler u jednom fajlu)...',

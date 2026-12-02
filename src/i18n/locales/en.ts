@@ -1321,6 +1321,7 @@ export const EN = {
   'app.db.restoredLog': 'AegisDB database restored ({count} games from NES to PS3/Switch/Xbox).',
   'app.db.deltaSyncLog': '⚡ AegisDB delta-sync done in 0.2s! Permanent DB: {count} games (no rescan needed).',
   'app.db.cacheSyncLog': '⚡ Local DB cache synced.',
+  'app.perm.legacyBrowserFolders': '📂 Pick these folders again: {names}. Files are now written directly by the app, without browser "Save file?" prompts, so the old browser folder access is not used.',
   'app.perm.restoredLog': '🔓 Auto-restored access to saved folders ({names}) without re-prompting!',
   'app.perm.grantedLog': '🔓 Access restored to folders ({names})! Local covers and file writes ready.',
   'app.download.setupStart': 'Downloading AegisROM-Setup-v0.7.2-dev-Win11-x64.exe (1-file GUI installer, no .bat/.ps1)...',
