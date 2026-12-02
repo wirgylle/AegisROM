@@ -51,7 +51,7 @@ var setupTexts = map[string]map[string]string{
 		"src.profile":       "Профиль пользователя",
 		"src.drive":         "Диск %s",
 		"src.shortcut":      "Ярлык: %s",
-		"shortcut.desc":     "AegisROM v%s (Beta) — менеджер библиотек ромов, R36S и PortMaster",
+		"shortcut.desc":     "AegisROM v%s (Beta) — менеджер библиотек ромов",
 	},
 	"en": {
 		"window.title":      "AegisROM v%s (Beta) Setup",
@@ -101,7 +101,7 @@ var setupTexts = map[string]map[string]string{
 		"src.profile":       "User profile",
 		"src.drive":         "Drive %s",
 		"src.shortcut":      "Shortcut: %s",
-		"shortcut.desc":     "AegisROM v%s (Beta) — ROM library manager, R36S and PortMaster",
+		"shortcut.desc":     "AegisROM v%s (Beta) — ROM library manager",
 	},
 	"de": {
 		"window.title":      "AegisROM v%s (Beta) Setup",
@@ -151,7 +151,7 @@ var setupTexts = map[string]map[string]string{
 		"src.profile":       "Benutzerprofil",
 		"src.drive":         "Laufwerk %s",
 		"src.shortcut":      "Verknüpfung: %s",
-		"shortcut.desc":     "AegisROM v%s (Beta) — ROM-Bibliotheksverwaltung, R36S und PortMaster",
+		"shortcut.desc":     "AegisROM v%s (Beta) — ROM-Bibliotheksverwaltung",
 	},
 	"es": {
 		"window.title":      "Instalación de AegisROM v%s (Beta)",
@@ -201,7 +201,7 @@ var setupTexts = map[string]map[string]string{
 		"src.profile":       "Perfil de usuario",
 		"src.drive":         "Unidad %s",
 		"src.shortcut":      "Acceso directo: %s",
-		"shortcut.desc":     "AegisROM v%s (Beta) — gestor de bibliotecas de ROMs, R36S y PortMaster",
+		"shortcut.desc":     "AegisROM v%s (Beta) — gestor de bibliotecas de ROMs",
 	},
 	"ja": {
 		"window.title":      "AegisROM v%s (Beta) セットアップ",
@@ -251,7 +251,7 @@ var setupTexts = map[string]map[string]string{
 		"src.profile":       "ユーザー プロファイル",
 		"src.drive":         "ドライブ %s",
 		"src.shortcut":      "ショートカット: %s",
-		"shortcut.desc":     "AegisROM v%s (Beta) — ROM ライブラリ マネージャー、R36S と PortMaster",
+		"shortcut.desc":     "AegisROM v%s (Beta) — ROM ライブラリ マネージャー",
 	},
 	"zh": {
 		"window.title":      "AegisROM v%s (Beta) 安装程序",
@@ -301,7 +301,7 @@ var setupTexts = map[string]map[string]string{
 		"src.profile":       "用户配置文件",
 		"src.drive":         "磁盘 %s",
 		"src.shortcut":      "快捷方式: %s",
-		"shortcut.desc":     "AegisROM v%s (Beta) — ROM 库管理器、R36S 和 PortMaster",
+		"shortcut.desc":     "AegisROM v%s (Beta) — ROM 库管理器",
 	},
 	"sr": {
 		"window.title":      "Instalacija AegisROM v%s (Beta)",
@@ -351,7 +351,7 @@ var setupTexts = map[string]map[string]string{
 		"src.profile":       "Korisnički profil",
 		"src.drive":         "Disk %s",
 		"src.shortcut":      "Prečica: %s",
-		"shortcut.desc":     "AegisROM v%s (Beta) — menadžer biblioteka ROM-ova, R36S i PortMaster",
+		"shortcut.desc":     "AegisROM v%s (Beta) — menadžer biblioteka ROM-ova",
 	},
 	"fr": {
 		"window.title":      "Installation d'AegisROM v%s (Beta)",
@@ -401,7 +401,7 @@ var setupTexts = map[string]map[string]string{
 		"src.profile":       "Profil utilisateur",
 		"src.drive":         "Disque %s",
 		"src.shortcut":      "Raccourci : %s",
-		"shortcut.desc":     "AegisROM v%s (Beta) — gestionnaire de bibliothèques de ROMs, R36S et PortMaster",
+		"shortcut.desc":     "AegisROM v%s (Beta) — gestionnaire de bibliothèques de ROMs",
 	},
 	"it": {
 		"window.title":      "Installazione di AegisROM v%s (Beta)",
@@ -451,6 +451,6 @@ var setupTexts = map[string]map[string]string{
 		"src.profile":       "Profilo utente",
 		"src.drive":         "Disco %s",
 		"src.shortcut":      "Collegamento: %s",
-		"shortcut.desc":     "AegisROM v%s (Beta) — gestore di librerie di ROM, R36S e PortMaster",
+		"shortcut.desc":     "AegisROM v%s (Beta) — gestore di librerie di ROM",
 	},
 }
