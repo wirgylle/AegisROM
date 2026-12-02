@@ -23,7 +23,7 @@ const EN: Dict = {
   'series.toggle': 'Series',
   'series.toggleHint': 'In “All”, show one card per game line: Final Fantasy, Final Fantasy VII, Final Fantasy Tactics and so on are grouped under “Final Fantasy”. Collections group one game across consoles.',
   'series.countSuffix': 'series',
-  'coll.countN': '{count} {count:one=collection|other=collections}',
+  'coll.countN': 'collections & series: {count}',
   'series.countN': '{count} series',
   'series.openHint': 'Series “{name}”: {count} games on {consoles}. Click to see them all.',
   'series.modalTitle': '{title}: the whole series',
@@ -68,7 +68,7 @@ const RU: Dict = {
   'series.toggle': 'Серии',
   'series.toggleHint': 'В разделе «Все» одна карточка на линейку: Final Fantasy, Final Fantasy VII, Final Fantasy Tactics и другие части собраны под «Final Fantasy». Коллекции собирают одну игру с разных консолей.',
   'series.countSuffix': 'серий',
-  'coll.countN': '{count} {count:one=коллекция|few=коллекции|many=коллекций|other=коллекции}',
+  'coll.countN': 'коллекций и серий: {count}',
   'series.countN': '{count} {count:one=серия|few=серии|many=серий|other=серии}',
   'series.openHint': 'Серия «{name}»: игр {count} ({consoles}). Нажмите, чтобы увидеть все.',
   'series.modalTitle': '{title}: вся серия',
@@ -99,6 +99,7 @@ const RU: Dict = {
 // Other languages: only buttons and titles, the rest falls back to English.
 const DE: Dict = {
   'coll.toggle': 'Sammlungen',
+  'coll.countN': 'Sammlungen und Serien: {count}',
   'series.toggle': 'Serien',
   'series.toggleHint': 'In „Alle“ eine Karte pro Spielreihe: Final Fantasy, Final Fantasy VII, Final Fantasy Tactics usw. unter „Final Fantasy“.',
   'series.countSuffix': 'Serien',
@@ -108,6 +109,7 @@ const DE: Dict = {
 };
 const ES: Dict = {
   'coll.toggle': 'Colecciones',
+  'coll.countN': 'colecciones y series: {count}',
   'series.toggle': 'Series',
   'series.toggleHint': 'En «Todos», una tarjeta por saga: Final Fantasy, Final Fantasy VII, Final Fantasy Tactics, etc. bajo «Final Fantasy».',
   'series.countSuffix': 'series',
@@ -117,6 +119,7 @@ const ES: Dict = {
 };
 const FR: Dict = {
   'coll.toggle': 'Collections',
+  'coll.countN': 'collections et séries : {count}',
   'series.toggle': 'Séries',
   'series.toggleHint': 'Dans « Tous », une carte par série : Final Fantasy, Final Fantasy VII, Final Fantasy Tactics, etc. sous « Final Fantasy ».',
   'series.countSuffix': 'séries',
@@ -126,6 +129,7 @@ const FR: Dict = {
 };
 const IT: Dict = {
   'coll.toggle': 'Collezioni',
+  'coll.countN': 'collezioni e serie: {count}',
   'series.toggle': 'Serie',
   'series.toggleHint': 'In «Tutti», una scheda per saga: Final Fantasy, Final Fantasy VII, Final Fantasy Tactics, ecc. sotto «Final Fantasy».',
   'series.countSuffix': 'serie',
@@ -135,6 +139,7 @@ const IT: Dict = {
 };
 const SR: Dict = {
   'coll.toggle': 'Kolekcije',
+  'coll.countN': 'kolekcije i serijali: {count}',
   'series.toggle': 'Serijali',
   'series.toggleHint': 'U „Sve“ jedna kartica po serijalu: Final Fantasy, Final Fantasy VII, Final Fantasy Tactics itd. pod „Final Fantasy“.',
   'series.countSuffix': 'serijala',
@@ -144,6 +149,7 @@ const SR: Dict = {
 };
 const JA: Dict = {
   'coll.toggle': 'コレクション',
+  'coll.countN': 'コレクションとシリーズ: {count}',
   'series.toggle': 'シリーズ',
   'series.toggleHint': '「すべて」でシリーズごとに1枚のカードを表示します（Final Fantasy、VII、Tactics などを「Final Fantasy」にまとめます）。',
   'series.countSuffix': 'シリーズ',
@@ -153,6 +159,7 @@ const JA: Dict = {
 };
 const ZH: Dict = {
   'coll.toggle': '合集',
+  'coll.countN': '合集与系列：{count}',
   'series.toggle': '系列',
   'series.toggleHint': '在“全部”中每个系列显示一张卡片：Final Fantasy、VII、Tactics 等归入“Final Fantasy”。',
   'series.countSuffix': '个系列',
