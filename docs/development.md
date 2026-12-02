@@ -65,3 +65,18 @@ npm run release:win
 5. Упаковывает `AegisROM-v<версия>-Win11-x64.zip` и обновляет `public/downloads/version.json`.
 
 Результат — в `public/downloads/`. Бинарники в git не коммитятся (см. `.gitignore`), их публикует GitHub Actions в Releases — см. [releasing.md](releasing.md).
+
+## Отдельный профиль данных для тестов / Separate data profile for testing
+
+RU: Чтобы проверить приложение, не трогая свою библиотеку, запустите его на отдельной папке данных:
+
+```bat
+AegisROM-Portable-Win11-x64.exe --data-dir "D:\AegisTest"
+:: или / or
+set AEGISROM_DATA_DIR=D:\AegisTest
+AegisROM-Portable-Win11-x64.exe
+```
+
+В такой папке лежат база, настройки, сборки и профиль окна (доступы к папкам), поэтому тестовая копия стартует с чистого листа. В этом режиме приложение не закрывает уже запущенный AegisROM, не переносит настройки из старых установок, не предлагает установку и слушает свой постоянный порт (38500–38899, зависит от пути). Ключ важнее переменной. На macOS работают те же `--data-dir` и `AEGISROM_DATA_DIR`. Пароли устройств Wi-Fi лежат в хранилище ключей ОС и общие с основной копией.
+
+EN: To test the app without touching your own library, run it on a separate data folder (see the commands above). That folder holds the database, settings, builds and the window profile (folder grants), so the test copy starts clean. In this mode the app does not close a running AegisROM, does not migrate settings from old installs, does not offer to install, and listens on its own stable port (38500–38899, derived from the path). The flag wins over the variable. macOS supports the same `--data-dir` and `AEGISROM_DATA_DIR`. Wi-Fi device passwords live in the OS keychain and are shared with the main copy.

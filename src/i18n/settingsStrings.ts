@@ -36,7 +36,7 @@ const EN: Dict = {
   'settings.scraperHint':
     'Your ScreenScraper login is entered in the Tools section.',
   'settings.deleteHint':
-    'When off, duplicates and junk go to a backup folder first, so you can bring them back.',
+    'When on, duplicates and bad dumps go to the _Duplicates_1G1R and _BadDumps_Junk folders, so you can bring them back. When off, they are deleted permanently.',
   'settings.combineTitle': 'Combine (buffer folder)',
   'settings.sdTitle': 'SD card',
   'settings.sdFirmware': 'Device and firmware',
@@ -77,7 +77,7 @@ const RU: Dict = {
   'settings.scraperHint':
     'Логин ScreenScraper вводится в разделе «Инструменты».',
   'settings.deleteHint':
-    'Если выключено, дубли и мусор сначала уходят в резервную папку, и их можно вернуть.',
+    'Если включено, дубли и плохие дампы уходят в папки _Duplicates_1G1R и _BadDumps_Junk, и их можно вернуть. Если выключено, они удаляются безвозвратно.',
   'settings.combineTitle': 'Комбайн (буферная папка)',
   'settings.sdTitle': 'Флешка',
   'settings.sdFirmware': 'Устройство и прошивка',

@@ -13,6 +13,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { localizeGenre, useI18n } from '../i18n/translations';
+import { localizeSizeUnits } from '../i18n/format';
 import type { UnifiedGameRow } from './FigmaConceptStudio';
 import { DEVICE_EXPORT_PROFILES, EMULATOR_CATALOG, EXTENDED_CONSOLE_CATALOG } from '../data/consoleSteamCatalog';
 import { normalizeConsoleKeyForEmulator } from './EnvironmentEmulatorsTab';
@@ -47,7 +48,7 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     runPath: 'Path',
     runAll: 'Emulators for {console}',
     runAllNone: 'No emulators for this console in the catalog.',
-    runSetup: 'Set up in Environment',
+    runSetup: 'Set up in Emulators & BIOS',
     runBios: 'BIOS needed',
     runBiosNone: 'No BIOS needed.',
     runDevices: 'Handhelds and firmware',
@@ -94,7 +95,7 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     runPath: 'Путь',
     runAll: 'Эмуляторы для {console}',
     runAllNone: 'В каталоге нет эмуляторов для этой консоли.',
-    runSetup: 'Настроить в «Среде»',
+    runSetup: 'Настроить в «Эмуляторы и BIOS»',
     runBios: 'Нужен BIOS',
     runBiosNone: 'BIOS не нужен.',
     runDevices: 'Консоли и прошивки',
@@ -204,7 +205,7 @@ export const GameDetailView: React.FC<GameDetailViewProps> = ({
     game.year ? `${game.year}${t('lib.yearSuffix')}` : '',
     game.genre ? localizeGenre(game.genre, t) : '',
     game.region,
-    game.size,
+    localizeSizeUnits(game.size, t),
   ]
     .filter(Boolean)
     .join(' · ');
@@ -471,7 +472,7 @@ export const GameDetailView: React.FC<GameDetailViewProps> = ({
             {game.size && (
               <div className={row}>
                 <span className={k}>{s.fSize}</span>
-                <span className="tabular-nums text-slate-800 dark:text-slate-200">{game.size}</span>
+                <span className="tabular-nums text-slate-800 dark:text-slate-200">{localizeSizeUnits(game.size, t)}</span>
               </div>
             )}
             {game.crc32 && (

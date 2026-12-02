@@ -154,10 +154,12 @@ import {
   SUPPORTED_LANGUAGES,
   useI18n,
   localizeGenre,
+  localizeDbName,
   tStatic,
   tfStatic,
   type SupportedLanguage,
 } from '../i18n/translations';
+import { formatCount, localizeSizeUnits } from '../i18n/format';
 import {
   buildSyncComparisonKey,
   loadSavedBuildsLocal,
@@ -1134,14 +1136,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedGameId, setSelectedGameId] = useState<string>('g1');
-  const [checkedGameIds, setCheckedGameIds] = useState<Record<string, boolean>>({
-    g1: true,
-    g2: true,
-    g3: true,
-    g6: true,
-    g7: true,
-    g8: true,
-  });
+  // Пусто при старте: раньше здесь были демо-галочки g1..g8, и «Массовые операции» показывали
+  // «Отмеченные (6)» при нуле отмеченных (QA B3). / Empty at start: demo ticks g1..g8 used to show
+  // "Checked (6)" in Bulk operations with nothing ticked (QA B3).
+  const [checkedGameIds, setCheckedGameIds] = useState<Record<string, boolean>>({});
 
   // ==========================================================================
   // MULTI-DATABASE SWITCHER & OPEN DB BY FILE WITHOUT RE-SCANNING
@@ -1499,11 +1497,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
       const scanDbName =
         targetId === 'db_scanned_live'
-          ? tf('lib.scannedDbName', {
+          ? tf('lib.scannedDbTitle', {
               folder: selectedFolderName || t('app.defaultFolderLabel'),
-              count: nextRows.length,
             })
-          : tf('lib.combinedDbName', { count: nextRows.length });
+          : t('lib.combinedDbTitle');
 
       const nextEntry: NamedDatabaseEntry = {
         id: targetId,
@@ -1619,7 +1616,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           consoleShort: (rec.consoleShort || rec.consoleCode || 'PSX').toUpperCase(),
           bitness: rec.bitness || rec.generationShort || '32-bit',
           region: rec.region || (rec.isRussian ? 'RUS' : 'USA'),
-          genre: rec.genre || t('genre.action'),
+          genre: rec.genre || '',
           year: Number(rec.year) || 1998,
           size:
             rec.size ||
@@ -1647,7 +1644,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         const pathHint = parsed?.libraryPath || libraryPath || file.name;
         const newEntry: NamedDatabaseEntry = {
           id: newDbId,
-          name: tf('lib.fileDbName', { file: file.name, count: sanitizedRows.length }),
+          name: tf('lib.fileDbTitle', { file: file.name }),
           pathHint,
           updatedAt: new Date().toLocaleTimeString(locale, { hour12: false }),
           rows: sanitizedRows,
@@ -1868,9 +1865,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             ? t('cat.bit16')
             : t('cat.bit32_64');
       } else if (sidebarGroupBy === 'genre') {
-        const primaryGenre = (g.genre || t('app.miscGenre')).split('/')[0].trim();
-        key = primaryGenre;
-        label = localizeGenre(primaryGenre, t);
+        const primaryGenre = g.genre ? g.genre.split('/')[0].trim() : '';
+        key = primaryGenre || 'unknown';
+        label = primaryGenre ? localizeGenre(primaryGenre, t) : t('genre.unknown');
       } else {
         // 'age'
         key = g.ageRating;
@@ -1881,7 +1878,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             ? t('cat.age10')
             : g.ageRating === '14+'
             ? t('cat.age14')
-            : t('cat.age18');
+            : g.ageRating === '18+'
+            ? t('cat.age18')
+            : t('cat.ageUnknown');
       }
 
       const prev = map.get(key);
@@ -1894,7 +1893,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
     const list = Array.from(map.values());
     if (sidebarGroupBy === 'age') {
-      const order: Record<string, number> = { '6+': 1, '10+': 2, '14+': 3, '18+': 4 };
+      const order: Record<string, number> = { '6+': 1, '10+': 2, '14+': 3, '18+': 4, unknown: 5 };
       list.sort((a, b) => (order[a.key] || 99) - (order[b.key] || 99));
     } else if (sidebarGroupBy === 'bitness') {
       const order: Record<string, number> = { '8-bit': 1, '16-bit': 2, '32/64-bit': 3 };
@@ -2137,6 +2136,13 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       filteredGames[0] ||
       enrichedGamesSource[0],
     [enrichedGamesSource, selectedGameId, filteredGames]
+  );
+
+  // Отмечено в Редакторе: только игры, которые есть в текущей базе (как счётчик самого Редактора).
+  // Ticked in the Editor: only games present in the current database (same as the Editor's own counter).
+  const checkedInLibraryCount = React.useMemo(
+    () => enrichedGamesSource.reduce((n, g) => n + (checkedGameIds[g.id] ? 1 : 0), 0),
+    [enrichedGamesSource, checkedGameIds]
   );
 
   // Compute matched items for Mass Operations inside Combine Tab
@@ -2420,9 +2426,19 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     }
     // Only the Library shows the game inspector; other sections select games without opening it.
     // В полном виде игры панель не выезжает. / Not over the full game view.
-    if (previewTab === 'library' && !gameDetailOpenRef.current) setInspectorOpen(true);
+    // На узком окне панель закрывает колонки таблицы (QA B18): в «Списке» ниже 1024 px и в «Редакторе»
+    // ниже 1280 px щелчок только выбирает строку. Подробности открывает двойной щелчок (полный вид или правка).
+    // On a narrow window the panel covers the table columns (QA B18): in List below 1024 px and in Editor
+    // below 1280 px a click only selects the row. A double click opens the details (full view or edit).
+    const w = typeof window !== 'undefined' ? window.innerWidth : 1500;
+    const tableCovered =
+      (selectedConcept === 'concept_b_split' && w < 1024) || (selectedConcept === 'concept_c_workbench' && w < 1280);
+    if (previewTab === 'library' && !gameDetailOpenRef.current && !tableCovered) setInspectorOpen(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGameId]);
+  useEffect(() => {
+    setInspectorOpen(false);
+  }, [selectedConcept]);
   useEffect(() => {
     setInspectorOpen(false);
     gameDetailOpenRef.current = false;
@@ -2473,15 +2489,15 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   };
   const contextStats = React.useMemo(() => {
     const consoles = new Set<string>();
-    let noCover = 0;
     let multiDisc = 0;
     for (const g of enrichedGamesSource) {
       if (g.consoleShort) consoles.add(g.consoleShort.toUpperCase());
-      if (!g.boxArtUrl) noCover++;
       if (g.isMultiDisc || (g.discs && g.discs.length > 1)) multiDisc++;
     }
-    return { consoles: consoles.size, noCover, multiDisc };
-  }, [enrichedGamesSource]);
+    // «Без обложки» берём из счётчика фильтра «Медиа»: обложки из папок тоже считаются (B4/Q5).
+    // "No cover" comes from the Media filter count: covers found in folders count too (B4/Q5).
+    return { consoles: consoles.size, noCover: libraryMediaCounts.noCover, multiDisc };
+  }, [enrichedGamesSource, libraryMediaCounts]);
   const showContextPanel = previewTab !== 'library';
   useEffect(() => {
     if (!inspectorOpen) return;
@@ -2805,7 +2821,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               {selectedGame.title}
             </h3>
             <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              {[selectedGame.genre ? localizeGenre(selectedGame.genre, t) : '', selectedGame.year ? `${selectedGame.year}${t('lib.yearSuffix')}` : '', selectedGame.region, selectedGame.size]
+              {[selectedGame.genre ? localizeGenre(selectedGame.genre, t) : '', selectedGame.year ? `${selectedGame.year}${t('lib.yearSuffix')}` : '', selectedGame.region, localizeSizeUnits(selectedGame.size, t)]
                 .filter(Boolean)
                 .join(' · ')}
             </div>
@@ -2972,7 +2988,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         {t('insp.discLabel')} {disc.discNumber}: {disc.cleanFile || disc.oldFile}
                       </span>
                       <span className={`shrink-0 tabular-nums ${isActive ? 'text-indigo-100' : 'text-slate-500 dark:text-slate-400'}`}>
-                        {disc.size}
+                        {localizeSizeUnits(disc.size, t)}
                       </span>
                     </button>
                   );
@@ -3231,7 +3247,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       {/* ==================================================================== */}
       {/* MAIN 12-COLUMN WORKSPACE (Fills remaining height above status bar)   */}
       {/* ==================================================================== */}
-      <div className="aegis-shell flex-1">
+      <div
+        className="aegis-shell flex-1"
+        data-wide-main={previewTab === 'library' && selectedConcept === 'concept_c_workbench' && !gameDetailOpen}
+      >
         {/* LEFT COLUMN: Sidebar — same in every view; collapses to an icon rail below 1280px */}
         {(
           <aside className="aegis-nav bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 px-3 py-3 flex flex-col min-h-0 overflow-hidden gap-4">
@@ -3247,8 +3266,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     },
                     { id: 'tools', label: t('nav.tools'), icon: Wrench },
                     { id: 'builds', label: t('nav.builds'), icon: Share2 },
-                    { id: 'env', label: t('nav.env'), icon: Gamepad2 },
-                  ].map((tab) => {
+                    { id: 'env', label: t('nav.env'), short: t('nav.short.env'), icon: Gamepad2 },
+                  ].map((tab: { id: string; label: string; short?: string; icon: any; count?: string }) => {
                     const Icon = tab.icon;
                     const active = previewTab === tab.id;
                     return (
@@ -3274,6 +3293,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         <span className="flex items-center gap-2.5">
                           <Icon className="w-4 h-4 shrink-0" />
                           <span className="aegis-nav-label">{tab.label}</span>
+                        </span>
+                        {/* Подпись под значком в узкой колонке (QA U5). / Caption under the icon in the narrow rail. */}
+                        <span className="aegis-nav-rail-label" aria-hidden="true">
+                          {tab.short || tab.label}
                         </span>
                         {tab.count && (
                           <span
@@ -3409,15 +3432,15 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     <span>{t('lib.title')}</span>
                     <span className="text-sm font-medium text-slate-500 dark:text-slate-400 tabular-nums">
                       {filteredGames.length === enrichedGamesSource.length
-                        ? `${enrichedGamesSource.length} ${t('lib.gamesSuffix')}`
-                        : `${filteredGames.length} ${t('lib.gamesOf')} ${enrichedGamesSource.length} ${t('lib.gamesSuffix')}`}
+                        ? tf('lib.gamesCount', { count: enrichedGamesSource.length })
+                        : `${formatCount(filteredGames.length, locale)} ${t('lib.gamesOf')} ${tf('lib.gamesCount', { count: enrichedGamesSource.length })}`}
                       {groupedLibraryView && groupedLibraryView.games.length < filteredGames.length
-                        ? ` · ${groupedLibraryView.games.length} ${t(groupedLibraryView.mode === 'series' ? 'series.countSuffix' : 'coll.countSuffix')}`
+                        ? ` · ${tf(groupedLibraryView.mode === 'series' ? 'series.countN' : 'coll.countN', { count: groupedLibraryView.games.length })}`
                         : ''}
                     </span>
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-all">
-                    {t('lib.activeDb')} <strong className="text-slate-700 dark:text-slate-200">{activeDbEntry?.name}</strong> · {t('lib.activePath')} <code className="font-mono">{effectiveLibraryPath}</code>
+                    {t('lib.activeDb')} <strong className="text-slate-700 dark:text-slate-200">{activeDbEntry ? localizeDbName(activeDbEntry.name, t) : ''}</strong> · {t('lib.activePath')} <code className="font-mono">{effectiveLibraryPath}</code>
                   </p>
                 </div>
 
@@ -3656,7 +3679,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                             ? t('lib.defaultDbFullName')
                             : found.id === 'db_portable_retro'
                             ? t('lib.defaultDbPortableName')
-                            : found.name;
+                            : localizeDbName(found.name, t);
                         if (found.rows[0]) setSelectedGameId(found.rows[0].id);
                         onAddLog?.(
                           `🔄 ${tf('lib.switchedDbLog', { name: displayName, count: found.rows.length })}`
@@ -3672,10 +3695,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                           ? t('lib.defaultDbFullName')
                           : db.id === 'db_portable_retro'
                           ? t('lib.defaultDbPortableName')
-                          : db.name;
+                          : localizeDbName(db.name, t);
                       return (
                         <option key={db.id} value={db.id}>
-                          {displayName} ({db.rows.length} {t('lib.gamesSuffix')})
+                          {displayName} ({tf('lib.gamesCount', { count: db.rows.length })})
                         </option>
                       );
                     })}
@@ -3978,7 +4001,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-semibold cursor-pointer disabled:opacity-50"
                     >
                       <Layers className="w-4 h-4 shrink-0" />
-                      <span>{t('tools.lib.run1G1R')}</span>
+                      <span>{t('plan.btn.findDups')}</span>
                     </button>
 </ToolWindow>
 
@@ -4180,13 +4203,20 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <label className="flex items-center gap-2 cursor-pointer">
                         <input
                           type="checkbox"
-                          checked={deleteJunkPermanently}
-                          onChange={(e) => onChangeDeleteJunk?.(e.target.checked)}
-                          className="w-3.5 h-3.5 accent-rose-600"
+                          checked={!deleteJunkPermanently}
+                          onChange={(e) => onChangeDeleteJunk?.(!e.target.checked)}
+                          className="w-3.5 h-3.5 accent-emerald-600"
                         />
-                        <span>{t('tools.lib.deleteDupsPerm')}</span>
+                        <span>{t('plan.keepBackupShort')}</span>
                       </label>
                     </div>
+
+                    {deleteJunkPermanently && (
+                      <div className="flex items-start gap-2 p-2.5 rounded-lg border border-rose-300 dark:border-rose-700 bg-rose-50 dark:bg-rose-950/50 text-rose-900 dark:text-rose-200 font-bold">
+                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <span>{t('plan.deleteWarn')}</span>
+                      </div>
+                    )}
 
                     <button data-tool="applySort"
                       type="button"
@@ -4196,9 +4226,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     >
                       <CheckCircle2 className="w-4 h-4 shrink-0" />
                       <span>
-                        {t('tools.lib.applySort')} («{sortTargetFolderName || selectedFolderName || t('nav.library')}»)
+                        {t('plan.btn.sortPreview')} («{sortTargetFolderName || selectedFolderName || t('nav.library')}»)
                       </span>
                     </button>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">{t('plan.btn.sortHint')}</p>
                   </div>
 </ToolWindow>
                 </div>
@@ -4587,7 +4618,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         >
                           <option value="checked">
                             {tf('tools.comb.massFilter.checked', {
-                              count: Object.values(checkedGameIds).filter(Boolean).length,
+                              count: checkedInLibraryCount,
                             })}
                           </option>
                           <option value="duplicates_1g1r">{t('tools.comb.massFilter.duplicates')}</option>
@@ -5103,7 +5134,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                             {bld.name}
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {bld.items.length} {t('lib.gamesSuffix')} · {bld.targetProfileName}
+                            {tf('lib.gamesCount', { count: bld.items.length })} · {bld.targetProfileName}
                           </div>
                         </div>
                         <button

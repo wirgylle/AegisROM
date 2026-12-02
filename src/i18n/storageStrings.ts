@@ -35,6 +35,10 @@ const EN: Dict = {
   'storage.migrate.hint':
     'Existing folders are not moved. Moving an old library into this structure is a separate step (see docs/storage-layout.md).',
   'storage.needRoot': 'Choose the root folder and create the structure to use this mode.',
+  'storage.recommended': 'Recommended',
+  'storage.safeNote': 'Nothing is deleted or moved: AegisROM only creates empty folders and the aegisrom-layout.json marker.',
+  'storage.useOwn': 'Use my existing ROM folder',
+  'storage.useOwnDesc': 'ROMs stay where they are: switches to "Separate folders", and on the next steps you point to your folder.',
   'storage.activatedLog': '📁 Single folder: {name}. ROMs: {name}/roms, media: {name}/media.',
   'storage.offLog': '📁 Storage mode: separate folders.',
   'storage.redirectLog': '📁 {name} is a single-folder root: using {name}/roms for ROMs.',
@@ -82,6 +86,10 @@ const RU: Dict = {
   'storage.migrate.hint':
     'Существующие папки не переносятся. Перенос старой библиотеки в эту структуру — отдельный шаг (docs/storage-layout.md).',
   'storage.needRoot': 'Чтобы включить режим, выбери корневую папку и создай структуру.',
+  'storage.recommended': 'Рекомендуется',
+  'storage.safeNote': 'Ничего не удаляется и не перемещается: AegisROM только создаёт пустые папки и файл-метку aegisrom-layout.json.',
+  'storage.useOwn': 'Использовать мою папку с ромами',
+  'storage.useOwnDesc': 'Ромы остаются на месте: включится режим «Отдельные папки», и дальше укажешь свою папку.',
   'storage.activatedLog': '📁 Единая папка: {name}. Ромы: {name}/roms, медиа: {name}/media.',
   'storage.offLog': '📁 Режим хранения: отдельные папки.',
   'storage.redirectLog': '📁 {name} — корень единой папки: ромы берутся из {name}/roms.',

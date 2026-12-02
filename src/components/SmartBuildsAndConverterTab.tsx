@@ -307,17 +307,12 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
     'all' | 'age' | 'mood_audience' | 'genre' | 'bitness' | 'status'
   >('all');
 
-  // Merge user's scanned ROMs with built-in catalog so all thematic categories (6+, 10+, 14+, 18+, girls, 8/16/32-bit) are rich and populated
+  // Своя библиотека без примеров: счётчики «Сборок» равны Библиотеке (B4/Q5).
+  // Встроенные примеры показываются, только пока библиотека пуста.
+  // Own library only: Builds counters match the Library (B4/Q5).
+  // Built-in examples are shown only while the library is empty.
   const allEnrichedGames: EnrichedBuildGame[] = useMemo(() => {
-    const baseList =
-      scannedRows.length > 0
-        ? [
-            ...scannedRows,
-            ...BUILTIN_EXTENDED_GAMES.filter(
-              (b) => !scannedRows.some((s) => s.title.toLowerCase() === b.title.toLowerCase())
-            ),
-          ]
-        : BUILTIN_EXTENDED_GAMES;
+    const baseList = scannedRows.length > 0 ? scannedRows : BUILTIN_EXTENDED_GAMES;
     return baseList.map(enrichGameForBuild);
   }, [scannedRows]);
 
@@ -327,14 +322,9 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
   const [customBuildName, setCustomBuildName] = useState<string>(
     () => tf('builds.saved.defaultName', { profile: 'AegisROM v0.5' })
   );
-  const [queuedGameIds, setQueuedGameIds] = useState<string[]>([
-    'b_psx_1',
-    'b_psx_2',
-    'b_psx_3',
-    'b_gen_1',
-    'b_snes_1',
-    'b_gba_1',
-  ]);
+  // Задание начинается пустым (раньше тут были демо-игры из прототипа, Q6).
+  // The queue starts empty (it used to hold prototype demo games, Q6).
+  const [queuedGameIds, setQueuedGameIds] = useState<string[]>([]);
   const [filterPassCount, setFilterPassCount] = useState<number>(1);
 
   const queuedGames = useMemo(() => {
@@ -3338,7 +3328,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
                       <td className="py-2 px-3">
                         <div className="flex flex-wrap items-center gap-1">
                           <span className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 font-mono font-bold text-[10px]">
-                            {g.ageRating}
+                            {g.ageRating === 'unknown' ? t('age.unknownShort') : g.ageRating}
                           </span>
                           <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px]">
                             {localizeDifficulty(g.difficulty, t)}

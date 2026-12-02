@@ -994,7 +994,13 @@ func runHybridModernDesktopApp() bool {
 	mux.Handle("/", aegisapi.SPAHandler(webAssets, indexBytes, touch))
 
 	// Bind local port (try 38470 first, or any free port if busy)
-	ln, err := net.Listen("tcp", "127.0.0.1:38470")
+	// Отдельный профиль слушает свой постоянный порт, чтобы не делить адрес с основным окном.
+	// A separate profile listens on its own stable port so it never shares the main window's origin.
+	firstAddr := "127.0.0.1:38470"
+	if pp := winsetup.ProfilePort(winsetup.DataDirOverride()); pp != 0 {
+		firstAddr = fmt.Sprintf("127.0.0.1:%d", pp)
+	}
+	ln, err := net.Listen("tcp", firstAddr)
 	if err != nil {
 		ln, err = net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
