@@ -7,6 +7,7 @@ import {
   Disc3,
   FileCode2,
   FileSpreadsheet,
+  FolderInput,
   FolderSearch,
   FolderTree,
   Globe,
@@ -434,7 +435,7 @@ export function hubGroups(t: T, mode: HubModeId): HubGroup[] {
   if (mode === 'library') {
     return [
       grp(t, 'base', [['scan', ScanSearch], ['gameData', FileSpreadsheet]]),
-      grp(t, 'media', [['scraper', Sparkles], ['mediaFolders', ImageIcon], ['screenscraper', KeyRound]]),
+      grp(t, 'media', [['scraper', Sparkles], ['mediaFolders', ImageIcon], ['extrasSort', FolderInput], ['screenscraper', KeyRound]]),
       grp(t, 'names', [
         ['romCheck', ShieldCheck],
         ['dat', Database],
@@ -457,7 +458,7 @@ export function hubGroups(t: T, mode: HubModeId): HubGroup[] {
   }
   // Хаки и патчи живут в Комбайне (запрос Valentin 2026-12-01). / Hacks & patches live in Combine.
   return [
-    grp(t, 'buffer', [['buffer', Inbox]]),
+    grp(t, 'buffer', [['buffer', Inbox], ['extrasSort', FolderInput]]),
     grp(t, 'mass', [['mass', Boxes]]),
     grp(t, 'hacks', [['patcher', Wand2]]),
   ];

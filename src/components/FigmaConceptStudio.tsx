@@ -193,6 +193,7 @@ import { ManualButton } from './ManualViewer';
 import { AchievementsPanel } from './AchievementsPanel';
 import { OstPlayer } from './OstPlayer';
 import { MediaTidyModal, MediaTidyRunPanel } from './MediaTidyModal';
+import { ExtrasSortPanel, type ExtrasSortHost } from './ExtrasSortPanel';
 import { BiosCleanupBadge } from './BiosCleanupBadge';
 import { isBiosRow } from '../utils/biosFilter';
 import { SettingsModal } from './SettingsModal';
@@ -416,6 +417,8 @@ interface FigmaConceptStudioProps {
   datSystems?: string[];
   // Проверка ромов (инструмент). / ROM check (tool).
   onCheckRoms?: (ids?: string[], deepChd?: boolean) => void;
+  // «Разбор доп. файлов»: ромы библиотеки и куда класть файлы. / Extras sort: library ROMs and targets.
+  extrasSortHost?: ExtrasSortHost | null;
   onStopRomCheck?: () => void;
   romCheckReport?: RomCheckReport | null;
   romCheckRunning?: boolean;
@@ -821,6 +824,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   scrapeReport = null,
   datSystems,
   onCheckRoms,
+  extrasSortHost,
   onStopRomCheck,
   romCheckReport = null,
   romCheckRunning = false,
@@ -3894,6 +3898,14 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     </div>
                     <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{mediaRefreshText('hint')}</p>
                   </div>
+</ToolWindow>
+
+<ToolWindow tool={hubTool(hubGroupsNow, 'extrasSort')} open={openTool === 'extrasSort'} onClose={closeTool}>
+                  <ExtrasSortPanel
+                    host={extrasSortHost || null}
+                    onAddLog={onAddLog}
+                    onApplied={() => void mediaRefreshRef.current()}
+                  />
 </ToolWindow>
 
 <ToolWindow tool={hubTool(hubGroupsNow, 'romCheck')} open={openTool === 'romCheck'} onClose={closeTool}>
