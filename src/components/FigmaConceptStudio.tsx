@@ -3247,8 +3247,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     },
                     { id: 'tools', label: t('nav.tools'), icon: Wrench },
                     { id: 'builds', label: t('nav.builds'), icon: Share2 },
-                    { id: 'env', label: t('nav.env'), icon: Gamepad2 },
-                  ].map((tab) => {
+                    { id: 'env', label: t('nav.env'), short: t('nav.short.env'), icon: Gamepad2 },
+                  ].map((tab: { id: string; label: string; short?: string; icon: any; count?: string }) => {
                     const Icon = tab.icon;
                     const active = previewTab === tab.id;
                     return (
@@ -3274,6 +3274,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         <span className="flex items-center gap-2.5">
                           <Icon className="w-4 h-4 shrink-0" />
                           <span className="aegis-nav-label">{tab.label}</span>
+                        </span>
+                        {/* Подпись под значком в узкой колонке (QA U5). / Caption under the icon in the narrow rail. */}
+                        <span className="aegis-nav-rail-label" aria-hidden="true">
+                          {tab.short || tab.label}
                         </span>
                         {tab.count && (
                           <span

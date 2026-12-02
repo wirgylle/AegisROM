@@ -5,7 +5,8 @@ export const JA: TranslationDict = {
   'nav.library': 'ライブラリ',
   'nav.tools': 'ツール',
   'nav.builds': 'ビルド',
-  'nav.env': '環境設定',
+  'nav.env': "エミュレータとBIOS",
+  'nav.short.env': "エミュ・BIOS",
   'header.appSubtitle': 'レトロROMコレクション整理・管理ツール',
   'header.view.a': 'プレゼン表示',
   'header.view.b': 'コンパクト',
@@ -254,7 +255,7 @@ export const JA: TranslationDict = {
   'insp.discLabel': 'Disc',
   'insp.pmTestTitle': 'PortMaster PCテスト:',
   'insp.pmDownloadCmd': 'PCテスト用 .CMD を取得',
-  'insp.pmOpenEnv': '環境設定で PortMaster を構成',
+  'insp.pmOpenEnv': '「エミュレータとBIOS」で PortMaster を構成',
   'insp.launchNative': '起動',
   'insp.launchCmd': '.CMD ランチャー作成',
   'qt.button': 'プレイ',
@@ -479,7 +480,7 @@ export const JA: TranslationDict = {
   'diff.hardcore': '高難易度',
 
   // Environment & Emulators
-  'env.title': '環境設定＆エミュレータ',
+  'env.title': "エミュレータとBIOS",
   'env.subtitle': 'ローカルエミュレータの実行ファイルパス、機種別優先コア、PortMaster設定',
   'env.tab.emulators': 'エミュレータ＆優先度 ★',
   'env.tab.portmaster': 'PortMaster カタログ＆PCテスト',

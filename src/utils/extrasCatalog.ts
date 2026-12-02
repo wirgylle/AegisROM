@@ -148,8 +148,8 @@ export const EXTRAS_CATALOG: ExtraItem[] = [
     category: 'ports',
     firmwares: ['r36s_arkos', 'r36s_darkos', 'rocknix', 'anbernic_muos', 'anbernic_knulli', 'amberelec'],
     desc: {
-      en: 'Installer of PC game ports. Most firmwares ship it already; the ports themselves are in Environment → PortMaster.',
-      ru: 'Установщик портов PC-игр. В большинстве прошивок уже есть; сами порты ставятся в Среда → PortMaster.',
+      en: 'Installer of PC game ports. Most firmwares ship it already; the ports themselves are in Emulators & BIOS → PortMaster.',
+      ru: 'Установщик портов PC-игр. В большинстве прошивок уже есть; сами порты ставятся в «Эмуляторы и BIOS» → PortMaster.',
     },
     steps: {
       en: [
