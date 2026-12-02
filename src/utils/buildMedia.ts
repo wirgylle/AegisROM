@@ -439,7 +439,7 @@ const LIBRARY_KINDS_FOR: Record<Exclude<BuildMediaKind, 'video'>, MediaKind[]> =
  * The build does not download internet links (libretro, ScreenScraper).
  */
 export function isLocalMediaUrl(url?: string): boolean {
-  return Boolean(url && (url.startsWith('blob:') || url.includes('/api/native/fs/media')));
+  return Boolean(url && (url.startsWith('blob:') || (url.includes('/api/native/fs/media') || url.includes('/api/native/vfs/read'))));
 }
 
 /**

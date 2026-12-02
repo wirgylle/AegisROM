@@ -46,7 +46,7 @@
   проходит через `scanRootFor`/`romsRootFor`. Дальнейший шаг — убрать отдельные handle-состояния
   (`rootDirHandle`, `libraryDirHandle`, `sortTargetDirHandle`, `combineTargetDirHandle`) в единой папке совсем.
 - Классический Win32-интерфейс (`cmd/aegis-gui/main.go`) собирает пути сам; веб-интерфейс его не использует.
-- Папки `tools/` в раскладке нет.
+- `tools/` есть в раскладке (утилиты вроде chdman), путь к ней — `layoutDir('tools')`.
 
 ## EN
 

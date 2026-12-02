@@ -72,6 +72,9 @@ const EN: Dict = {
   'scrape.src.localFoundNothingNew':
     'Ready-made media: {count} more ROMs are in the folder, but only with types they already have (for example box art, while a video or logo is missing). They go on to the next source.',
   'scrape.src.localNothingNew': 'Ready-made media: only types the ROM already has',
+  'scrape.src.localExtras': 'Ready-made media: fan art, maps, manuals and other kinds from “{folder}”… {i} of {total}',
+  'scrape.src.localExtrasDone': 'Ready-made media, other kinds (fan art, maps, manuals, 3D boxes, cartridges, Steam grid…): copied {files} files for {games} ROMs, already in place {same}.',
+  'scrape.src.localExtrasHint': 'Saves, cheats, patches, hacks and BIOS from this folder: Tools → “Extras sort”.',
   'scrape.write.summary': 'Written to disk: files for {written} ROMs. Title found, but nothing new to add: {nothingNew}. Found, but not written: {failed}.',
   'scrape.write.nothingNew':
     'Nothing new for {count} ROMs: they already had the other media, the source has none of the missing types. Missing: {lacked}. Untick those types in the start dialog to skip such ROMs.',
@@ -150,6 +153,9 @@ const RU: Dict = {
   'scrape.src.localFoundNothingNew':
     'Готовые медиа: ещё {count} ромов есть в папке, но только с теми типами, что у них уже есть (например, обложка, а не хватает видео или логотипа). Они идут к следующему источнику.',
   'scrape.src.localNothingNew': 'Готовые медиа: есть только типы, которые у рома уже есть',
+  'scrape.src.localExtras': 'Готовые медиа: фоны, карты, мануалы и прочие виды из «{folder}»… {i} из {total}',
+  'scrape.src.localExtrasDone': 'Готовые медиа, прочие виды (фоны, карты, мануалы, 3D-коробки, картриджи, Steam grid…): скопировано {files} файлов для {games} ромов, уже на месте {same}.',
+  'scrape.src.localExtrasHint': 'Сейвы, читы, патчи, хаки и BIOS из этой папки — Инструменты → «Разбор доп. файлов».',
   'scrape.write.summary': 'Записано на диск: файлы у {written} ромов. Название найдено, но добавить нечего: {nothingNew}. Найдено, но не записано: {failed}.',
   'scrape.write.nothingNew':
     'Нечего добавить у {count} ромов: остальное медиа у них уже было, а нужных типов у источника нет. Не хватало: {lacked}. Снимите эти типы в окне запуска, чтобы такие ромы не искались.',

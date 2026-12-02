@@ -10,6 +10,7 @@ import {
 } from '../utils/appSettings';
 import { WindowModeSetting } from './WindowModeSetting';
 import { StorageModeSetting } from './StorageModeSetting';
+import { ToolsFolderSetting } from './ToolsFolderSetting';
 import { saveDirectoryHandle } from '../utils/persistentHandles';
 import {
   AEGIS_ROOT_HANDLE_KEY,
@@ -293,14 +294,17 @@ export function SettingsModal({ onClose, onSaved }: SettingsModalProps) {
             )}
 
             {tab === 'storage' && (
-              <StorageModeSetting
-                mode={draft.storageMode}
-                onModeChange={(v) => set('storageMode', v)}
-                catalogMode={draft.catalogMode}
-                onCatalogModeChange={(v) => set('catalogMode', v)}
-                layout={layoutDraft}
-                onLayoutChange={setLayoutDraft}
-              />
+              <>
+                <StorageModeSetting
+                  mode={draft.storageMode}
+                  onModeChange={(v) => set('storageMode', v)}
+                  catalogMode={draft.catalogMode}
+                  onCatalogModeChange={(v) => set('catalogMode', v)}
+                  layout={layoutDraft}
+                  onLayoutChange={setLayoutDraft}
+                />
+                <ToolsFolderSetting mode={draft.storageMode} layout={layoutDraft} />
+              </>
             )}
 
             {tab === 'rename' && (

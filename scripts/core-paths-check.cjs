@@ -70,7 +70,7 @@ const listRoot = () =>
   await p.waitForTimeout(600);
   await p.locator('[data-hub-group="library.base"]').first().click();
   await p.waitForTimeout(800);
-  await p.locator('[role="dialog"] [data-tool="fullScan"]').first().click();
+  await p.locator('[data-tool="fullScan"]').first().click();
   await p.waitForTimeout(9000);
   await p.mouse.click(20, 980);
   await p.waitForTimeout(400);

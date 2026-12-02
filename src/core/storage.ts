@@ -21,6 +21,7 @@
 //   data/    файлы хешей (DAT No-Intro / Redump)
 //   export/  папка по умолчанию для выгрузки сборок
 //   themes/  кеш скачанных тем для консолей
+//   tools/   внешние утилиты (chdman и т.п.), ищутся здесь первыми
 // Режим «Отдельные папки» (как было раньше) не меняется: все функции ниже без активной
 // раскладки возвращают исходную папку.
 //
@@ -30,7 +31,7 @@
 
 export type StorageMode = 'separate' | 'unified';
 
-export const LAYOUT_DIR_IDS = ['roms', 'media', 'bios', 'emuls', 'base', 'data', 'export', 'themes'] as const;
+export const LAYOUT_DIR_IDS = ['roms', 'media', 'bios', 'emuls', 'base', 'data', 'export', 'themes', 'tools'] as const;
 export type LayoutDirId = (typeof LAYOUT_DIR_IDS)[number];
 
 /** Файл-метка в корне. / Marker file in the root. */

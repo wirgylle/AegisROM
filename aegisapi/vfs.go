@@ -22,12 +22,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -363,6 +365,18 @@ func RegisterVFSRoutes(mux *http.ServeMux, dataDir string, touch func(), opts VF
 			return
 		}
 		dir := filepath.Dir(p)
+		// Запись частями: большой файл (база на 13 тыс. игр) идёт кусками по несколько МБ,
+		// потому что окно WebView2 держит тело запроса и ответа целиком в памяти.
+		// upload=ID — общий временный файл, offset — с какого байта писать (повтор куска безопасен),
+		// last=1 — последний кусок, файл встаёт на место.
+		// Chunked write: a large file (a 13k-game library) goes in pieces of a few MB because the
+		// WebView2 window keeps whole request and response bodies in memory. upload=ID names the
+		// shared temp file, offset is where the piece starts (resending a piece is safe), last=1
+		// is the final piece, then the file is moved into place.
+		if id := r.URL.Query().Get("upload"); id != "" {
+			vfsWriteChunk(w, r, p, dir, id)
+			return
+		}
 		tmp, err := os.CreateTemp(dir, ".aegis-write-*")
 		if err != nil {
 			vfsFSError(w, err)
@@ -589,4 +603,72 @@ func vfsContentType(p string) string {
 	default:
 		return "application/octet-stream"
 	}
+}
+
+// vfsUploadID: только буквы, цифры и дефис, чтобы имя временного файла не вышло из папки.
+// vfsUploadID: letters, digits and dashes only, so the temp name cannot leave the folder.
+func vfsUploadID(id string) bool {
+	if len(id) == 0 || len(id) > 64 {
+		return false
+	}
+	for _, c := range id {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func vfsWriteChunk(w http.ResponseWriter, r *http.Request, p, dir, id string) {
+	if !vfsUploadID(id) {
+		vfsError(w, http.StatusBadRequest, "SyntaxError", errors.New("bad upload id"))
+		return
+	}
+	offset, err := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
+	if err != nil || offset < 0 {
+		vfsError(w, http.StatusBadRequest, "SyntaxError", errors.New("bad offset"))
+		return
+	}
+	tmpName := filepath.Join(dir, ".aegis-upload-"+id)
+	flags := os.O_WRONLY | os.O_CREATE
+	if offset == 0 {
+		flags |= os.O_TRUNC
+	}
+	f, err := os.OpenFile(tmpName, flags, 0o644)
+	if err != nil {
+		vfsFSError(w, err)
+		return
+	}
+	st, err := f.Stat()
+	if err == nil && st.Size() < offset {
+		err = fmt.Errorf("upload %s: have %d bytes, piece starts at %d", id, st.Size(), offset)
+	}
+	if err == nil {
+		err = f.Truncate(offset)
+	}
+	if err == nil {
+		_, err = f.Seek(offset, io.SeekStart)
+	}
+	if err == nil {
+		_, err = io.Copy(f, r.Body)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(tmpName)
+		vfsFSError(w, err)
+		return
+	}
+	if r.URL.Query().Get("last") != "1" {
+		writeJSONOK(w, map[string]any{})
+		return
+	}
+	if err := os.Rename(tmpName, p); err != nil {
+		_ = os.Remove(tmpName)
+		vfsFSError(w, err)
+		return
+	}
+	info, _ := os.Stat(p)
+	writeJSONOK(w, map[string]any{"entry": entryFromInfo(filepath.Base(p), info)})
 }

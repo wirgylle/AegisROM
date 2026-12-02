@@ -10,7 +10,7 @@
 
 import { isBiosDirName, isKnownBiosFile } from './biosFilter.ts';
 import { classifyGameMediaFile, type GameMediaKind } from './gameMediaKinds.ts';
-import { slotFromPath } from './localMediaIndex.ts';
+import { slotFromPath, stripMediaSuffix } from './localMediaIndex.ts';
 import { looksLikeSaveFile } from './saveFiles.ts';
 import type { MediaSlot } from './scrapePlan';
 
@@ -163,7 +163,7 @@ const SAVE_DIR_RE = /^(saves?|savestates?|states?|memcards?|сейвы|сохр�
 const THEMES_DIR_RE = /^(themes?|es[-_ ]?themes?|темы)$/i;
 const EMULS_DIR_RE = /^(emuls?|emulators?|emus|эмуляторы)$/i;
 // Карантин мастера и служебное: не считаем. / Quarantine and service folders: not counted.
-const SKIP_DIR_RE = /^(_duplicates_1g1r|_baddumps_junk|\$recycle\.bin|system volume information)$/i;
+export const SKIP_DIR_RE = /^(_duplicates_1g1r|_baddumps_junk|\$recycle\.bin|system volume information)$/i;
 const IGNORE_FILES = new Set(['gamelist.xml', 'thumbs.db', 'desktop.ini', '.ds_store', 'aegisrom-layout.json']);
 const MAX_DEPTH = 12;
 
@@ -199,6 +199,60 @@ export function addToRow(rows: Map<CarryCategory, CarryRow>, id: CarryCategory, 
   if (example && row.examples.length < 3) row.examples.push(example);
 }
 
+const SLOT_KIND: Readonly<Record<MediaSlot, GameMediaKind>> = {
+  image: 'boxart',
+  thumb: 'snap',
+  marquee: 'marquee',
+  video: 'video',
+};
+
+/** Что за файл: строка списка, вид медиа и имя рома в имени файла. / What the file is. */
+export interface SourceFileClass {
+  category: CarryCategory;
+  /** Вид медиа (для строк медиа). / Media kind (media rows only). */
+  mediaKind?: GameMediaKind;
+  /** Имя рома из имени файла: без расширения и суффикса вида. / ROM stem from the file name. */
+  stem?: string;
+}
+
+const stemOfName = (name: string) => {
+  const i = name.lastIndexOf('.');
+  return i > 0 ? name.slice(0, i) : name;
+};
+
+/**
+ * Общая классификация файла папки-источника (мастер, «Разбор доп. файлов», скраппер).
+ * Ромы: 'roms' или 'hacks' (isHackRom). null — не считать (gamelist.xml, мусор ОС).
+ * Shared classification of a source folder file (wizard, extras sort, scraper).
+ * ROM files: 'roms' or 'hacks'. null: not counted.
+ */
+export function classifySourceFile(
+  relPath: string,
+  size: number,
+  isRomFile: (name: string) => boolean,
+  isHackRom: (name: string, relPath: string) => boolean = () => false
+): SourceFileClass | null {
+  const parts = relPath.split('/').filter(Boolean);
+  const name = parts.pop() || '';
+  const low = name.toLowerCase();
+  if (IGNORE_FILES.has(low)) return null;
+  const ext = extOf(name);
+  if (parts.some(isBiosDirName)) return { category: 'bios' };
+  if (parts.some((p) => THEMES_DIR_RE.test(p.trim()))) return { category: 'themes' };
+  if (parts.some((p) => EMULS_DIR_RE.test(p.trim()))) return { category: 'emuls' };
+  if (isKnownBiosFile(name, size)) return { category: 'bios' };
+  if (PATCH_FILE_EXTS.has(ext)) return { category: 'patches', stem: stemOfName(name) };
+  if (CHEAT_EXTS.has(ext) || parts.some((p) => CHEAT_DIR_RE.test(p))) return { category: 'cheats', stem: stemOfName(name) };
+  if (looksLikeSaveFile(name) || parts.some((p) => SAVE_DIR_RE.test(p))) return { category: 'saves' };
+  if (isRomFile(name)) return { category: isHackRom(name, relPath) ? 'hacks' : 'roms', stem: stemOfName(name) };
+  const dirPath = parts.join('/');
+  const c = classifyGameMediaFile(name, dirPath);
+  if (c) return { category: MEDIA_KIND_CATEGORY[c.kind], mediaKind: c.kind, stem: c.stem };
+  const slot = slotFromPath(relPath);
+  if (slot) return { category: SLOT_CATEGORY[slot], mediaKind: SLOT_KIND[slot], stem: stripMediaSuffix(stemOfName(name)).stem };
+  return { category: 'other' };
+}
+
 /**
  * Вид файла по пути от корня источника. null — не считать (ром, gamelist.xml, мусор ОС).
  * The file's category from its path; null: not counted (ROM, gamelist.xml, OS junk).
@@ -208,25 +262,9 @@ export function categorizeSourceFile(
   size: number,
   isRomFile: (name: string) => boolean
 ): CarryCategory | null {
-  const parts = relPath.split('/').filter(Boolean);
-  const name = parts.pop() || '';
-  const low = name.toLowerCase();
-  if (IGNORE_FILES.has(low)) return null;
-  const ext = extOf(name);
-  if (parts.some(isBiosDirName)) return 'bios';
-  if (parts.some((p) => THEMES_DIR_RE.test(p.trim()))) return 'themes';
-  if (parts.some((p) => EMULS_DIR_RE.test(p.trim()))) return 'emuls';
-  if (isKnownBiosFile(name, size)) return 'bios';
-  if (PATCH_FILE_EXTS.has(ext)) return 'patches';
-  if (CHEAT_EXTS.has(ext) || parts.some((p) => CHEAT_DIR_RE.test(p))) return 'cheats';
-  if (looksLikeSaveFile(name) || parts.some((p) => SAVE_DIR_RE.test(p))) return 'saves';
-  if (isRomFile(name)) return null;
-  const dirPath = parts.join('/');
-  const c = classifyGameMediaFile(name, dirPath);
-  if (c) return MEDIA_KIND_CATEGORY[c.kind];
-  const slot = slotFromPath(relPath);
-  if (slot) return SLOT_CATEGORY[slot];
-  return 'other';
+  const c = classifySourceFile(relPath, size, isRomFile);
+  if (!c || c.category === 'roms' || c.category === 'hacks') return null;
+  return c.category;
 }
 
 /**

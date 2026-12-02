@@ -11,6 +11,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"aegisgui/aegisapi"
 )
 
 func mkfile(t *testing.T, p string, mode os.FileMode) {
@@ -194,5 +196,26 @@ func TestChdmanAndMedia(t *testing.T) {
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/native/fs/media?path="+filepath.Join(lib, "x.txt"), nil))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("non-media served: %d", rec.Code)
+	}
+}
+
+func TestFindChdmanPrefersRootTools(t *testing.T) {
+	appDir := t.TempDir()
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ToolsDir(appDir), "chdman"), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, src := (Platform{}).FindChdmanSource(appDir); src != aegisapi.ToolSourceApp {
+		t.Fatalf("app tools expected, got %q", src)
+	}
+	want := filepath.Join(root, "chdman")
+	if err := os.WriteFile(want, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := aegisapi.SaveToolDirs(ToolsDir(appDir), aegisapi.ToolDirs{Root: root}); err != nil {
+		t.Fatal(err)
+	}
+	if p, src := (Platform{}).FindChdmanSource(appDir); p != want || src != aegisapi.ToolSourceRoot {
+		t.Fatalf("root tools first: %q %q", p, src)
 	}
 }
