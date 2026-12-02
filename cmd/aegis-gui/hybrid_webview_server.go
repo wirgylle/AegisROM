@@ -971,9 +971,13 @@ func runHybridModernDesktopApp() bool {
 	aegisapi.RegisterSystemLangRoute(mux)
 	aegisapi.RegisterVFSRoutes(mux, appDir, touch, aegisapi.VFSOptions{
 		PickFolder: func(title string) (string, error) { return promptSelectFolderDialog(title, "") },
-		// Только пока страница в своём окне: в Edge остаётся API браузера.
-		// Only while the page is in the native window: Edge keeps the browser API.
-		PreferNativeFunc: nativeWindowActive.Load,
+		// Всегда, и в своём окне, и в Edge: с API браузера Edge на каждый .xml (gamelist.xml и др.),
+		// записанный без клика, показывал «Сохранить файл? Этот тип может быть опасным», и
+		// длинные операции стояли, пока не нажмёшь. Через Go таких вопросов нет.
+		// Always, in the native window and in Edge: with the browser API Edge asked "Save file? This
+		// type may be dangerous" for every .xml (gamelist.xml etc.) written without a click, and long
+		// operations stalled until answered. Through Go there are no such prompts.
+		PreferNative: true,
 	})
 	registerWindowModeRoutes(mux, appDir)
 	// Заливка сборки по Wi-Fi (SFTP, SMB), пароли в Windows Credential Manager.

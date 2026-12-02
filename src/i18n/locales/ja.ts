@@ -1323,6 +1323,7 @@ export const JA: TranslationDict = {
   'app.db.restoredLog': 'AegisDB を復元しました（NES〜PS3/Switch/Xbox {count}本）。',
   'app.db.deltaSyncLog': '⚡ AegisDB 差分同期が 0.2秒で完了！常駐DB: {count}本。',
   'app.db.cacheSyncLog': '⚡ ローカルDBキャッシュを同期しました。',
+  'app.perm.legacyBrowserFolders': '📂 次のフォルダーを選び直してください: {names}。ファイルはアプリが直接書き込むようになり、ブラウザーの「ファイルを保存しますか?」は出ません。以前のブラウザーのフォルダーアクセスは使われません。',
   'app.perm.restoredLog': '🔓 保存済みフォルダ（{names}）のアクセス権を自動復元しました！',
   'app.perm.grantedLog': '🔓 フォルダ（{names}）へのアクセスを復元しました！ローカル画像と書込が可能です。',
   'app.download.setupStart': 'AegisROM-Setup-v0.7.2-dev-Win11-x64.exe（単体GUIインストーラ）をダウンロード中...',
