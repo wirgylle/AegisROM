@@ -51,6 +51,12 @@ func DefaultProgramFilesDir() string {
 }
 
 func UserDataAppDir() string {
+	// Отдельный профиль: --data-dir / AEGISROM_DATA_DIR (datadir.go).
+	// Separate profile: --data-dir / AEGISROM_DATA_DIR (datadir.go).
+	if custom := DataDirOverride(); custom != "" {
+		_ = os.MkdirAll(custom, 0755)
+		return custom
+	}
 	appData := GetKnownFolderPath(CSIDL_APPDATA)
 	if appData == "" {
 		appData = os.Getenv("APPDATA")

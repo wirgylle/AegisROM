@@ -2483,15 +2483,15 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   };
   const contextStats = React.useMemo(() => {
     const consoles = new Set<string>();
-    let noCover = 0;
     let multiDisc = 0;
     for (const g of enrichedGamesSource) {
       if (g.consoleShort) consoles.add(g.consoleShort.toUpperCase());
-      if (!g.boxArtUrl) noCover++;
       if (g.isMultiDisc || (g.discs && g.discs.length > 1)) multiDisc++;
     }
-    return { consoles: consoles.size, noCover, multiDisc };
-  }, [enrichedGamesSource]);
+    // «Без обложки» берём из счётчика фильтра «Медиа»: обложки из папок тоже считаются (B4/Q5).
+    // "No cover" comes from the Media filter count: covers found in folders count too (B4/Q5).
+    return { consoles: consoles.size, noCover: libraryMediaCounts.noCover, multiDisc };
+  }, [enrichedGamesSource, libraryMediaCounts]);
   const showContextPanel = previewTab !== 'library';
   useEffect(() => {
     if (!inspectorOpen) return;

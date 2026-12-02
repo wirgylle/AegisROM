@@ -87,8 +87,8 @@ export const RU: TranslationDict = {
   'cat.allAge': 'Все возрасты',
   'cat.unknownGenre': 'Прочее / Без категории',
   'cat.bit8': '8 бит (NES / GB / SMS)',
-  'cat.bit16': '16 бит (SNES / MD / GBA)',
-  'cat.bit32_64': '32/64 бит (PSX / N64 / PSP)',
+  'cat.bit16': '16 бит (SNES / MD / PCE)',
+  'cat.bit32_64': '32/64 бит (PSX / GBA / N64 / PSP)',
   'cat.portmaster': 'PortMaster (ПК-порты)',
 
   // Tools Tabs
@@ -401,6 +401,7 @@ export const RU: TranslationDict = {
   'preset.cat.audience': 'Для аудитории',
   'preset.cat.genre': 'По жанрам',
   'preset.cat.generation': 'По поколениям',
+  'preset.cat.bitness': 'По битности',
   'preset.preset_age_6.badge': '6+ Детские и семейные',
   'preset.preset_age_6.title': 'Семейная и детская коллекция (6+)',
   'preset.preset_age_6.sub': 'Яркие добрые игры без насилия: Mario, Sonic, Kirby, Spyro и головоломки',
@@ -435,10 +436,10 @@ export const RU: TranslationDict = {
   'preset.preset_bits_8.title': 'Классика 8 бит (NES / Dendy / GB / SMS)',
   'preset.preset_bits_8.sub': 'Тёплая пиксельная ностальгия 80-х и начала 90-х',
   'preset.preset_bits_16.badge': 'Золотые 16 бит',
-  'preset.preset_bits_16.title': 'Шедевры 16 бит (SNES / Sega Mega Drive / GBA)',
+  'preset.preset_bits_16.title': 'Шедевры 16 бит (SNES / Sega Mega Drive / PC Engine)',
   'preset.preset_bits_16.sub': 'Пик спрайтовой графики, 16-битный саундтрек и культовая аркада',
   'preset.preset_bits_32_64.badge': 'Революция 32/64 бит',
-  'preset.preset_bits_32_64.title': 'Эпоха 3D и CD: 32 и 64 бит (PSX / N64 / PSP)',
+  'preset.preset_bits_32_64.title': 'Эпоха 3D и CD: 32 и 64 бит (PSX / GBA / N64 / PSP)',
   'preset.preset_bits_32_64.sub': 'Первые 3D-блокбастеры, видеозаставки и портативные хиты PSP',
 
   'profile.r36s_arkos.name': 'R36S / PowKiddy (ArkOS · DarkOS)',

@@ -87,8 +87,8 @@ export const ZH: TranslationDict = {
   'cat.allAge': '所有年龄段',
   'cat.unknownGenre': '其他 / 未分类',
   'cat.bit8': '8位 (NES / GB / SMS)',
-  'cat.bit16': '16位 (SNES / MD / GBA)',
-  'cat.bit32_64': '32/64位 (PSX / N64 / PSP)',
+  'cat.bit16': '16位 (SNES / MD / PCE)',
+  'cat.bit32_64': '32/64位 (PSX / GBA / N64 / PSP)',
   'cat.portmaster': 'PortMaster (PC移植)',
 
   // Tools Tabs
@@ -401,6 +401,7 @@ export const ZH: TranslationDict = {
   'preset.cat.audience': '适合人群',
   'preset.cat.genre': '按类型',
   'preset.cat.generation': '按世代',
+  'preset.cat.bitness': '按主机位数',
   'preset.preset_age_6.badge': '6+ 亲子合家欢',
   'preset.preset_age_6.title': '儿童与合家欢精选 (6+)',
   'preset.preset_age_6.sub': '色彩明快、绿色健康：马力欧、索尼克、星之卡比、斯派罗及益智游戏',
@@ -435,10 +436,10 @@ export const ZH: TranslationDict = {
   'preset.preset_bits_8.title': '8位经典怀旧 (NES / GB / Master System)',
   'preset.preset_bits_8.sub': '80 年代末至 90 年代初纯正像素记忆',
   'preset.preset_bits_16.badge': '16位黄金时代',
-  'preset.preset_bits_16.title': '16位巅峰杰作 (SNES / 世嘉MD / GBA)',
+  'preset.preset_bits_16.title': '16位巅峰杰作 (SNES / 世嘉MD / PC Engine)',
   'preset.preset_bits_16.sub': '精致像素艺术与芯片音乐的不朽经典',
   'preset.preset_bits_32_64.badge': '32/64位革命',
-  'preset.preset_bits_32_64.title': '32/64位光盘与 3D 时代 (PS1 / N64 / PSP)',
+  'preset.preset_bits_32_64.title': '32/64位光盘与 3D 时代 (PS1 / GBA / N64 / PSP)',
   'preset.preset_bits_32_64.sub': '早期 3D 大作、CG 过场史诗与 PSP 掌机大作',
 
   'profile.r36s_arkos.name': 'R36S / PowKiddy (ArkOS · DarkOS)',
