@@ -281,6 +281,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
           layout={layout}
           onLayoutChange={setLayout}
           modeOnly
+          showRecommended
         />
       );
       break;
@@ -296,6 +297,12 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({
           layout={layout}
           onLayoutChange={setLayout}
           hideModeCards
+          // Свои ромы на месте: режим «Отдельные папки», шаг «Где хранить ромы» встаёт на место этого.
+          // Keep ROMs in place: "Separate folders" mode; the "Where to store ROMs" steps replace this one.
+          onUseOwnFolder={() => {
+            setLayout(null);
+            setStorageMode('separate');
+          }}
         />
       );
       break;
