@@ -1323,6 +1323,7 @@ export const DE: TranslationDict = {
   'app.db.restoredLog': 'AegisDB-Datenbank wiederhergestellt ({count} Spiele von NES bis PS3/Switch/Xbox).',
   'app.db.deltaSyncLog': '⚡ AegisDB Delta-Sync in 0,2 Sek.! Permanente DB: {count} Spiele.',
   'app.db.cacheSyncLog': '⚡ Lokaler Datenbank-Cache synchronisiert.',
+  'app.perm.legacyBrowserFolders': '📂 Diese Ordner bitte neu wählen: {names}. Dateien schreibt jetzt die App selbst, ohne Browser-Fragen „Datei speichern?“, daher wird der alte Browser-Zugriff nicht mehr genutzt.',
   'app.perm.restoredLog': '🔓 Zugriff auf gespeicherte Ordner ({names}) automatisch ohne Rückfrage wiederhergestellt!',
   'app.perm.grantedLog': '🔓 Ordnerzugriff ({names}) wiederhergestellt! Lokale Cover und Schreibzugriff bereit.',
   'app.download.setupStart': 'Lade AegisROM-Setup-v0.7.2-dev-Win11-x64.exe herunter (1-Datei-GUI-Installer)...',

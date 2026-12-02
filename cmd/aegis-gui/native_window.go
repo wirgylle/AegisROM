@@ -48,8 +48,8 @@ const (
 // Ключи командной строки. / Command-line switches.
 var nativeWindowFlag, legacyWindowFlag bool
 
-// nativeWindowActive: страница сейчас открыта в своём окне (для preferNative у VFS).
-// nativeWindowActive: the page is in the native window now (drives VFS preferNative).
+// nativeWindowActive: страница сейчас открыта в своём окне (режим окна в настройках).
+// nativeWindowActive: the page is in the native window now (window mode in settings).
 var nativeWindowActive atomic.Bool
 
 // Причина выбора режима для /api/native/window-mode. / Why the mode was chosen.

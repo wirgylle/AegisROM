@@ -43,6 +43,7 @@ import {
   pruneEmptyWrappers,
   type RelayoutItem,
 } from './utils/catalogLayout';
+import { dirLocation, fileLocation } from './utils/fileLocation';
 import {
   FolderOpen,
   Download,
@@ -240,6 +241,7 @@ import {
   loadDirectoryHandleRecord,
   listAllSavedDirectoryHandles,
   findSavedHandleMatchingPath,
+  listLegacyBrowserFolderNames,
   checkOrRequestHandlePermission,
   collectLocalMediaFromHandle,
   lookupMediaKinds,
@@ -2290,6 +2292,8 @@ export function App() {
     (async () => {
       const { grantedNames } = await restoreSavedFolderPermissions(false);
       if (!mounted) return;
+      const legacy = await listLegacyBrowserFolderNames();
+      if (mounted && legacy.length > 0) addLog(tf('app.perm.legacyBrowserFolders', { names: legacy.join(', ') }));
       if (grantedNames.length > 0) {
         addLog(tf('app.perm.restoredLog', { names: grantedNames.join(', ') }));
       }
@@ -7449,6 +7453,14 @@ export function App() {
             taken.add(freeFolder.toLowerCase());
             setToWrite = { ...r, multiDiscFolderName: freeFolder };
           }
+          setCurrentActionText(
+            tf('buf.itemPath', {
+              i: i + 1,
+              total: sourceList.length,
+              from: fileLocation(r.parentHandle, r.fileName),
+              to: fileLocation(destDirHandle, setToWrite.multiDiscFolderName || ''),
+            })
+          );
           const grouped = await writeMultiDiscSetToConsoleDir(
             setToWrite,
             destDirHandle,
@@ -7506,6 +7518,14 @@ export function App() {
           newFileName = uniqueSiblingName(newFileName, (n) => taken.has(n));
           for (const n of writtenNamesFor(r, newFileName)) taken.add(n.toLowerCase());
         }
+        setCurrentActionText(
+          tf('buf.itemPath', {
+            i: i + 1,
+            total: sourceList.length,
+            from: fileLocation(r.parentHandle, r.fileName),
+            to: fileLocation(destDirHandle, newFileName),
+          })
+        );
         // Новый файл пишется первым; старый удаляется только после успешной записи.
         // The new file is written first; the old one is deleted only after a successful write.
         await writeRomWithCompanionsToDir(r, destDirHandle, newFileName);
@@ -7536,7 +7556,12 @@ export function App() {
 
         movedOrCopied++;
         const nextPath = relFolder ? `${relFolder}/${newFileName}` : newFileName;
-        addLog(tf('app.buf.logToLib', { src: r.fileName, dst: nextPath }));
+        addLog(
+          tf('app.buf.logToLib', {
+            src: fileLocation(r.parentHandle, r.fileName),
+            dst: fileLocation(destDirHandle, newFileName),
+          })
+        );
 
         if (policy === 'replace' && libMatch) {
           if (oldFiles.length === 0) {
@@ -7622,7 +7647,7 @@ export function App() {
         if (stopRequestedRef.current) break;
         gamelistIdx++;
         await phase(
-          tf('buf.phase.gamelist', { i: gamelistIdx, total: consoleFolders.length, folder: cHandle?.name || '' }),
+          tf('buf.phase.gamelist', { i: gamelistIdx, total: consoleFolders.length, folder: dirLocation(cHandle) }),
           90 + Math.round((gamelistIdx / Math.max(1, consoleFolders.length)) * 5),
           // Минута на папку плюс секунда на каждые 20 ромов. / A minute per folder plus a second per 20 ROMs.
           60000 + cRoms.length * 50,
@@ -7894,8 +7919,19 @@ export function App() {
       }
       const res = emptyRelayoutResult();
       for (const p of plans) {
-        setCurrentActionText(tf('setup.relayout.running', { dir: `${p.label}/` }));
-        await applyRelayout(p.dir, p.plan, res, stopped, gens);
+        setCurrentActionText(tf('setup.relayout.running', { dir: dirLocation(p.dir) || `${p.label}/` }));
+        // Строка статуса показывает текущий файл «откуда → куда», журнал — каждую папку.
+        // The status line shows the current file "from → to", the log shows every folder.
+        let lastStatus = 0;
+        await applyRelayout(p.dir, p.plan, res, stopped, gens, {
+          onFolder: (from, to) => addLog(tf('setup.relayout.folderLog', { from, to })),
+          onFile: (from, to) => {
+            const now = Date.now();
+            if (now - lastStatus < 120) return;
+            lastStatus = now;
+            setCurrentActionText(tf('setup.relayout.fileStatus', { from, to }));
+          },
+        });
       }
       addLog(
         tf('setup.relayout.doneLog', {

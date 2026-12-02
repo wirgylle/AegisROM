@@ -15,6 +15,7 @@
 // without duplicates; an identical file already there drops the source, a different one stays put.
 
 import type { CatalogMode } from './appSettings';
+import { fileLocation, segLocation } from './fileLocation.ts';
 
 export const ORGANIZED_DIR = 'Organized';
 
@@ -182,14 +183,23 @@ async function isEmptyDir(dir: any): Promise<boolean> {
  * Сливает папку src в dest: новое переносится, тот же файл — исходный удаляется, отличающийся остаётся.
  * Merges src into dest: new files move, an identical one drops the source, a different one stays.
  */
-async function mergeDir(src: any, dest: any, rel: string, res: RelayoutResult): Promise<void> {
+/** Откуда → куда (полные пути, если известны). / From → to (full paths when known). */
+export type RelayoutFileHook = (from: string, to: string) => void;
+
+async function mergeDir(
+  src: any,
+  dest: any,
+  rel: string,
+  res: RelayoutResult,
+  onFile?: RelayoutFileHook
+): Promise<void> {
   const entries: any[] = [];
   for await (const e of src.values()) entries.push(e);
   for (const e of entries) {
     const path = rel ? `${rel}/${e.name}` : e.name;
     if (e.kind === 'directory') {
       const sub = await dest.getDirectoryHandle(e.name, { create: true });
-      await mergeDir(e, sub, path, res);
+      await mergeDir(e, sub, path, res, onFile);
       try {
         if (await isEmptyDir(e)) {
           await src.removeEntry(e.name);
@@ -206,6 +216,7 @@ async function mergeDir(src: any, dest: any, rel: string, res: RelayoutResult): 
         existing = null;
       }
       if (!existing) {
+        onFile?.(fileLocation(src, e.name), fileLocation(dest, e.name));
         await moveFile(e, src, dest, e.name);
         res.moved++;
         continue;
@@ -215,7 +226,7 @@ async function mergeDir(src: any, dest: any, rel: string, res: RelayoutResult): 
         res.dupDropped++;
       } else {
         res.conflicts++;
-        if (res.conflictExamples.length < 3) res.conflictExamples.push(path);
+        if (res.conflictExamples.length < 3) res.conflictExamples.push(fileLocation(src, e.name));
       }
     } catch {
       res.errors++;
@@ -285,7 +296,8 @@ export async function applyRelayout(
   plan: RelayoutItem[],
   res: RelayoutResult = emptyRelayoutResult(),
   stopped: () => boolean = () => false,
-  generationFolders: Iterable<string> = []
+  generationFolders: Iterable<string> = [],
+  hooks: { onFolder?: RelayoutFileHook; onFile?: RelayoutFileHook } = {}
 ): Promise<RelayoutResult> {
   for (const item of plan) {
     if (stopped()) break;
@@ -296,7 +308,8 @@ export async function applyRelayout(
       res.errors++;
       continue;
     }
-    await mergeDir(src, dest, item.from.join('/'), res);
+    hooks.onFolder?.(segLocation(root, item.from), segLocation(root, item.to));
+    await mergeDir(src, dest, item.from.join('/'), res, hooks.onFile);
     await pruneEmpty(root, item.from, res);
   }
   await pruneEmptyWrappers(root, generationFolders, res);

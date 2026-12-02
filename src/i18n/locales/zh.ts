@@ -1323,6 +1323,7 @@ export const ZH: TranslationDict = {
   'app.db.restoredLog': 'AegisDB 数据库已恢复（含 NES 至 PS3/Switch/Xbox 共 {count} 款）。',
   'app.db.deltaSyncLog': '⚡ AegisDB 增量同步耗时 0.2 秒！永久数据库：{count} 款。',
   'app.db.cacheSyncLog': '⚡ 本地数据库缓存已同步。',
+  'app.perm.legacyBrowserFolders': '📂 请重新选择这些文件夹：{names}。现在由应用直接写入文件，不再出现浏览器的“保存文件？”提示，因此不再使用旧的浏览器文件夹授权。',
   'app.perm.restoredLog': '🔓 已自动恢复已保存文件夹（{names}）的权限，无需重新授权！',
   'app.perm.grantedLog': '🔓 文件夹权限（{names}）已恢复！本地封面与写入已就绪。',
   'app.download.setupStart': '正在下载 AegisROM-Setup-v0.7.2-dev-Win11-x64.exe（单文件 GUI 安装包）...',
