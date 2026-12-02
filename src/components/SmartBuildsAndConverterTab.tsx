@@ -145,6 +145,7 @@ import {
 } from '../utils/buildUpdate';
 import { BuildUpdateModal, type BuildUpdateScanResult } from './BuildUpdateModal';
 import { isNativeFsEnabled, nativeCopyFile } from '../utils/nativeFs';
+import { TOOLS_CHANGED_EVENT, fetchToolsStatus, normalizeToolsStatus, type ToolsStatus } from '../utils/toolsDir';
 
 /**
  * Обновление записанной сборки: что передать конвейеру выгрузки.
@@ -655,40 +656,39 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
     checked: boolean;
     available: boolean;
     path: string;
-  }>({ checked: false, available: false, path: '' });
+    /** Откуда взят chdman (ключ extTools.src.*). / Where chdman came from (extTools.src.* key). */
+    source: string;
+    /** Куда класть chdman, если его нет. / Where to put chdman when it is missing. */
+    toolsDir: string;
+    exe: string;
+  }>({ checked: false, available: false, path: '', source: '', toolsDir: '', exe: 'chdman' });
+
+  const applyToolsStatus = (data: ToolsStatus | null) => {
+    setChdmanStatus({
+      checked: true,
+      available: Boolean(data?.chdmanAvailable),
+      path: data?.chdmanPath || '',
+      source: data?.chdmanSource || '',
+      toolsDir: data?.toolsDir || '',
+      exe: data?.chdmanExe || 'chdman',
+    });
+  };
 
   const refreshChdmanStatus = () => {
-    fetch('/api/native/converter/status')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data && data.ok) {
-          setChdmanStatus({
-            checked: true,
-            available: Boolean(data.chdmanAvailable),
-            path: data.chdmanPath || '',
-          });
-        } else {
-          setChdmanStatus({ checked: true, available: false, path: '' });
-        }
-      })
-      .catch(() => {
-        setChdmanStatus({ checked: true, available: false, path: '' });
-      });
+    void fetchToolsStatus().then(applyToolsStatus);
   };
 
   useEffect(() => {
     refreshChdmanStatus();
+    window.addEventListener(TOOLS_CHANGED_EVENT, refreshChdmanStatus);
+    return () => window.removeEventListener(TOOLS_CHANGED_EVENT, refreshChdmanStatus);
   }, [isNativeDesktopHost]);
 
   const handleSelectChdmanExe = async () => {
     try {
       const resp = await fetch('/api/native/converter/select-chdman', { method: 'POST' });
       const data = await resp.json();
-      setChdmanStatus({
-        checked: true,
-        available: Boolean(data.chdmanAvailable),
-        path: data.chdmanPath || '',
-      });
+      applyToolsStatus(normalizeToolsStatus(data));
       if (data.chdmanAvailable) {
         onAddLog?.(tf('builds.conv.chdmanLinkedLog', { path: data.chdmanPath }));
       } else if (data.error) {
@@ -3475,7 +3475,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
                 </div>
                 <div className="text-[11px]">
                   {chdmanStatus.available ? (
-                    <span className="text-emerald-700 dark:text-emerald-400 font-bold">
+                    <span className="text-emerald-700 dark:text-emerald-400 font-bold break-all">
                       {tf('builds.conv.chdmanLinked', { path: chdmanStatus.path })}
                     </span>
                   ) : (
@@ -3484,17 +3484,36 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
                     </span>
                   )}
                 </div>
+                {chdmanStatus.available && chdmanStatus.source && (
+                  <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                    {tf('builds.conv.chdmanFrom', { source: t(`extTools.src.${chdmanStatus.source}`) })}
+                  </div>
+                )}
+                {chdmanStatus.checked && !chdmanStatus.available && chdmanStatus.toolsDir && (
+                  <div className="text-[11px] text-slate-700 dark:text-slate-300 break-all">
+                    {tf('builds.conv.chdmanPutHint', { exe: chdmanStatus.exe, dir: chdmanStatus.toolsDir })}
+                  </div>
+                )}
               </div>
               {isNativeDesktopHost && (
-                <button
-                  type="button"
-                  onClick={handleSelectChdmanExe}
-                  className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-slate-700 border border-blue-400 dark:border-blue-600 text-blue-700 dark:text-blue-300 font-bold text-xs cursor-pointer shrink-0"
-                >
-                  {chdmanStatus.available
-                    ? t('builds.conv.chdmanChangeBtn')
-                    : t('builds.conv.chdmanPickBtn')}
-                </button>
+                <div className="flex flex-wrap gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={refreshChdmanStatus}
+                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 font-bold text-xs cursor-pointer shrink-0"
+                  >
+                    {t('extTools.recheck')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSelectChdmanExe}
+                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-slate-700 border border-blue-400 dark:border-blue-600 text-blue-700 dark:text-blue-300 font-bold text-xs cursor-pointer shrink-0"
+                  >
+                    {chdmanStatus.available
+                      ? t('builds.conv.chdmanChangeBtn')
+                      : t('builds.conv.chdmanPickBtn')}
+                  </button>
+                </div>
               )}
             </div>
 
