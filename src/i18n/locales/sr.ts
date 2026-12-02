@@ -89,8 +89,8 @@ export const SR: TranslationDict = {
   'cat.allAge': 'Svi uzrasti',
   'cat.unknownGenre': 'Ostalo / Nekategorisano',
   'cat.bit8': '8-bit (NES / GB / SMS)',
-  'cat.bit16': '16-bit (SNES / MD / GBA)',
-  'cat.bit32_64': '32/64-bit (PSX / N64 / PSP)',
+  'cat.bit16': '16-bit (SNES / MD / PCE)',
+  'cat.bit32_64': '32/64-bit (PSX / GBA / N64 / PSP)',
   'cat.portmaster': 'PortMaster (PC portovi)',
 
   // Tools Tabs
@@ -403,7 +403,7 @@ export const SR: TranslationDict = {
   'preset.cat.audience': 'Za publiku',
   'preset.cat.genre': 'Po žanru',
   'preset.cat.generation': 'Po generaciji',
-  'preset.cat.bitness': "Po bitnosti",
+  'preset.cat.bitness': 'Po bitnosti',
   'preset.preset_age_6.badge': '6+ Deca i porodica',
   'preset.preset_age_6.title': 'Porodična i dečija kolekcija (6+)',
   'preset.preset_age_6.sub': 'Šarene bezbedne avanture bez nasilja: Mario, Sonic, Kirby, Spyro i zagonetke',
@@ -438,10 +438,10 @@ export const SR: TranslationDict = {
   'preset.preset_bits_8.title': '8-bitni klasici (NES / GB / Master System)',
   'preset.preset_bits_8.sub': 'Čista piksel nostalgija 80-ih i ranih 90-ih na kompaktnim kertridžima',
   'preset.preset_bits_16.badge': 'Zlatna 16-bit era',
-  'preset.preset_bits_16.title': '16-bitna remek-dela (SNES / Mega Drive / GBA)',
+  'preset.preset_bits_16.title': '16-bitna remek-dela (SNES / Mega Drive / PC Engine)',
   'preset.preset_bits_16.sub': 'Vrhunac sprajt grafike, chiptune muzike i bezvremenske arkade',
   'preset.preset_bits_32_64.badge': 'Revolucija 32/64-bit',
-  'preset.preset_bits_32_64.title': '32- i 64-bitni CD i 3D hitovi (PSX / N64 / PSP)',
+  'preset.preset_bits_32_64.title': '32- i 64-bitni CD i 3D hitovi (PSX / GBA / N64 / PSP)',
   'preset.preset_bits_32_64.sub': 'Prvi 3D blokbasteri, FMV sekvence i prenosni PSP hitovi',
 
   'profile.r36s_arkos.name': 'R36S / PowKiddy (ArkOS · DarkOS)',

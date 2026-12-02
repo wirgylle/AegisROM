@@ -87,8 +87,8 @@ export const EN = {
   'cat.allAge': 'All Ages',
   'cat.unknownGenre': 'Other / Uncategorized',
   'cat.bit8': '8-bit (NES / GB / SMS)',
-  'cat.bit16': '16-bit (SNES / MD / GBA)',
-  'cat.bit32_64': '32/64-bit (PSX / N64 / PSP)',
+  'cat.bit16': '16-bit (SNES / MD / PCE)',
+  'cat.bit32_64': '32/64-bit (PSX / GBA / N64 / PSP)',
   'cat.portmaster': 'PortMaster (PC Ports)',
 
   // Tools Tabs
@@ -401,7 +401,7 @@ export const EN = {
   'preset.cat.audience': 'For Audience',
   'preset.cat.genre': 'By Genre',
   'preset.cat.generation': 'By Generation',
-  'preset.cat.bitness': "By Bitness",
+  'preset.cat.bitness': 'By Bitness',
   'preset.preset_age_6.badge': '6+ Kids & Family',
   'preset.preset_age_6.title': 'Family & Kids Collection (6+)',
   'preset.preset_age_6.sub': 'Colorful safe adventures, Mario, Sonic, Kirby, Spyro and puzzle games without violence',
@@ -436,10 +436,10 @@ export const EN = {
   'preset.preset_bits_8.title': '8-Bit Classics (NES / GB / Master System)',
   'preset.preset_bits_8.sub': 'Pure pixel nostalgia from the 80s and early 90s on compact cartridges',
   'preset.preset_bits_16.badge': '16-bit Golden Era',
-  'preset.preset_bits_16.title': '16-Bit Masterpieces (SNES / Mega Drive / GBA)',
+  'preset.preset_bits_16.title': '16-Bit Masterpieces (SNES / Mega Drive / PC Engine)',
   'preset.preset_bits_16.sub': 'Peak sprite artistry, chiptune soundtracks and timeless arcade gameplay',
   'preset.preset_bits_32_64.badge': '32/64-bit Revolution',
-  'preset.preset_bits_32_64.title': '32 & 64-Bit CD & 3D Hits (PSX / N64 / PSP)',
+  'preset.preset_bits_32_64.title': '32 & 64-Bit CD & 3D Hits (PSX / GBA / N64 / PSP)',
   'preset.preset_bits_32_64.sub': 'First-generation 3D blockbusters, FMV epics and handheld PSP powerhouses',
 
   'profile.r36s_arkos.name': 'R36S / PowKiddy (ArkOS · DarkOS)',

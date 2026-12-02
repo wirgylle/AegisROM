@@ -89,8 +89,8 @@ export const IT: TranslationDict = {
   'cat.allAge': 'Tutte le età',
   'cat.unknownGenre': 'Altro / Non classificato',
   'cat.bit8': '8-bit (NES / GB / SMS)',
-  'cat.bit16': '16-bit (SNES / MD / GBA)',
-  'cat.bit32_64': '32/64-bit (PSX / N64 / PSP)',
+  'cat.bit16': '16-bit (SNES / MD / PCE)',
+  'cat.bit32_64': '32/64-bit (PSX / GBA / N64 / PSP)',
   'cat.portmaster': 'PortMaster (Port PC)',
 
   // Tools Tabs
@@ -403,7 +403,7 @@ export const IT: TranslationDict = {
   'preset.cat.audience': 'Pubblico',
   'preset.cat.genre': 'Per genere',
   'preset.cat.generation': 'Per generazione',
-  'preset.cat.bitness': "Per bit",
+  'preset.cat.bitness': 'Per bit',
   'preset.preset_age_6.badge': '6+ Bambini & Famiglia',
   'preset.preset_age_6.title': 'Collezione Famiglia e Bambini (6+)',
   'preset.preset_age_6.sub': 'Avventure colorate senza violenza: Mario, Sonic, Kirby, Spyro e puzzle',
@@ -438,10 +438,10 @@ export const IT: TranslationDict = {
   'preset.preset_bits_8.title': 'Classici 8-bit (NES / GB / Master System)',
   'preset.preset_bits_8.sub': 'Pura nostalgia pixel anni ’80 e primi ’90 su cartuccia',
   'preset.preset_bits_16.badge': 'Era d’oro 16-bit',
-  'preset.preset_bits_16.title': 'Capolavori 16-bit (SNES / Mega Drive / GBA)',
+  'preset.preset_bits_16.title': 'Capolavori 16-bit (SNES / Mega Drive / PC Engine)',
   'preset.preset_bits_16.sub': 'Apice della pixel art, colonne sonore chiptune e arcade senza tempo',
   'preset.preset_bits_32_64.badge': 'Rivoluzione 32/64-bit',
-  'preset.preset_bits_32_64.title': 'Successi 3D & CD 32/64-bit (PSX / N64 / PSP)',
+  'preset.preset_bits_32_64.title': 'Successi 3D & CD 32/64-bit (PSX / GBA / N64 / PSP)',
   'preset.preset_bits_32_64.sub': 'Primi blockbuster 3D, filmati FMV e grandi titoli portatili PSP',
 
   'profile.r36s_arkos.name': 'R36S / PowKiddy (ArkOS · DarkOS)',

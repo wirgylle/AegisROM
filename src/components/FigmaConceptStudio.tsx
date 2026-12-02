@@ -1136,14 +1136,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedGameId, setSelectedGameId] = useState<string>('g1');
-  const [checkedGameIds, setCheckedGameIds] = useState<Record<string, boolean>>({
-    g1: true,
-    g2: true,
-    g3: true,
-    g6: true,
-    g7: true,
-    g8: true,
-  });
+  // Пусто при старте: раньше здесь были демо-галочки g1..g8, и «Массовые операции» показывали
+  // «Отмеченные (6)» при нуле отмеченных (QA B3). / Empty at start: demo ticks g1..g8 used to show
+  // "Checked (6)" in Bulk operations with nothing ticked (QA B3).
+  const [checkedGameIds, setCheckedGameIds] = useState<Record<string, boolean>>({});
 
   // ==========================================================================
   // MULTI-DATABASE SWITCHER & OPEN DB BY FILE WITHOUT RE-SCANNING
@@ -2142,6 +2138,13 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     [enrichedGamesSource, selectedGameId, filteredGames]
   );
 
+  // Отмечено в Редакторе: только игры, которые есть в текущей базе (как счётчик самого Редактора).
+  // Ticked in the Editor: only games present in the current database (same as the Editor's own counter).
+  const checkedInLibraryCount = React.useMemo(
+    () => enrichedGamesSource.reduce((n, g) => n + (checkedGameIds[g.id] ? 1 : 0), 0),
+    [enrichedGamesSource, checkedGameIds]
+  );
+
   // Compute matched items for Mass Operations inside Combine Tab
   const massMatchedGames = React.useMemo(() => {
     if (massFilter === 'checked') {
@@ -2423,9 +2426,19 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     }
     // Only the Library shows the game inspector; other sections select games without opening it.
     // В полном виде игры панель не выезжает. / Not over the full game view.
-    if (previewTab === 'library' && !gameDetailOpenRef.current) setInspectorOpen(true);
+    // На узком окне панель закрывает колонки таблицы (QA B18): в «Списке» ниже 1024 px и в «Редакторе»
+    // ниже 1280 px щелчок только выбирает строку. Подробности открывает двойной щелчок (полный вид или правка).
+    // On a narrow window the panel covers the table columns (QA B18): in List below 1024 px and in Editor
+    // below 1280 px a click only selects the row. A double click opens the details (full view or edit).
+    const w = typeof window !== 'undefined' ? window.innerWidth : 1500;
+    const tableCovered =
+      (selectedConcept === 'concept_b_split' && w < 1024) || (selectedConcept === 'concept_c_workbench' && w < 1280);
+    if (previewTab === 'library' && !gameDetailOpenRef.current && !tableCovered) setInspectorOpen(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGameId]);
+  useEffect(() => {
+    setInspectorOpen(false);
+  }, [selectedConcept]);
   useEffect(() => {
     setInspectorOpen(false);
     gameDetailOpenRef.current = false;
@@ -2476,15 +2489,15 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   };
   const contextStats = React.useMemo(() => {
     const consoles = new Set<string>();
-    let noCover = 0;
     let multiDisc = 0;
     for (const g of enrichedGamesSource) {
       if (g.consoleShort) consoles.add(g.consoleShort.toUpperCase());
-      if (!g.boxArtUrl) noCover++;
       if (g.isMultiDisc || (g.discs && g.discs.length > 1)) multiDisc++;
     }
-    return { consoles: consoles.size, noCover, multiDisc };
-  }, [enrichedGamesSource]);
+    // «Без обложки» берём из счётчика фильтра «Медиа»: обложки из папок тоже считаются (B4/Q5).
+    // "No cover" comes from the Media filter count: covers found in folders count too (B4/Q5).
+    return { consoles: consoles.size, noCover: libraryMediaCounts.noCover, multiDisc };
+  }, [enrichedGamesSource, libraryMediaCounts]);
   const showContextPanel = previewTab !== 'library';
   useEffect(() => {
     if (!inspectorOpen) return;
@@ -3234,7 +3247,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       {/* ==================================================================== */}
       {/* MAIN 12-COLUMN WORKSPACE (Fills remaining height above status bar)   */}
       {/* ==================================================================== */}
-      <div className="aegis-shell flex-1">
+      <div
+        className="aegis-shell flex-1"
+        data-wide-main={previewTab === 'library' && selectedConcept === 'concept_c_workbench' && !gameDetailOpen}
+      >
         {/* LEFT COLUMN: Sidebar — same in every view; collapses to an icon rail below 1280px */}
         {(
           <aside className="aegis-nav bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 px-3 py-3 flex flex-col min-h-0 overflow-hidden gap-4">
@@ -3985,7 +4001,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-semibold cursor-pointer disabled:opacity-50"
                     >
                       <Layers className="w-4 h-4 shrink-0" />
-                      <span>{t('tools.lib.run1G1R')}</span>
+                      <span>{t('plan.btn.findDups')}</span>
                     </button>
 </ToolWindow>
 
@@ -4187,13 +4203,20 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <label className="flex items-center gap-2 cursor-pointer">
                         <input
                           type="checkbox"
-                          checked={deleteJunkPermanently}
-                          onChange={(e) => onChangeDeleteJunk?.(e.target.checked)}
-                          className="w-3.5 h-3.5 accent-rose-600"
+                          checked={!deleteJunkPermanently}
+                          onChange={(e) => onChangeDeleteJunk?.(!e.target.checked)}
+                          className="w-3.5 h-3.5 accent-emerald-600"
                         />
-                        <span>{t('tools.lib.deleteDupsPerm')}</span>
+                        <span>{t('plan.keepBackupShort')}</span>
                       </label>
                     </div>
+
+                    {deleteJunkPermanently && (
+                      <div className="flex items-start gap-2 p-2.5 rounded-lg border border-rose-300 dark:border-rose-700 bg-rose-50 dark:bg-rose-950/50 text-rose-900 dark:text-rose-200 font-bold">
+                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <span>{t('plan.deleteWarn')}</span>
+                      </div>
+                    )}
 
                     <button data-tool="applySort"
                       type="button"
@@ -4203,9 +4226,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     >
                       <CheckCircle2 className="w-4 h-4 shrink-0" />
                       <span>
-                        {t('tools.lib.applySort')} («{sortTargetFolderName || selectedFolderName || t('nav.library')}»)
+                        {t('plan.btn.sortPreview')} («{sortTargetFolderName || selectedFolderName || t('nav.library')}»)
                       </span>
                     </button>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">{t('plan.btn.sortHint')}</p>
                   </div>
 </ToolWindow>
                 </div>
@@ -4594,7 +4618,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         >
                           <option value="checked">
                             {tf('tools.comb.massFilter.checked', {
-                              count: Object.values(checkedGameIds).filter(Boolean).length,
+                              count: checkedInLibraryCount,
                             })}
                           </option>
                           <option value="duplicates_1g1r">{t('tools.comb.massFilter.duplicates')}</option>

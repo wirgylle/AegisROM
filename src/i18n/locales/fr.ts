@@ -89,8 +89,8 @@ export const FR: TranslationDict = {
   'cat.allAge': 'Tous les âges',
   'cat.unknownGenre': 'Autres / Non classé',
   'cat.bit8': '8 bits (NES / GB / SMS)',
-  'cat.bit16': '16 bits (SNES / MD / GBA)',
-  'cat.bit32_64': '32/64 bits (PSX / N64 / PSP)',
+  'cat.bit16': '16 bits (SNES / MD / PCE)',
+  'cat.bit32_64': '32/64 bits (PSX / GBA / N64 / PSP)',
   'cat.portmaster': 'PortMaster (Ports PC)',
 
   // Tools Tabs
@@ -403,7 +403,7 @@ export const FR: TranslationDict = {
   'preset.cat.audience': 'Public',
   'preset.cat.genre': 'Par genre',
   'preset.cat.generation': 'Par génération',
-  'preset.cat.bitness': "Par bits",
+  'preset.cat.bitness': 'Par architecture',
   'preset.preset_age_6.badge': '6+ Enfants & Famille',
   'preset.preset_age_6.title': 'Collection Famille & Enfants (6+)',
   'preset.preset_age_6.sub': 'Aventures joyeuses sans violence : Mario, Sonic, Kirby, Spyro et puzzles',
@@ -438,10 +438,10 @@ export const FR: TranslationDict = {
   'preset.preset_bits_8.title': 'Classiques 8 bits (NES / GB / Master System)',
   'preset.preset_bits_8.sub': 'Pure nostalgie pixel des années 80 et début 90 sur cartouche',
   'preset.preset_bits_16.badge': 'Âge d’or 16 bits',
-  'preset.preset_bits_16.title': 'Chefs-d’œuvre 16 bits (SNES / Mega Drive / GBA)',
+  'preset.preset_bits_16.title': 'Chefs-d’œuvre 16 bits (SNES / Mega Drive / PC Engine)',
   'preset.preset_bits_16.sub': 'Apogée du pixel art, musiques chiptune et arcade intemporelle',
   'preset.preset_bits_32_64.badge': 'Révolution 32/64 bits',
-  'preset.preset_bits_32_64.title': 'Hits 3D & CD 32/64 bits (PSX / N64 / PSP)',
+  'preset.preset_bits_32_64.title': 'Hits 3D & CD 32/64 bits (PSX / GBA / N64 / PSP)',
   'preset.preset_bits_32_64.sub': 'Premiers blockbusters 3D, cinématiques FMV et hits portables PSP',
 
   'profile.r36s_arkos.name': 'R36S / PowKiddy (ArkOS · DarkOS)',

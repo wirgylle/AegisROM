@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, CheckCircle2, FolderPlus, Layers, LibraryBig, Pencil, Plus } from 'lucide-react';
+import { ArrowDown, ArrowUp, CheckCircle2, CheckSquare, FolderPlus, Layers, LibraryBig, Pencil, Plus } from 'lucide-react';
 import type { EnrichedBuildGame } from '../utils/buildsAndConverterEngine';
 import { getActiveLanguage, localizeGenre, localizeStoredStatus, tfStatic, tStatic, useI18n } from '../i18n/translations';
 import { localizeSizeUnits } from '../i18n/format';
@@ -146,6 +146,42 @@ function useMediaCandidate(candidates: PickedMedia[]) {
   return { current, onError: () => setFailed((n) => n + 1) };
 }
 const EDITOR_ROW_HEIGHT = 42;
+
+// RU: Ширины колонок таблиц (px). Колонка названия получает остаток и не уже TITLE_MIN:
+//     на узком окне сначала прячутся жанр и регион, а в Редакторе «было» и «станет» идут двумя строками
+//     в одной ячейке. Если места всё равно мало, таблица прокручивается вбок, а не сжимает название.
+// EN: Table column widths (px). The title column takes the rest and never drops below TITLE_MIN:
+//     on a narrow window genre and region hide first, and in the Editor "before" and "after" share one
+//     cell on two lines. If that is still not enough, the table scrolls sideways instead of squeezing the title.
+const LIST_COL = { console: 120, genre: 176, region: 72, size: 76, actions: 76 };
+const LIST_TITLE_MIN = 200;
+const EDITOR_COL = { select: 48, console: 136, status: 144, actions: 100 };
+const EDITOR_OLD_SHARE = 0.24;
+const EDITOR_TITLE_MIN = 220;
+
+export interface ListColumnLayout {
+  showGenre: boolean;
+  showRegion: boolean;
+  minWidth: number;
+}
+export function listColumnLayout(width: number, thumbWidth: number): ListColumnLayout {
+  const base = thumbWidth + LIST_COL.console + LIST_COL.size + LIST_COL.actions;
+  const showRegion = width - base - LIST_COL.region >= LIST_TITLE_MIN;
+  const showGenre = showRegion && width - base - LIST_COL.region - LIST_COL.genre >= LIST_TITLE_MIN;
+  const fixed = base + (showRegion ? LIST_COL.region : 0) + (showGenre ? LIST_COL.genre : 0);
+  return { showGenre, showRegion, minWidth: fixed + LIST_TITLE_MIN };
+}
+
+export interface EditorColumnLayout {
+  /** «Было» отдельной колонкой (true) или второй строкой в ячейке нового имени (false). */
+  splitOld: boolean;
+  minWidth: number;
+}
+export function editorColumnLayout(width: number): EditorColumnLayout {
+  const fixed = EDITOR_COL.select + EDITOR_COL.console + EDITOR_COL.status + EDITOR_COL.actions;
+  const splitOld = width * (1 - EDITOR_OLD_SHARE) - fixed >= EDITOR_TITLE_MIN;
+  return { splitOld, minWidth: fixed + EDITOR_TITLE_MIN };
+}
 const TABLE_OVERSCAN_ROWS = 14;
 
 // Pre-warm cache for upcoming box-art thumbnails in the scroll buffer zone
@@ -314,6 +350,8 @@ interface MemoCompactRowProps extends CardBadgeProps {
   addBtnTitle: string;
   discLabel: string;
   genreLabel: string;
+  showGenre: boolean;
+  showRegion: boolean;
   lang: string;
 }
 
@@ -344,7 +382,7 @@ function CompactThumb({ game, kind, fallback }: { game: EnrichedBuildGame; kind:
 }
 
 const MemoCompactRow = React.memo<MemoCompactRowProps>(
-  ({ game, mediaKind, mediaFallback, isSelected, onSelect, onOpen, onAddToBuild, onAddToGroup, groupBtnTitle, addBtnTitle, discLabel, genreLabel, ...badges }) => (
+  ({ game, mediaKind, mediaFallback, isSelected, onSelect, onOpen, onAddToBuild, onAddToGroup, groupBtnTitle, addBtnTitle, discLabel, genreLabel, showGenre, showRegion, ...badges }) => (
     <tr
       onClick={() => onSelect(game.id)}
       onDoubleClick={() => onOpen?.(game.id)}
@@ -376,19 +414,24 @@ const MemoCompactRow = React.memo<MemoCompactRowProps>(
       <td className="px-3 font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap align-middle">
         <span className="block truncate" title={badges.consoleTitle || undefined}>
           {badges.consoleLabel || game.consoleShort} · {game.discCount && game.discCount > 1 ? discLabel : game.bitnessGroup}
+          {!showRegion && game.region ? ` · ${game.region}` : ''}
         </span>
       </td>
-      <td
-        className="px-3 text-slate-600 dark:text-slate-400 truncate align-middle"
-        title={`${genreLabel} (${ageText(game.ageRating)})`}
-      >
-        {genreLabel} ({ageText(game.ageRating)})
-      </td>
-      <td className="px-3 font-mono whitespace-nowrap align-middle">
-        <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 font-bold text-[10px]">
-          {game.region}
-        </span>
-      </td>
+      {showGenre && (
+        <td
+          className="px-3 text-slate-600 dark:text-slate-400 truncate align-middle"
+          title={`${genreLabel} (${ageText(game.ageRating)})`}
+        >
+          {genreLabel} ({ageText(game.ageRating)})
+        </td>
+      )}
+      {showRegion && (
+        <td className="px-3 font-mono whitespace-nowrap align-middle">
+          <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 font-bold text-[10px]">
+            {game.region}
+          </span>
+        </td>
+      )}
       <td className="px-3 font-mono text-right tabular-nums whitespace-nowrap align-middle">
         {localizeSizeUnits(game.size, tStatic)}
       </td>
@@ -430,6 +473,8 @@ const MemoCompactRow = React.memo<MemoCompactRowProps>(
     prev.lang === next.lang &&
     prev.discLabel === next.discLabel &&
     prev.genreLabel === next.genreLabel &&
+    prev.showGenre === next.showGenre &&
+    prev.showRegion === next.showRegion &&
     sameBadges(prev, next) &&
     prev.game === next.game &&
     prev.addBtnTitle === next.addBtnTitle &&
@@ -459,11 +504,12 @@ interface MemoEditorRowProps {
   editBtnTitle: string;
   manualTitle: string;
   discLabel: string;
+  splitOld: boolean;
   lang: string;
 }
 
 const MemoEditorRow = React.memo<MemoEditorRowProps>(
-  ({ game, isSelected, isChecked, onSelect, onToggleCheck, onAddToBuild, onAddToGroup, groupBtnTitle, onEditGame, addBtnTitle, editBtnTitle, manualTitle, discLabel }) => (
+  ({ game, isSelected, isChecked, onSelect, onToggleCheck, onAddToBuild, onAddToGroup, groupBtnTitle, onEditGame, addBtnTitle, editBtnTitle, manualTitle, discLabel, splitOld }) => (
     <tr
       onClick={() => onSelect(game.id)}
       onDoubleClick={() => onEditGame?.(game.id)}
@@ -488,13 +534,18 @@ const MemoEditorRow = React.memo<MemoEditorRowProps>(
           className="w-4 h-4 accent-blue-600 cursor-pointer"
         />
       </td>
+      {splitOld && (
+        <td
+          className="px-3 font-mono text-rose-600 dark:text-rose-400 truncate align-middle"
+          title={game.oldFile}
+        >
+          {game.oldFile}
+        </td>
+      )}
       <td
-        className="px-3 font-mono text-rose-600 dark:text-rose-400 truncate align-middle"
-        title={game.oldFile}
+        className="px-3 align-middle min-w-0"
+        title={splitOld ? `${game.title}\n${game.cleanFile}` : `${game.oldFile}\n→ ${game.cleanFile}\n${game.title}`}
       >
-        {game.oldFile}
-      </td>
-      <td className="px-3 align-middle min-w-0" title={`${game.title}\n${game.cleanFile}`}>
         <div className="flex items-center gap-1 min-w-0 leading-tight">
           {game.manualFields && game.manualFields.length > 0 && (
             <span
@@ -504,11 +555,21 @@ const MemoEditorRow = React.memo<MemoEditorRowProps>(
               ✎
             </span>
           )}
-          <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">{game.title}</span>
+          {splitOld ? (
+            <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">{game.title}</span>
+          ) : (
+            <span className="font-mono text-[11px] text-rose-600 dark:text-rose-400 truncate">{game.oldFile}</span>
+          )}
         </div>
-        <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate leading-tight">
-          {game.cleanFile}
-        </div>
+        {splitOld ? (
+          <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate leading-tight">
+            {game.cleanFile}
+          </div>
+        ) : (
+          <div className="font-mono text-[11px] font-semibold text-slate-900 dark:text-slate-100 truncate leading-tight">
+            → {game.cleanFile}
+          </div>
+        )}
       </td>
       <td className="px-3 font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap truncate align-middle">
         {game.consoleShort} · {game.discCount && game.discCount > 1 ? discLabel : game.bitnessGroup} · {ageText(game.ageRating)}
@@ -571,6 +632,7 @@ const MemoEditorRow = React.memo<MemoEditorRowProps>(
     prev.isChecked === next.isChecked &&
     prev.lang === next.lang &&
     prev.discLabel === next.discLabel &&
+    prev.splitOld === next.splitOld &&
     prev.addBtnTitle === next.addBtnTitle &&
     prev.game.id === next.game.id &&
     prev.game.oldFile === next.game.oldFile &&
@@ -603,7 +665,7 @@ export const VirtualizedLibraryViews: React.FC<VirtualizedLibraryViewsProps> = (
   const { t, tf, locale, lang } = useI18n();
   const gridKind = mediaPrefs.grid;
   const compactKind: MediaKind | null = mediaPrefs.compact === 'none' ? null : mediaPrefs.compact;
-  const compactCols = compactKind ? 7 : 6;
+  const compactThumbW = compactKind ? Math.round(COMPACT_THUMB_HEIGHT / MEDIA_FRAME_RATIO[compactKind]) + 12 : 0;
   const badgeOf = (id: string): CardBadgeProps => {
     const b = groupBadgesOf?.(id);
     const c = b?.collection;
@@ -629,8 +691,16 @@ export const VirtualizedLibraryViews: React.FC<VirtualizedLibraryViewsProps> = (
     scrollTop: 0,
     clientHeight: 720,
     listTopOffset: 240,
+    listWidth: 900,
     ...computeGridMetrics(720, gridKind),
   });
+
+  // Колонки таблиц по ширине списка (минус рамка 2 px). / Table columns by list width (minus the 2 px border).
+  const tableWidth = Math.max(0, viewportMetrics.listWidth - 2);
+  const listCols = listColumnLayout(tableWidth, compactThumbW);
+  const editorCols = editorColumnLayout(tableWidth);
+  const compactCols = 4 + (compactKind ? 1 : 0) + (listCols.showGenre ? 1 : 0) + (listCols.showRegion ? 1 : 0);
+  const editorColCount = editorCols.splitOld ? 6 : 5;
 
   // Progressive background buffer index so large lists warm smoothly without blocking UI interactions
   const [bufferedCount, setBufferedCount] = useState<number>(() =>
@@ -658,6 +728,7 @@ export const VirtualizedLibraryViews: React.FC<VirtualizedLibraryViewsProps> = (
           Math.abs(prev.scrollTop - scrollEl.scrollTop) < 4 &&
           Math.abs(prev.clientHeight - scrollEl.clientHeight) < 4 &&
           Math.abs(prev.listTopOffset - listTopOffset) < 4 &&
+          Math.abs(prev.listWidth - width) < 2 &&
           prev.cols === grid.cols &&
           Math.abs(prev.cardHeight - grid.cardHeight) < 2 &&
           prev.coverHeight === grid.coverHeight
@@ -668,6 +739,7 @@ export const VirtualizedLibraryViews: React.FC<VirtualizedLibraryViewsProps> = (
           scrollTop: scrollEl.scrollTop,
           clientHeight: scrollEl.clientHeight || 720,
           listTopOffset,
+          listWidth: width,
           ...grid,
         };
       });
@@ -930,27 +1002,28 @@ export const VirtualizedLibraryViews: React.FC<VirtualizedLibraryViewsProps> = (
       {/* VIEW B: Virtualized Compact High-Density List */}
       {viewMode === 'concept_b_split' && (
         <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
-          <table className="w-full table-fixed text-left border-collapse text-xs">
+          <table
+            className="w-full table-fixed text-left border-collapse text-xs"
+            style={{ minWidth: `${listCols.minWidth}px` }}
+          >
             <colgroup>
-              {compactKind && (
-                <col style={{ width: `${Math.round(COMPACT_THUMB_HEIGHT / MEDIA_FRAME_RATIO[compactKind]) + 12}px` }} />
-              )}
+              {compactKind && <col style={{ width: `${compactThumbW}px` }} />}
               <col />
-              <col className="w-[8.5rem]" />
-              <col className="w-[28%]" />
-              <col className="w-[5rem]" />
-              <col className="w-[5.5rem]" />
-              <col className="w-[4.75rem]" />
+              <col style={{ width: `${LIST_COL.console}px` }} />
+              {listCols.showGenre && <col style={{ width: `${LIST_COL.genre}px` }} />}
+              {listCols.showRegion && <col style={{ width: `${LIST_COL.region}px` }} />}
+              <col style={{ width: `${LIST_COL.size}px` }} />
+              <col style={{ width: `${LIST_COL.actions}px` }} />
             </colgroup>
             <thead>
               <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
                 {compactKind && <th className="py-2.5 pl-3 pr-0" aria-hidden="true" />}
-                <th className="py-2.5 px-3">{t('lib.col.title')}</th>
-                <th className="py-2.5 px-3 whitespace-nowrap">{t('lib.col.consoleBit')}</th>
-                <th className="py-2.5 px-3">{t('lib.col.genreAge')}</th>
-                <th className="py-2.5 px-3 whitespace-nowrap">{t('lib.col.region')}</th>
-                <th className="py-2.5 px-3 text-right whitespace-nowrap">{t('lib.col.size')}</th>
-                <th className="py-2.5 px-2 text-right whitespace-nowrap">{t('lib.col.actions')}</th>
+                <th className="py-2.5 px-3 whitespace-nowrap truncate">{t('lib.col.title')}</th>
+                <th className="py-2.5 px-3 whitespace-nowrap truncate">{t('lib.col.consoleBit')}</th>
+                {listCols.showGenre && <th className="py-2.5 px-3 whitespace-nowrap truncate">{t('lib.col.genreAge')}</th>}
+                {listCols.showRegion && <th className="py-2.5 px-3 whitespace-nowrap truncate">{t('lib.col.region')}</th>}
+                <th className="py-2.5 px-3 text-right whitespace-nowrap truncate">{t('lib.col.size')}</th>
+                <th className="py-2.5 px-2 text-right whitespace-nowrap truncate">{t('lib.col.actions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
@@ -974,6 +1047,8 @@ export const VirtualizedLibraryViews: React.FC<VirtualizedLibraryViewsProps> = (
                   addBtnTitle={addBtnTitle}
                   discLabel={g.discCount && g.discCount > 1 ? tf('lib.discShort', { count: g.discCount }) : ''}
                   genreLabel={localizeGenre(g.genre, t)}
+                  showGenre={listCols.showGenre}
+                  showRegion={listCols.showRegion}
                   lang={lang}
                   {...badgeOf(g.id)}
                 />
@@ -991,29 +1066,39 @@ export const VirtualizedLibraryViews: React.FC<VirtualizedLibraryViewsProps> = (
       {/* VIEW C: Virtualized Editor Table */}
       {viewMode === 'concept_c_workbench' && (
         <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
-          <table className="w-full table-fixed text-left border-collapse text-xs">
+          <table
+            className="w-full table-fixed text-left border-collapse text-xs"
+            style={{ minWidth: `${editorCols.minWidth}px` }}
+          >
             <colgroup>
-              <col className="w-[3.5rem]" />
-              <col className="w-[24%]" />
+              <col style={{ width: `${EDITOR_COL.select}px` }} />
+              {editorCols.splitOld && <col style={{ width: `${Math.round(EDITOR_OLD_SHARE * 100)}%` }} />}
               <col />
-              <col className="w-[11.5rem]" />
-              <col className="w-[18%]" />
-              <col className="w-[6.25rem]" />
+              <col style={{ width: `${EDITOR_COL.console}px` }} />
+              <col style={{ width: `${EDITOR_COL.status}px` }} />
+              <col style={{ width: `${EDITOR_COL.actions}px` }} />
             </colgroup>
             <thead>
               <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                <th className="py-2.5 px-3 whitespace-nowrap">{t('lib.col.select')}</th>
-                <th className="py-2.5 px-3">{t('lib.col.oldFile')}</th>
-                <th className="py-2.5 px-3">{t('ed.col.titleFile')}</th>
-                <th className="py-2.5 px-3 whitespace-nowrap">{t('lib.col.consoleBit')}</th>
-                <th className="py-2.5 px-3">{t('lib.col.status')}</th>
-                <th className="py-2.5 px-2 text-right whitespace-nowrap">{t('lib.col.actions')}</th>
+                <th className="py-2.5 px-2 text-center" title={t('lib.col.select')} aria-label={t('lib.col.select')}>
+                  <CheckSquare className="w-3.5 h-3.5 inline-block" aria-hidden="true" />
+                </th>
+                {editorCols.splitOld && <th className="py-2.5 px-3 whitespace-nowrap truncate" title={t('lib.col.oldFile')}>{t('lib.col.oldFile')}</th>}
+                <th
+                  className="py-2.5 px-3 whitespace-nowrap truncate"
+                  title={editorCols.splitOld ? t('ed.col.titleFile') : t('ed.col.beforeAfter')}
+                >
+                  {editorCols.splitOld ? t('ed.col.titleFile') : t('ed.col.beforeAfter')}
+                </th>
+                <th className="py-2.5 px-3 whitespace-nowrap truncate">{t('lib.col.consoleBit')}</th>
+                <th className="py-2.5 px-3 whitespace-nowrap truncate">{t('lib.col.status')}</th>
+                <th className="py-2.5 px-2 text-right whitespace-nowrap truncate">{t('lib.col.actions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
               {windowInfo.topSpacerPx > 0 && (
                 <tr aria-hidden="true">
-                  <td colSpan={6} style={{ height: `${windowInfo.topSpacerPx}px`, padding: 0, border: 0 }} />
+                  <td colSpan={editorColCount} style={{ height: `${windowInfo.topSpacerPx}px`, padding: 0, border: 0 }} />
                 </tr>
               )}
               {visibleGames.map((g) => (
@@ -1032,12 +1117,13 @@ export const VirtualizedLibraryViews: React.FC<VirtualizedLibraryViewsProps> = (
                   editBtnTitle={t('ed.editOne')}
                   manualTitle={t('ed.manualBadge')}
                   discLabel={g.discCount && g.discCount > 1 ? tf('lib.discShort', { count: g.discCount }) : ''}
+                  splitOld={editorCols.splitOld}
                   lang={lang}
                 />
               ))}
               {windowInfo.bottomSpacerPx > 0 && (
                 <tr aria-hidden="true">
-                  <td colSpan={6} style={{ height: `${windowInfo.bottomSpacerPx}px`, padding: 0, border: 0 }} />
+                  <td colSpan={editorColCount} style={{ height: `${windowInfo.bottomSpacerPx}px`, padding: 0, border: 0 }} />
                 </tr>
               )}
             </tbody>

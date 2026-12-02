@@ -820,15 +820,16 @@ const RE_BIT_8_CONSOLES = new Set(['NES', 'FAMICOM', 'GB', 'GBC', 'SMS', 'MASTER
 const RE_BIT_16_CONSOLES = new Set(['SNES', 'SFC', 'GENESIS', 'MEGADRIVE', 'MD', 'PCENGINE', 'ARCADE', 'SEGA32X']);
 const PAIRED_DISK_FORMATS = new Set(['.bin+.cue', '.img+.cue', '.ccd+.img', '.mdf+.mds', '.iso+.cue', '.gdi']);
 
+// Целые слова: «sonic» не ловит «Supersonic» (Q3). / Whole words: "sonic" no longer hits "Supersonic" (Q3).
 const RE_AGE_18 = /\b(?:resident evil|biohazard|silent hill|dino crisis|parasite eve|mortal kombat|doom|quake|twisted metal|legacy of kain|metal gear)\b/i;
 const RE_AGE_18_GENRE = /хоррор|триллер|horror|thriller/i;
 const RE_AGE_6 = /\b(?:kirby|mario|yoshi|sonic|chip|ducktales|duck tales|aladdin|lion king|mermaid|ariel|spyro|harvest moon|tetris)\b/i;
 const RE_AGE_14 = /\b(?:tekken|street fighter|castlevania|chrono|final fantasy|gran turismo|need for speed|metroid|contra|comix zone)\b/i;
 
-const RE_DIFF_HARD = /contra|battletoads|castlevania|ghosts|ninja gaiden|comix zone|resident evil|silent hill/i;
-const RE_DIFF_EASY = /kirby|harvest moon|yoshi|spyro|mermaid|ariel|aladdin|ducktales|chip|pok[eé]mon|sailor moon/i;
+const RE_DIFF_HARD = /\b(?:contra|battletoads|castlevania|ghosts|ninja gaiden|comix zone|resident evil|silent hill)\b/i;
+const RE_DIFF_EASY = /\b(?:kirby|harvest moon|yoshi|spyro|mermaid|ariel|aladdin|ducktales|chip|pok[eé]mon|sailor moon)\b/i;
 
-const RE_GIRLS_TITLE = /sailor moon|mermaid|ariel|spyro|harvest moon|kirby|yoshi|crash team racing|\bctr\b|aladdin|lion king|pok[eé]mon|barbie|sims/i;
+const RE_GIRLS_TITLE = /\b(?:sailor moon|mermaid|ariel|spyro|harvest moon|kirby|yoshi|crash team racing|\bctr\b|aladdin|lion king|pok[eé]mon|barbie|sims)\b/i;
 const RE_GIRLS_GENRE = /девочек|уютн|сказк|girls|cozy|fairy/i;
 
 export function enrichGameForBuild(g: UnifiedGameRow): EnrichedBuildGame {
