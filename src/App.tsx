@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import {
   loadAppSettings,
   resolveDarkMode,
@@ -363,6 +363,16 @@ import {
 import { ScanMediaIndex } from './utils/scanMediaIndex';
 import { HackMoveModal, type HackMoveCandidate } from './components/HackMoveModal';
 import { SdRepairPlanModal, type SdRepairSelection } from './components/SdRepairPlanModal';
+import { FileOpsPlanModal, type FileOpsPlanChoice } from './components/FileOpsPlanModal';
+import {
+  DUP_BACKUP_DIR,
+  JUNK_BACKUP_DIR,
+  moveKind,
+  resolveKeptPath,
+  type FilePlan,
+  type FilePlanFollowUp,
+  type FilePlanItem,
+} from './utils/filePlan';
 import { ThemeDownloadModal } from './components/ThemeDownloadModal';
 import {
   applySdRepairPlan,
@@ -2017,6 +2027,22 @@ export function App() {
   const [deleteJunkPermanently, setDeleteJunkPermanently] = useState(
     () => loadAppSettings().deleteJunkPermanently
   );
+  // Окно «Что изменится» перед раскладкой и 1G1R: ждём ответа пользователя (null = отмена).
+  // "What will change" window before sorting and 1G1R: waits for the user's answer (null = cancel).
+  const [filePlan, setFilePlan] = useState<FilePlan | null>(null);
+  const filePlanResolveRef = useRef<((choice: FileOpsPlanChoice | null) => void) | null>(null);
+  const askFilePlan = (plan: FilePlan) =>
+    new Promise<FileOpsPlanChoice | null>((resolve) => {
+      filePlanResolveRef.current?.(null);
+      filePlanResolveRef.current = resolve;
+      setFilePlan(plan);
+    });
+  const answerFilePlan = useCallback((choice: FileOpsPlanChoice | null) => {
+    const resolve = filePlanResolveRef.current;
+    filePlanResolveRef.current = null;
+    setFilePlan(null);
+    resolve?.(choice);
+  }, []);
   const [autoGroupMultiDisc, setAutoGroupMultiDisc] = useState(() => loadAppSettings().autoGroupMultiDisc);
   const autoGroupMultiDiscRef = useRef<boolean>(autoGroupMultiDisc);
   useEffect(() => {
@@ -5823,6 +5849,90 @@ export function App() {
     return { dirHandle, subPath: segs.join('/') };
   };
 
+  // Строка плана для дубля или плохого дампа: куда уйдёт копия и какой файл останется.
+  // Plan row for a duplicate or bad dump: where the backup goes and which file stays.
+  const dupPlanItem = (
+    r: ScannedRomFile,
+    byId: ReadonlyMap<string, ScannedRomFile>
+  ): FilePlanItem => {
+    const junk = r.status === 'junk_bad_dump';
+    const backupName = `${r.fileName.replace(/\.[^/.]+$/, '')}_${(r.headerlessCrc32 || '').slice(0, 6)}${normalizeDiskOutputExt(r.extension)}`;
+    return {
+      kind: junk ? 'junk' : 'dup',
+      from: r.relativePath || r.fileName,
+      backupTo: `${junk ? JUNK_BACKUP_DIR : DUP_BACKUP_DIR}/${r.consoleCode}/${backupName}`,
+      kept: junk ? undefined : resolveKeptPath(r, byId),
+      bytes: (r.fileSize || 0) + (r.companionFiles || []).reduce((n, f) => n + (f.size || 0), 0),
+    };
+  };
+
+  // План раскладки без записи на диск: папки консолей ищутся без создания.
+  // Sort plan without writing to disk: console folders are looked up without creating them.
+  const buildSortPlan = async (
+    root: any,
+    list: ScannedRomFile[],
+    renameUsingConstructor: boolean
+  ): Promise<FilePlan> => {
+    const byId = new Map(list.map((r) => [r.id, r] as const));
+    const dirCache = new Map<string, any | null>();
+    const findDir = async (segs: string[]): Promise<any | null> => {
+      const key = segs.join('/').toLowerCase();
+      if (dirCache.has(key)) return dirCache.get(key)!;
+      let h: any = root;
+      try {
+        for (const seg of segs) h = await h.getDirectoryHandle(seg);
+      } catch {
+        h = null;
+      }
+      dirCache.set(key, h);
+      return h;
+    };
+    const items: FilePlanItem[] = [];
+    let inPlace = 0;
+    for (const r of list) {
+      if (r.status !== 'verified') {
+        if (r.parentHandle && r.fileObj) items.push(dupPlanItem(r, byId));
+        continue;
+      }
+      const hasFiles =
+        (r.parentHandle && r.fileObj) || (r.isMultiDisc && r.discs?.some((d) => d.parentHandle && d.fileObj));
+      if (!hasFiles) continue;
+      let segs = consoleFolderSegments(r.consoleCode, r.generationFolder);
+      if (segs.length === 1 && String(root.name).toLowerCase() === r.consoleCode) segs = [];
+      const toHackDir = isModded(r.mod) && !r.isMultiDisc;
+      if (toHackDir) segs = [...segs, HACKROMS_DIR];
+      const targetPath = segs.join('/');
+      const bytes = r.fileSize || 0;
+      if (r.isMultiDisc && Array.isArray(r.discs) && r.discs.length > 1) {
+        items.push({ kind: 'multiDisc', from: r.relativePath || r.fileName, to: targetPath ? `${targetPath}/` : '/', bytes });
+        continue;
+      }
+      const desired = renameUsingConstructor ? computeCanonicalNameForRom(r) : r.fileName;
+      const newName = desired.replace(/[<>:"/\\|?*]/g, '_').trim();
+      const targetDir = await findDir(segs);
+      const sameDir = Boolean(targetDir) && (await isSameDirHandle(r.parentHandle, targetDir));
+      const kind = moveKind(sameDir, newName === r.fileName);
+      if (!kind) {
+        inPlace++;
+        continue;
+      }
+      items.push({ kind, from: r.relativePath || r.fileName, to: targetPath ? `${targetPath}/${newName}` : newName, bytes });
+    }
+    const followUps: FilePlanFollowUp[] = ['orphanMedia'];
+    if (autoScrapeAfterSort) {
+      followUps.push('scrape');
+      if (scrapeShortVideos) followUps.push('videos');
+    }
+    return {
+      op: 'sort',
+      root: root.name,
+      items,
+      inPlace,
+      followUps,
+      keepBackup: !deleteJunkPermanently,
+    };
+  };
+
   const handleSelectSortTargetFolder = async () => {
     const win = window as any;
     if (typeof win.showDirectoryPicker !== 'function') {
@@ -5895,9 +6005,20 @@ export function App() {
             ? updateRomWithFilenameConfig(r, filenameConfigRef.current)
             : r
       );
+      // Сначала показываем, что изменится; без подтверждения на диске ничего не трогаем.
+      // Show what will change first; nothing on disk is touched without confirmation.
+      setCurrentActionText(t('plan.planning'));
+      const plan = await buildSortPlan(activeTargetHandle, collapsedReady, renameUsingConstructor);
+      const choice = await askFilePlan(plan);
+      if (!choice) {
+        const msg = t('plan.cancelledLog');
+        setCurrentActionText(msg);
+        addLog(msg);
+        return;
+      }
       romsRef.current = collapsedReady;
       setRoms(collapsedReady);
-      await handleOrganizeCatalog(activeTargetHandle, collapsedReady, renameUsingConstructor);
+      await handleOrganizeCatalog(activeTargetHandle, collapsedReady, renameUsingConstructor, !choice.keepBackup);
       return;
     }
 
@@ -6342,7 +6463,8 @@ export function App() {
   const handleOrganizeCatalog = async (
     overrideRootHandle?: any,
     overrideRoms?: ScannedRomFile[],
-    renameUsingConstructor = true
+    renameUsingConstructor = true,
+    deletePermanently = deleteJunkPermanently
   ) => {
     const activeRoms = overrideRoms || romsRef.current;
     const activeRoot = overrideRootHandle || rootDirHandle;
@@ -6384,7 +6506,7 @@ export function App() {
           const r = updatedRoms[i];
           if (r.status === 'verified' || !r.parentHandle || !r.fileObj) continue;
 
-          if (deleteJunkPermanently) {
+          if (deletePermanently) {
             await carryDuplicateSaves(r, updatedRoms);
             try {
               await r.parentHandle.removeEntry(r.fileName);
@@ -6539,7 +6661,7 @@ export function App() {
 
         // Only keep verified/active items when deleteJunkPermanently or duplicates removed so DB does not retain ghosts
         const cleanedRoms = updatedRoms.filter(
-          (r) => r.status === 'verified' || !deleteJunkPermanently
+          (r) => r.status === 'verified' || !deletePermanently
         );
 
         // Write updated gamelist.xml for each target console folder
@@ -6611,6 +6733,36 @@ export function App() {
       return;
     }
 
+    // Сначала только находим дубли и показываем список: на диске ничего не меняется до подтверждения.
+    // First only find duplicates and show the list: nothing changes on disk until confirmed.
+    // Пересчитываем дубли по текущей библиотеке: статусы могли устареть после переименований.
+    const expanded = expandMultiDiscScannedRoms(activeRoms);
+    const deduped = deduplicateAcrossSubfolders(expanded, getPriorityArray(priorityPreset));
+    const losers = deduped.filter((r) => r.status !== 'verified' && (!scopeIds || scopeIds.has(r.id)));
+    const keptCount = deduped.length - losers.length;
+    const dedupedById = new Map(deduped.map((r) => [r.id, r] as const));
+    const choice = await askFilePlan({
+      op: 'g1r',
+      root: activeRoot.name,
+      items: losers.map((r) => dupPlanItem(r, dedupedById)),
+      inPlace: 0,
+      followUps: [],
+      keepBackup: !deleteJunkPermanently,
+    });
+    if (losers.length === 0) {
+      const msg = tf('plan.noDupsLog', { root: activeRoot.name });
+      setCurrentActionText(msg);
+      addLog(msg);
+      return;
+    }
+    if (!choice) {
+      const msg = t('plan.cancelledLog');
+      setCurrentActionText(msg);
+      addLog(msg);
+      return;
+    }
+    const deletePermanently = !choice.keepBackup;
+
     stopRequestedRef.current = false;
     setIsOrganizing(true);
     setProgressPct(0);
@@ -6626,11 +6778,6 @@ export function App() {
     const touchedDirs = new Set<any>();
 
     try {
-      // Пересчитываем дубли по текущей библиотеке: статусы могли устареть после переименований.
-      const expanded = expandMultiDiscScannedRoms(activeRoms);
-      const deduped = deduplicateAcrossSubfolders(expanded, getPriorityArray(priorityPreset));
-      const losers = deduped.filter((r) => r.status !== 'verified' && (!scopeIds || scopeIds.has(r.id)));
-      const keptCount = deduped.length - losers.length;
 
       for (let i = 0; i < losers.length; i++) {
         if (stopRequestedRef.current) break;
@@ -6647,7 +6794,7 @@ export function App() {
         }
 
         try {
-          if (deleteJunkPermanently) {
+          if (deletePermanently) {
             await carryDuplicateSaves(r, deduped);
             await r.parentHandle.removeEntry(r.fileName);
             for (const cf of r.companionFiles || []) {
@@ -12022,6 +12169,12 @@ export function App() {
             starredEmulatorsByConsole: starredMap,
           }));
         }}
+      />
+
+      <FileOpsPlanModal
+        plan={filePlan}
+        onConfirm={(choice) => answerFilePlan(choice)}
+        onCancel={() => answerFilePlan(null)}
       />
 
       {(sdRepairLoading || sdRepairPlan) && (

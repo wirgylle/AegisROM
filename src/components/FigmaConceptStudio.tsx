@@ -1134,14 +1134,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedGameId, setSelectedGameId] = useState<string>('g1');
-  const [checkedGameIds, setCheckedGameIds] = useState<Record<string, boolean>>({
-    g1: true,
-    g2: true,
-    g3: true,
-    g6: true,
-    g7: true,
-    g8: true,
-  });
+  // Пусто при старте: раньше здесь были демо-галочки g1..g8, и «Массовые операции» показывали
+  // «Отмеченные (6)» при нуле отмеченных (QA B3). / Empty at start: demo ticks g1..g8 used to show
+  // "Checked (6)" in Bulk operations with nothing ticked (QA B3).
+  const [checkedGameIds, setCheckedGameIds] = useState<Record<string, boolean>>({});
 
   // ==========================================================================
   // MULTI-DATABASE SWITCHER & OPEN DB BY FILE WITHOUT RE-SCANNING
@@ -2137,6 +2133,13 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       filteredGames[0] ||
       enrichedGamesSource[0],
     [enrichedGamesSource, selectedGameId, filteredGames]
+  );
+
+  // Отмечено в Редакторе: только игры, которые есть в текущей базе (как счётчик самого Редактора).
+  // Ticked in the Editor: only games present in the current database (same as the Editor's own counter).
+  const checkedInLibraryCount = React.useMemo(
+    () => enrichedGamesSource.reduce((n, g) => n + (checkedGameIds[g.id] ? 1 : 0), 0),
+    [enrichedGamesSource, checkedGameIds]
   );
 
   // Compute matched items for Mass Operations inside Combine Tab
@@ -3978,7 +3981,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 font-semibold cursor-pointer disabled:opacity-50"
                     >
                       <Layers className="w-4 h-4 shrink-0" />
-                      <span>{t('tools.lib.run1G1R')}</span>
+                      <span>{t('plan.btn.findDups')}</span>
                     </button>
 </ToolWindow>
 
@@ -4180,13 +4183,20 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <label className="flex items-center gap-2 cursor-pointer">
                         <input
                           type="checkbox"
-                          checked={deleteJunkPermanently}
-                          onChange={(e) => onChangeDeleteJunk?.(e.target.checked)}
-                          className="w-3.5 h-3.5 accent-rose-600"
+                          checked={!deleteJunkPermanently}
+                          onChange={(e) => onChangeDeleteJunk?.(!e.target.checked)}
+                          className="w-3.5 h-3.5 accent-emerald-600"
                         />
-                        <span>{t('tools.lib.deleteDupsPerm')}</span>
+                        <span>{t('plan.keepBackupShort')}</span>
                       </label>
                     </div>
+
+                    {deleteJunkPermanently && (
+                      <div className="flex items-start gap-2 p-2.5 rounded-lg border border-rose-300 dark:border-rose-700 bg-rose-50 dark:bg-rose-950/50 text-rose-900 dark:text-rose-200 font-bold">
+                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <span>{t('plan.deleteWarn')}</span>
+                      </div>
+                    )}
 
                     <button data-tool="applySort"
                       type="button"
@@ -4196,9 +4206,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     >
                       <CheckCircle2 className="w-4 h-4 shrink-0" />
                       <span>
-                        {t('tools.lib.applySort')} («{sortTargetFolderName || selectedFolderName || t('nav.library')}»)
+                        {t('plan.btn.sortPreview')} («{sortTargetFolderName || selectedFolderName || t('nav.library')}»)
                       </span>
                     </button>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">{t('plan.btn.sortHint')}</p>
                   </div>
 </ToolWindow>
                 </div>
@@ -4587,7 +4598,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         >
                           <option value="checked">
                             {tf('tools.comb.massFilter.checked', {
-                              count: Object.values(checkedGameIds).filter(Boolean).length,
+                              count: checkedInLibraryCount,
                             })}
                           </option>
                           <option value="duplicates_1g1r">{t('tools.comb.massFilter.duplicates')}</option>
