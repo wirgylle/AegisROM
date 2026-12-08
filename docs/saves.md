@@ -10,7 +10,7 @@
 - При «Запуске» игры в окне программа ищет рядом с ромом файл `<имя рома>.srm` и загружает его в эмулятор. Игра перезапускается один раз, чтобы увидеть сохранение с самого начала.
 - Пока игра идёт, SRAM (сохранения самой игры, у PS1 — карта памяти) пишется в `<имя рома>.srm` каждые 30 секунд и при закрытии окна запуска. Если содержимое не изменилось, файл не трогается.
 - Кнопки плеера «Сохранить состояние» и «Загрузить состояние» работают с файлом `<имя рома>.state` рядом с ромом. «Экспорт файла сохранения» тоже пишет `.srm` на диск.
-- Перед перезаписью прежний файл копируется в `<папка рома>/.aegis-saves/<имя рома>/<дата-время>.srm` (или `.state`). Хранятся 10 последних версий каждого вида.
+- Перед перезаписью прежний файл копируется в историю: в «Единой папке» это `base/saves-history/<путь от roms>/<имя рома>/<дата-время>.srm`, в «Отдельных папках» — `<папка рома>/.aegis-saves/<имя рома>/…`. Старая `.aegis-saves` внутри `roms/` единой папки переносится в `base/saves-history/` при первом обращении. Хранятся 10 последних версий каждого вида.
 
 Пример:
 
@@ -78,7 +78,7 @@ First step of the save manager (0.6.0, plan: [plan-0.6.0.md](plan-0.6.0.md)). Wo
 - When you press Play, the app looks for `<rom name>.srm` next to the ROM and loads it into the emulator. The game resets once so it sees the save from boot.
 - While playing, SRAM (the game's own saves; for PS1 the memory card) is written to `<rom name>.srm` every 30 seconds and when you close the Play window. Unchanged content is not rewritten.
 - The player's Save State and Load State buttons use `<rom name>.state` next to the ROM. Export Save File also writes `.srm` to disk.
-- Before an overwrite the previous file is copied to `<rom folder>/.aegis-saves/<rom name>/<date-time>.srm` (or `.state`). The 10 newest versions of each kind are kept.
+- Before an overwrite the previous file is copied to the history: `base/saves-history/<path under roms>/<rom name>/<date-time>.srm` in the single folder, `<rom folder>/.aegis-saves/<rom name>/…` with separate folders. An old `.aegis-saves` inside the single-folder `roms/` moves to `base/saves-history/` on first use. The 10 newest versions of each kind are kept.
 
 Names match RetroArch when it keeps saves in the content folder. For `.cue` images the save is named after the `.cue`.
 

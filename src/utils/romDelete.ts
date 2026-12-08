@@ -15,7 +15,7 @@
 
 import { parseCue } from './romCheck.ts';
 import { classifyGameMediaFile, listGameMediaInDir, mediaStemMatches } from './gameMediaKinds.ts';
-import { SAVE_HISTORY_DIR, saveSuffixOf } from './saveFiles.ts';
+import { SAVE_HISTORY_DIR, saveHistoryRootFor, saveSuffixOf } from './saveFiles.ts';
 import { COPIES_DIR } from './romActions.ts';
 import { PATCH_DIR } from './romHacks.ts';
 import type { UnifiedGameRow } from '../components/FigmaConceptStudio';
@@ -463,7 +463,7 @@ export async function collectGameFiles(g: DeleteGameInput): Promise<DeleteFile[]
         push({ kind: 'patch', dir: slot.dir, name, display: joinDisplay(slot.key, name), size: s.size, file: s.file, ownerDir: slot.key, stem: stemOfName(name), exact: true });
       }
     }
-    const hist = await subDir(slot.dir, SAVE_HISTORY_DIR);
+    const hist = await saveHistoryRootFor(slot.dir, false).catch(() => null);
     for (const st of stems) {
       const h = hist ? await subDir(hist, st) : null;
       if (!h) continue;

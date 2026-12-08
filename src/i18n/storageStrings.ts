@@ -5,6 +5,20 @@ type Dict = Record<string, string>;
 
 const EN: Dict = {
   'settings.tab.storage': 'Storage',
+  'dataloc.title': 'Where the library is',
+  'dataloc.mode.installed': 'Installed',
+  'dataloc.mode.portable': 'Portable',
+  'dataloc.mode.custom': 'Separate profile',
+  'dataloc.mode.browser': 'Browser',
+  'dataloc.modeDesc.installed': 'App data (cache, settings, granted folders) is in the user profile and shared by every installed copy.',
+  'dataloc.modeDesc.portable': 'App data is in the AegisROM-data folder next to the exe. The installed version on this PC is not touched.',
+  'dataloc.modeDesc.custom': 'App data is in the folder given with --data-dir or AEGISROM_DATA_DIR.',
+  'dataloc.modeDesc.browser': 'App data is in this browser profile.',
+  'dataloc.file': 'Library file',
+  'dataloc.fileNone': 'not opened yet (pick the library folder)',
+  'dataloc.appDir': 'App data',
+  'dataloc.hint': 'The library file in your folder is the main copy. The app data keeps only a cache of it.',
+  'dataloc.demo': 'demo, not saved to disk',
   'storage.mode': 'How files are stored',
   'storage.mode.separate': 'Separate folders',
   'storage.mode.separateDesc':
@@ -91,6 +105,20 @@ const EN: Dict = {
 
 const RU: Dict = {
   'settings.tab.storage': 'Хранение',
+  'dataloc.title': 'Где база',
+  'dataloc.mode.installed': 'Установленная',
+  'dataloc.mode.portable': 'Портабельная',
+  'dataloc.mode.custom': 'Отдельный профиль',
+  'dataloc.mode.browser': 'Браузер',
+  'dataloc.modeDesc.installed': 'Данные приложения (кеш, настройки, выданные папки) лежат в профиле пользователя и общие для установленных копий.',
+  'dataloc.modeDesc.portable': 'Данные приложения лежат в папке AegisROM-data рядом с exe. Установленная версия на этом ПК не затрагивается.',
+  'dataloc.modeDesc.custom': 'Данные приложения лежат в папке из --data-dir или AEGISROM_DATA_DIR.',
+  'dataloc.modeDesc.browser': 'Данные приложения лежат в профиле этого браузера.',
+  'dataloc.file': 'Файл библиотеки',
+  'dataloc.fileNone': 'ещё не открыт (выберите папку библиотеки)',
+  'dataloc.appDir': 'Данные приложения',
+  'dataloc.hint': 'Главная копия — файл библиотеки в вашей папке. В данных приложения только его кеш.',
+  'dataloc.demo': 'демо, на диск не пишется',
   'storage.mode': 'Как хранить файлы',
   'storage.mode.separate': 'Отдельные папки',
   'storage.mode.separateDesc':

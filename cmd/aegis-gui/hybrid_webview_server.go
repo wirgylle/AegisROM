@@ -366,8 +366,14 @@ func runHybridModernDesktopApp() bool {
 
 	// If an older instance is still listening on 127.0.0.1:38470, tell it to shut down so we serve the newest build
 	// The running instance only accepts the request with its session token, which it saved to appDir.
+	// Порт: 38470, у отдельного профиля и портабельной версии — свой постоянный (см. ниже).
+	// Port: 38470; a separate profile and the portable build use their own stable one (see below).
+	firstAddr := "127.0.0.1:38470"
+	if pp := winsetup.ProfilePort(winsetup.DataDirOverride()); pp != 0 {
+		firstAddr = fmt.Sprintf("127.0.0.1:%d", pp)
+	}
 	client := &http.Client{Timeout: 300 * time.Millisecond}
-	if shutdownReq, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:38470/api/native/shutdown", nil); err == nil {
+	if shutdownReq, err := http.NewRequest(http.MethodPost, "http://"+firstAddr+"/api/native/shutdown", nil); err == nil {
 		if prevToken := aegisapi.ReadTokenFile(appDir); prevToken != "" {
 			shutdownReq.Header.Set(aegisapi.TokenHeader, prevToken)
 		}
@@ -395,6 +401,9 @@ func runHybridModernDesktopApp() bool {
 			"version":       AEGIS_APP_VERSION,
 			"architecture":  "Hybrid Go + React 19 + Tailwind CSS v0.5 Beta WebView",
 			"appDir":        appDir,
+			// Где лежат данные: installed (%APPDATA%), portable (рядом с exe), custom (--data-dir).
+			// Where data lives: installed (%APPDATA%), portable (next to the exe), custom (--data-dir).
+			"dataMode": winsetup.DataDirMode(),
 		})
 	})
 
@@ -1007,10 +1016,6 @@ func runHybridModernDesktopApp() bool {
 	// Bind local port (try 38470 first, or any free port if busy)
 	// Отдельный профиль слушает свой постоянный порт, чтобы не делить адрес с основным окном.
 	// A separate profile listens on its own stable port so it never shares the main window's origin.
-	firstAddr := "127.0.0.1:38470"
-	if pp := winsetup.ProfilePort(winsetup.DataDirOverride()); pp != 0 {
-		firstAddr = fmt.Sprintf("127.0.0.1:%d", pp)
-	}
 	ln, err := net.Listen("tcp", firstAddr)
 	if err != nil {
 		ln, err = net.Listen("tcp", "127.0.0.1:0")

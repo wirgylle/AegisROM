@@ -134,3 +134,32 @@ func TestWriteSaveBytesAndPrune(t *testing.T) {
 		t.Fatal("foreign suffix accepted")
 	}
 }
+
+func TestSaveHistoryFolderSingleFolder(t *testing.T) {
+	root := t.TempDir()
+	romDir := filepath.Join(root, "roms", "snes")
+	if err := os.MkdirAll(romDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Без метки — старое место. / Without the marker, the old place.
+	if got := SaveHistoryFolder(romDir, "Game"); got != filepath.Join(romDir, SaveHistoryDir, "Game") {
+		t.Fatalf("no layout: %s", got)
+	}
+	if err := os.WriteFile(filepath.Join(root, "aegisrom-layout.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(romDir, SaveHistoryDir, "Game")
+	_ = os.MkdirAll(legacy, 0o755)
+	_ = os.WriteFile(filepath.Join(legacy, "20261120-131830.srm"), []byte("old"), 0o644)
+	got := SaveHistoryFolder(romDir, "Game")
+	want := filepath.Join(root, "base", SaveHistoryServiceDir, "snes", "Game")
+	if got != want {
+		t.Fatalf("got %s want %s", got, want)
+	}
+	if b, err := os.ReadFile(filepath.Join(want, "20261120-131830.srm")); err != nil || string(b) != "old" {
+		t.Fatalf("history not moved: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(romDir, SaveHistoryDir)); !os.IsNotExist(err) {
+		t.Fatalf("legacy .aegis-saves must be gone")
+	}
+}

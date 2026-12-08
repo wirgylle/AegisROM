@@ -40,6 +40,7 @@ import {
   subscribeStorageLayout,
 } from './core/storage';
 import { buildLibraryFile, readLibraryFile, tidyLayoutRoot, writeLibraryFile } from './core/libraryFile';
+import { applyNativeStatus, setLibraryFileLabel } from './core/dataLocation';
 import {
   applyRelayout,
   catalogSegments,
@@ -2152,7 +2153,11 @@ export function App() {
     fetch('/api/native/status')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (mounted && data?.nativeDesktop === true) {
+        if (!mounted) return;
+        // Режим данных (установленная / портабельная / отдельный профиль) для индикатора.
+        // Data mode (installed / portable / separate profile) for the indicator.
+        applyNativeStatus(data);
+        if (data?.nativeDesktop === true) {
           setIsNativeDesktopHost(true);
         }
       })
@@ -2923,6 +2928,7 @@ export function App() {
       libraryLoadingRef.current = null;
     }
     libraryFileDirRef.current = { dir, label };
+    setLibraryFileLabel(`${label}/aegisrom_db.json`);
     if (file?.state && Array.isArray(file.state.records)) {
       const nextState = { ...dbStateRef.current, ...file.state } as PersistentDbState;
       dbStateRef.current = nextState;
@@ -4205,7 +4211,10 @@ export function App() {
     if (activeHandle) {
       try {
         // Файл библиотеки пишет ядро (с играми), а не только состояние. / The core writes the library file (with games).
-        if (!libraryFileDirRef.current) libraryFileDirRef.current = { dir: libraryDbDirFor(activeHandle), label: activeHandle.name };
+        if (!libraryFileDirRef.current) {
+          libraryFileDirRef.current = { dir: libraryDbDirFor(activeHandle), label: activeHandle.name };
+          setLibraryFileLabel(`${activeHandle.name}/aegisrom_db.json`);
+        }
         await writeLibraryFileNow();
 
         const xmlFh = await activeHandle.getFileHandle('gamelist.xml', { create: true });
@@ -8462,6 +8471,7 @@ export function App() {
         const dbDir = libraryDbDirFor(library);
         const layoutNow = getActiveStorageLayout();
         libraryFileDirRef.current = { dir: dbDir, label: layoutNow ? `${layoutNow.root.name}/base` : library.name };
+        setLibraryFileLabel(`${libraryFileDirRef.current.label}/aegisrom_db.json`);
         updateSetupStage('library', { status: 'done', detail: libraryFileDirRef.current.label });
       } catch (e) {
         updateSetupStage('library', { status: 'error', detail: errText(e) });
@@ -9042,7 +9052,11 @@ export function App() {
           const isPortScript = ext === '.sh' && rel.toLowerCase().includes('port');
           if (!EXT_TO_DEFAULT_CONSOLE[ext] && !isPortScript) continue;
           try {
-            discovered.push({ file: await entry.getFile(), relPath: rel, parentHandle: handle });
+            // Без чтения байтов: в своём окне getFile() читал каждый ром до 32 МБ целиком в Blob —
+            // перед каждой операцией это выглядело как полный перескан и забивало хранилище окна.
+            // No byte reads: natively getFile() read every ROM up to 32 MB into a Blob — before
+            // every operation that looked like a full rescan and filled the window's blob storage.
+            discovered.push({ file: await getScanFile(entry), relPath: rel, parentHandle: handle });
           } catch {}
         }
       } catch {}
