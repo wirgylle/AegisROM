@@ -421,7 +421,6 @@ const SESSION_OP_KIND: Record<string, TaskKind> = {
   handleScanPhantomFolders: 'checkRoms',
   handleMassDeleteRoms: 'organize',
   handleMassMoveRoms: 'organize',
-  handleEditorWriteGamelist: 'organize',
   handleEditorScrapeMedia: 'scrape',
   handleMassSplitRoms: 'organize',
 };
@@ -4246,93 +4245,33 @@ export function App() {
   };
 
   // Экспорт Библиотеки (сохранение aegisrom_db.json и gamelist.xml в папку Библиотеки и скачивание резервной копии)
+  // Экспорт базы (решение №5): выгружает файл ядра aegisrom_db.json (rows, правки, группы, компоновка)
+  // и ничего не пишет на диск. gamelist.xml делает только выгрузка сборки (решения №4, №6).
+  // Export (decision 5): downloads the core aegisrom_db.json and writes nothing to disk. gamelist.xml comes
+  // only from the build export.
   const handleExportLibrary = async () => {
-    const activeHandle = libraryDirHandle || rootDirHandle;
-    const exportRecords = roms.length > 0 ? roms : [];
-
-    // Формируем gamelist.xml по текущим играм Библиотеки
-    const xmlLines: string[] = ['<?xml version="1.0" encoding="utf-8"?>', '<gameList>'];
-    if (exportRecords.length > 0) {
-      for (const r of exportRecords.filter((x) => x.status === 'verified')) {
-        const stem = r.canonicalName.replace(/\.[^/.]+$/, '');
-        xmlLines.push('\t<game>');
-        xmlLines.push(`\t\t<path>./${escapeXml(r.canonicalName)}</path>`);
-        xmlLines.push(
-          `\t\t<name>${escapeXml(getManualEdit(romManualEditKey(r))?.title || r.extractedInternalTitle || r.cleanTitle)}</name>`
-        );
-        xmlLines.push(`\t\t<image>./images/${escapeXml(stem)}-image.png</image>`);
-        xmlLines.push(`\t\t<marquee>./marquees/${escapeXml(stem)}-marquee.png</marquee>`);
-        xmlLines.push(`\t\t<video>./videos/${escapeXml(stem)}-video.mp4</video>`);
-        xmlLines.push('\t</game>');
-      }
-    } else {
-      for (const rec of dbState.records) {
-        const stem = rec.fileName.replace(/\.[^/.]+$/, '');
-        xmlLines.push('\t<game>');
-        xmlLines.push(`\t\t<path>./${escapeXml(rec.fileName)}</path>`);
-        xmlLines.push(`\t\t<name>${escapeXml(rec.title)}</name>`);
-        xmlLines.push(`\t\t<image>./images/${escapeXml(stem)}-image.png</image>`);
-        xmlLines.push(`\t\t<video>./videos/${escapeXml(stem)}-video.mp4</video>`);
-        xmlLines.push('\t</game>');
-      }
-    }
-    xmlLines.push('</gameList>');
-    const xmlContent = xmlLines.join('\n');
-    const jsonContent = JSON.stringify(
-      {
-        ...dbState,
-        exportedAt: new Date().toISOString(),
-        totalRoms: roms.length || dbState.records.length,
-        manualEdits: exportManualEdits(),
-        manualGroups: exportManualGroups(),
-      },
-      null,
-      2
-    );
-
-    if (activeHandle) {
-      try {
-        // Файл библиотеки пишет ядро (с играми), а не только состояние. / The core writes the library file (with games).
-        if (!libraryFileDirRef.current) {
-          libraryFileDirRef.current = { dir: libraryDbDirFor(activeHandle), label: activeHandle.name };
-          setLibraryFileLabel(`${activeHandle.name}/aegisrom_db.json`);
-        }
-        await writeLibraryFileNow();
-
-        const xmlFh = await activeHandle.getFileHandle('gamelist.xml', { create: true });
-        const xmlW = await xmlFh.createWritable();
-        await xmlW.write(xmlContent);
-        await xmlW.close();
-
-        addLog(tf('app.lib.exportDirectLog', { dir: activeHandle.name }));
-      } catch {}
-    }
-
-    const blob = new Blob([jsonContent], { type: 'application/json;charset=utf-8' });
+    const active = activeDbRef.current;
+    const rows = active && !active.builtin ? active.rows : [];
+    const label = libraryFileDirRef.current?.label || selectedFolderName || dbState.masterLibraryPath || 'AegisROM';
+    const payload = buildLibraryFile({
+      name: label,
+      libraryPath: label,
+      rows,
+      manualEdits: exportManualEdits(),
+      manualGroups: exportManualGroups(),
+      state: dbStateRef.current,
+      layout: currentLibraryLayout(label, loadAppSettings().catalogMode),
+    });
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'aegisrom_library_db.json';
+    a.download = 'aegisrom_db.json';
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 3000);
-
-    const xmlBlob = new Blob([xmlContent], { type: 'application/xml;charset=utf-8' });
-    const xmlUrl = URL.createObjectURL(xmlBlob);
-    const xmlA = document.createElement('a');
-    xmlA.href = xmlUrl;
-    xmlA.download = 'gamelist.xml';
-    document.body.appendChild(xmlA);
-    xmlA.click();
-    xmlA.remove();
-    setTimeout(() => URL.revokeObjectURL(xmlUrl), 3000);
-
-    addLog(
-      tf('app.lib.exportDoneLog', {
-        path: selectedFolderName || dbState.masterLibraryPath,
-      })
-    );
+    addLog(tf('core.export.doneLog', { count: rows.length }));
   };
 
   const mergeRomsIncremental = (
@@ -4852,15 +4791,7 @@ export function App() {
               false
             );
             updatedList[idx] = groupedItem;
-            await writeGamelistXmlToHandle(
-              consoleTarget.dirHandle,
-              updatedList.filter(
-                (x) =>
-                  x.status === 'verified' &&
-                  x.consoleCode === r.consoleCode &&
-                  (x.targetDirHandle || x.parentHandle) === consoleTarget.dirHandle
-              )
-            );
+            // // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
             autoGroupedCount++;
           } catch {}
         }
@@ -5256,16 +5187,7 @@ export function App() {
       );
       setRoms(reDeduplicated);
 
-      if (rootDirHandle && renamedCount > 0 && !stopRequestedRef.current) {
-        // Группы по папке на диске (utils/dirGroups.ts). / Groups per folder on disk.
-        const consoleGroups = await groupByDirHandle(
-          reDeduplicated.filter((r) => r.status === 'verified'),
-          (r) => r.targetDirHandle || r.parentHandle
-        );
-        for (const [cHandle, cRoms] of consoleGroups) {
-          await writeGamelistXmlToHandle(cHandle, cRoms);
-        }
-      }
+      // // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
 
       if (skippedUnresolvedCount > SKIP_LOG_LIMIT) {
         addLog(tf('app.rename.skipMore', { count: skippedUnresolvedCount - SKIP_LOG_LIMIT }));
@@ -6499,12 +6421,7 @@ export function App() {
         );
       }
 
-      for (const cHandle of touchedConsoleHandles) {
-        const cRoms = updatedRoms.filter(
-          (x) => x.status === 'verified' && (x.targetDirHandle || x.parentHandle) === cHandle
-        );
-        await writeGamelistXmlToHandle(cHandle, cRoms);
-      }
+      // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
 
       romsRef.current = updatedRoms;
       setRoms(updatedRoms);
@@ -6790,15 +6707,7 @@ export function App() {
           (r) => r.status === 'verified' || !deletePermanently
         );
 
-        // Write updated gamelist.xml for each target console folder
-        // Группы по папке на диске (utils/dirGroups.ts). / Groups per folder on disk.
-        const consoleGroups = await groupByDirHandle(
-          cleanedRoms.filter((r) => r.status === 'verified'),
-          (r) => r.targetDirHandle || r.parentHandle
-        );
-        for (const [cHandle, cRoms] of consoleGroups) {
-          await writeGamelistXmlToHandle(cHandle, cRoms);
-        }
+        // // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
 
         romsRef.current = cleanedRoms;
         setRoms(cleanedRoms);
@@ -6972,18 +6881,7 @@ export function App() {
       );
 
       // gamelist.xml переписываем только в папках, откуда что-то ушло.
-      const byConsoleHandle = new Map<any, ScannedRomFile[]>();
-      for (const r of remaining) {
-        if (r.status !== 'verified') continue;
-        const h = r.targetDirHandle || r.parentHandle;
-        if (!h || !touchedDirs.has(h)) continue;
-        const arr = byConsoleHandle.get(h) || [];
-        arr.push(r);
-        byConsoleHandle.set(h, arr);
-      }
-      for (const [cHandle, cRoms] of byConsoleHandle.entries()) {
-        await writeGamelistXmlToHandle(cHandle, cRoms);
-      }
+      // // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
 
       romsRef.current = remaining;
       setRoms(remaining);
@@ -7103,14 +7001,7 @@ export function App() {
         }
       }
 
-      // gamelist.xml в исходных папках больше не должен ссылаться на перенесённые файлы.
-      // gamelist.xml in the source folders must no longer list the moved files.
-      for (const h of touchedDirs) {
-        const left = updated.filter(
-          (x) => x.status === 'verified' && (x.targetDirHandle || x.parentHandle) === h
-        );
-        await writeGamelistXmlToHandle(h, left);
-      }
+      // // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
 
       romsRef.current = updated;
       setRoms(updated);
@@ -7988,21 +7879,7 @@ export function App() {
       // Отдаём ход интерфейсу, чтобы прогресс перерисовался. / Let the UI repaint the progress.
       const yieldUi = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-      // Write updated gamelist.xml per target console folder
-      // Группы по папке на диске (utils/dirGroups.ts). / Groups per folder on disk.
-      const consoleFolders = await groupByDirHandle(processedWinners, (pw) => pw.targetDirHandle || pw.parentHandle);
-      let gamelistIdx = 0;
-      for (const [cHandle, cRoms] of consoleFolders) {
-        if (stopRequestedRef.current) break;
-        gamelistIdx++;
-        await phase(
-          tf('buf.phase.gamelist', { i: gamelistIdx, total: consoleFolders.length, folder: dirLocation(cHandle) }),
-          90 + Math.round((gamelistIdx / Math.max(1, consoleFolders.length)) * 5),
-          // Минута на папку плюс секунда на каждые 20 ромов. / A minute per folder plus a second per 20 ROMs.
-          60000 + cRoms.length * 50,
-          () => writeGamelistXmlToHandle(cHandle, cRoms)
-        );
-      }
+      // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
 
       // Заменённые старые копии убираем из списка библиотеки. / Drop replaced old copies from the library list.
       if (replacedOldIds.size > 0) {
@@ -10124,18 +10001,7 @@ export function App() {
 
       const activeRoot = rootOverride || rootDirHandle || sdTargetDirHandle || libraryDirHandle;
       if (activeRoot) {
-        const byConsoleHandle = new Map<any, ScannedRomFile[]>();
-        for (const r of allRoms) {
-          if (r.status !== 'verified') continue;
-          const h = r.targetDirHandle || r.parentHandle;
-          if (!h || !touchedHandles.has(h)) continue;
-          const arr = byConsoleHandle.get(h) || [];
-          arr.push(r);
-          byConsoleHandle.set(h, arr);
-        }
-        for (const [cHandle, cRoms] of byConsoleHandle.entries()) {
-          await writeGamelistXmlToHandle(cHandle, cRoms);
-        }
+        // // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
       }
 
       await saveScrapeMisses(missSet, missClear);
@@ -11568,133 +11434,6 @@ export function App() {
     }
   };
 
-  const resolveExistingMediaInDirHandle = async (
-    consoleDirHandle: any,
-    baseNoExt: string,
-    cleanTitle: string
-  ): Promise<{ imgRel: string; thumbRel: string; marqueeRel: string; videoRel: string }> => {
-    let imgRel = '';
-    let thumbRel = '';
-    let marqueeRel = '';
-    let videoRel = '';
-
-    const candidateBases = Array.from(
-      new Set([baseNoExt, cleanTitle.replace(/[<>:"/\\|?*]/g, '_').trim(), cleanTitle.trim()].filter(Boolean))
-    );
-    // Папка по пути «a/b» (раскладка Skraper: media/images). / A folder by an "a/b" path (Skraper: media/images).
-    const subDirOf = async (path: string) => {
-      let d = consoleDirHandle;
-      for (const part of path.split('/')) d = await d.getDirectoryHandle(part);
-      return d;
-    };
-    const imgFolders = [
-      'images',
-      'downloaded_images',
-      'download_images',
-      'boxart',
-      'snap',
-      'media/images',
-      'media/box2dfront',
-      'media/thumbnails',
-      'media/mixrbv2',
-      'media/screenshot',
-    ];
-    const imgSuffixes = ['-image.png', '.png', '-image.jpg', '.jpg', '.jpeg', '-thumb.png', '-thumb.jpg'];
-
-    for (const folder of imgFolders) {
-      try {
-        const subDir = await subDirOf(folder);
-        for (const base of candidateBases) {
-          for (const sfx of imgSuffixes) {
-            try {
-              const fh = await subDir.getFileHandle(`${base}${sfx}`);
-              const f = await fh.getFile();
-              if (f.size > 0) {
-                if (!imgRel) imgRel = `./${folder}/${base}${sfx}`;
-                if (!thumbRel && (sfx.includes('thumb') || sfx === '.png' || sfx === '.jpg')) {
-                  thumbRel = `./${folder}/${base}${sfx}`;
-                }
-              }
-            } catch {}
-          }
-        }
-      } catch {}
-    }
-
-    if (!thumbRel && imgRel) thumbRel = imgRel;
-    if (!imgRel && thumbRel) imgRel = thumbRel;
-
-    for (const folder of ['marquees', 'media/marquee', 'media/marquees', 'media/wheel', 'media/wheels']) {
-      if (marqueeRel) break;
-      try {
-        const mDir = await subDirOf(folder);
-        for (const base of candidateBases) {
-          for (const sfx of ['-marquee.png', '.png', '-marquee.jpg', '.jpg']) {
-            try {
-              const fh = await mDir.getFileHandle(`${base}${sfx}`);
-              const f = await fh.getFile();
-              if (f.size > 0) {
-                marqueeRel = `./${folder}/${base}${sfx}`;
-                break;
-              }
-            } catch {}
-          }
-          if (marqueeRel) break;
-        }
-      } catch {}
-    }
-
-    for (const folder of ['videos', 'media/videos', 'media/video']) {
-      if (videoRel) break;
-      try {
-        const vDir = await subDirOf(folder);
-        for (const base of candidateBases) {
-          for (const sfx of ['-video.mp4', '.mp4']) {
-            try {
-              const fh = await vDir.getFileHandle(`${base}${sfx}`);
-              const f = await fh.getFile();
-              if (f.size > 0) {
-                videoRel = `./${folder}/${base}${sfx}`;
-                break;
-              }
-            } catch {}
-          }
-          if (videoRel) break;
-        }
-      } catch {}
-    }
-
-    return { imgRel, thumbRel, marqueeRel, videoRel };
-  };
-
-  // Редактор: записать gamelist.xml в папках выбранных ромов (все ромы этих папок, а не только выбранные).
-  // Editor: write gamelist.xml in the folders of the chosen ROMs (every ROM of those folders, not only the chosen).
-  const handleEditorWriteGamelist = async (targetIds: string[]) => {
-    const ids = new Set(targetIds);
-    const list = romsRef.current;
-    const handles = new Set<any>();
-    for (const r of list) {
-      if (!ids.has(r.id)) continue;
-      const h = r.targetDirHandle || r.parentHandle;
-      if (h) handles.add(h);
-    }
-    if (handles.size === 0) {
-      addLog(t('ed.noFolderAccess'));
-      return;
-    }
-    let written = 0;
-    for (const h of handles) {
-      const cRoms = list.filter((r) => r.status === 'verified' && (r.targetDirHandle || r.parentHandle) === h);
-      try {
-        await writeGamelistXmlToHandle(h, cRoms);
-        written++;
-      } catch (err) {
-        addLog(tf('ed.gamelistErr', { err: String(err) }));
-      }
-    }
-    addLog(tf('ed.gamelistWritten', { count: written }));
-  };
-
   // Редактор: скраппер только для отмеченных ромов. / Editor: scraper for the checked ROMs only.
   const handleEditorScrapeMedia = (targetIds: string[]) => {
     const ids = new Set(targetIds);
@@ -11706,192 +11445,6 @@ export function App() {
     void handleScrapeR36SMedia(subset);
   };
 
-  const writeGamelistXmlToHandle = async (consoleDirHandle: any, consoleRoms: ScannedRomFile[]) => {
-    try {
-      // 1. Preserve backup of original factory gamelist.xml before modifying it
-      let backupMap = new Map<string, string>();
-      // Записи текущего gamelist.xml: из них берём медиа, описание и прочие поля, которые
-      // сами не нашли, и переносим записи ромов, которых нет в списке, но файл есть.
-      // Current gamelist.xml entries: media, description and other fields we did not find
-      // ourselves come from here, and entries for ROMs outside the list (file still present) are kept.
-      let prevEntries: GamelistEntry[] = [];
-      let prevIdx = new Map<string, GamelistEntry>();
-      let factoryIdx = new Map<string, GamelistEntry>();
-      try {
-        const origHandle = await consoleDirHandle.getFileHandle('gamelist.xml');
-        const origFile = await origHandle.getFile();
-        const origText = await origFile.text();
-        backupMap = parseGamelistXmlString(origText);
-        prevEntries = parseGamelistEntries(origText);
-        prevIdx = indexGamelistEntries(prevEntries);
-        try {
-          await consoleDirHandle.getFileHandle('gamelist_factory_backup.xml');
-        } catch {
-          if (origText.length > 32) {
-            const bHandle = await consoleDirHandle.getFileHandle('gamelist_factory_backup.xml', {
-              create: true,
-            });
-            const bw = await bHandle.createWritable();
-            await bw.write(origText);
-            await bw.close();
-          }
-        }
-      } catch {}
-
-      try {
-        const bHandle = await consoleDirHandle.getFileHandle('gamelist_factory_backup.xml');
-        const bFile = await bHandle.getFile();
-        const bText = await bFile.text();
-        const bMap = parseGamelistXmlString(bText);
-        for (const [k, v] of bMap.entries()) {
-          if (!backupMap.has(k)) backupMap.set(k, v);
-        }
-        factoryIdx = indexGamelistEntries(parseGamelistEntries(bText));
-      } catch {}
-
-      const writtenPaths = new Set<string>();
-      const lines: string[] = ['<?xml version="1.0" encoding="utf-8"?>', '<gameList>'];
-      for (const r of consoleRoms) {
-        const baseNoExt = r.fileName.replace(/\.[^/.]+$/, '');
-        let cleanTitle = r.cleanTitle;
-        if (!cleanTitle || PURE_NUMBERED_ROM_REGEX.test(cleanTitle)) {
-          const fromBackup =
-            backupMap.get(r.fileName.toLowerCase()) || backupMap.get(baseNoExt.toLowerCase());
-          if (fromBackup && !PURE_NUMBERED_ROM_REGEX.test(fromBackup)) {
-            cleanTitle = fromBackup;
-          } else if (r.extractedInternalTitle && !PURE_NUMBERED_ROM_REGEX.test(r.extractedInternalTitle)) {
-            cleanTitle = r.extractedInternalTitle;
-          }
-        }
-        // Ручная правка из редактора важнее всего, что нашли сами. / A manual editor edit beats anything found.
-        const editKey = romManualEditKey(r);
-        const userEdit: ManualEdit = getManualEdit(editKey) || {};
-        const displayName = userEdit.title
-          ? userEdit.title
-          : r.isRussian && !cleanTitle.toUpperCase().includes('[RUS]')
-            ? `${cleanTitle} [RUS]`
-            : cleanTitle;
-        const meta = CONSOLE_CATALOG[r.consoleCode] || CONSOLE_CATALOG.nes;
-
-        let { imgRel, thumbRel, marqueeRel, videoRel } = await resolveExistingMediaInDirHandle(
-          consoleDirHandle,
-          r.isMultiDisc && r.multiDiscFolderName ? r.multiDiscFolderName : baseNoExt,
-          cleanTitle
-        );
-
-        const isMulti = Boolean(r.isMultiDisc && Array.isArray(r.discs) && r.discs.length > 1);
-        const xmlPath =
-          isMulti && r.multiDiscFolderName && r.m3uFileName
-            ? `./${r.multiDiscFolderName}/${r.m3uFileName}`
-            : `./${r.fileName}`;
-        writtenPaths.add(normalizeGamelistPath(xmlPath));
-
-        // Медиа и поля из прежней записи, если сами не нашли. Ссылку берём, только если файл на месте.
-        // Media and fields from the previous entry when not found ourselves; a link only if the file exists.
-        const prevKey = isMulti && r.m3uFileName ? r.m3uFileName : r.fileName;
-        const prev = findGamelistEntry(prevIdx, prevKey) || findGamelistEntry(factoryIdx, prevKey);
-        const keepRef = async (cur: string, tag: string) => {
-          const ref = prev?.fields[tag];
-          if (cur || !ref) return cur;
-          return (await relativeFileExists(consoleDirHandle, ref)) ? unescapeXml(ref) : cur;
-        };
-        imgRel = await keepRef(imgRel, 'image');
-        thumbRel = await keepRef(thumbRel, 'thumbnail');
-        marqueeRel = await keepRef(marqueeRel, 'marquee');
-        videoRel = await keepRef(videoRel, 'video');
-        if (!imgRel && thumbRel) imgRel = thumbRel;
-        // Медиа из редактора: '' — убрать, строка — свой путь. / Editor media: '' removes, a string is the path.
-        if (typeof userEdit.image === 'string') imgRel = userEdit.image;
-        if (typeof userEdit.thumbnail === 'string') thumbRel = userEdit.thumbnail;
-        if (typeof userEdit.marquee === 'string') marqueeRel = userEdit.marquee;
-        if (typeof userEdit.video === 'string') videoRel = userEdit.video;
-
-        lines.push('  <game>');
-        lines.push(`    <path>${escapeXml(xmlPath)}</path>`);
-        lines.push(`    <name>${escapeXml(displayName)}</name>`);
-        const localizedConsole =
-          meta.code === 'ports' ? tStatic('cat.portmasterName') : meta.displayName;
-        const localizedGen =
-          r.generationShort === 'Handheld' ? tStatic('cat.portableGen') : r.generationShort;
-        const descLine =
-          tfStatic('app.consoleDetailLine', {
-            console: localizedConsole,
-            gen: localizedGen,
-            region: r.region,
-          }) +
-          (isMulti
-            ? tfStatic('app.consoleDiscsPart', { count: r.discs!.length })
-            : tfStatic('app.consoleCrcPart', { crc: r.headerlessCrc32 }));
-        // Поля прежней записи уже экранированы — пишем как есть. / Previous fields are already escaped.
-        // Поле из редактора экранируем; прежнее значение запоминаем, чтобы вернуть при отмене правки.
-        // Editor fields get escaped; the previous value is remembered so undo can restore it.
-        const pf: Record<string, string> = { ...(prev?.fields || {}) };
-        const userTag = (tag: string, value: string | undefined) => {
-          if (value) {
-            rememberGamelistOriginal(editKey, tag, pf[tag]);
-            pf[tag] = escapeXml(value);
-            return;
-          }
-          const orig = getGamelistOriginal(editKey, tag);
-          if (orig !== undefined) {
-            if (orig) pf[tag] = orig;
-            else delete pf[tag];
-          }
-        };
-        userTag('desc', userEdit.desc);
-        userTag('rating', userEdit.rating);
-        userTag('releasedate', userEdit.year ? `${userEdit.year}0101T000000` : undefined);
-        userTag('developer', userEdit.developer);
-        userTag('publisher', userEdit.publisher);
-        userTag('genre', userEdit.genre);
-        userTag('players', userEdit.players);
-        lines.push(`    <desc>${pf.desc || escapeXml(descLine)}</desc>`);
-        if (imgRel) lines.push(`    <image>${escapeXml(imgRel)}</image>`);
-        if (thumbRel) lines.push(`    <thumbnail>${escapeXml(thumbRel)}</thumbnail>`);
-        if (marqueeRel) lines.push(`    <marquee>${escapeXml(marqueeRel)}</marquee>`);
-        if (videoRel) lines.push(`    <video>${escapeXml(videoRel)}</video>`);
-        lines.push(`    <rating>${pf.rating || '0.9'}</rating>`);
-        if (pf.releasedate) lines.push(`    <releasedate>${pf.releasedate}</releasedate>`);
-        if (pf.developer) lines.push(`    <developer>${pf.developer}</developer>`);
-        if (pf.publisher) lines.push(`    <publisher>${pf.publisher}</publisher>`);
-        lines.push(`    <genre>${pf.genre || escapeXml(localizedConsole)}</genre>`);
-        if (pf.players) lines.push(`    <players>${pf.players}</players>`);
-        lines.push(`    <region>${escapeXml(userEdit.region || r.region)}</region>`);
-        lines.push('  </game>');
-
-        // Hide individual discs inside subfolder so EmulationStation / ArkOS lists only the single .m3u entry
-        if (isMulti && r.multiDiscFolderName) {
-          for (let di = 0; di < r.discs!.length; di++) {
-            const d = r.discs![di];
-            lines.push('  <game>');
-            writtenPaths.add(normalizeGamelistPath(`./${r.multiDiscFolderName}/${d.fileName}`));
-            lines.push(
-              `    <path>${escapeXml(`./${r.multiDiscFolderName}/${d.fileName}`)}</path>`
-            );
-            lines.push(
-              `    <name>${escapeXml(`${displayName} (Disc ${d.discNumber || di + 1})`)}</name>`
-            );
-            lines.push('    <hidden>true</hidden>');
-            lines.push('  </game>');
-          }
-        }
-      }
-      // Записи ромов вне списка (хаки, другие статусы, подпапки) не выкидываем, если файл на месте.
-      // Entries for ROMs outside the list (hacks, other statuses, subfolders) stay if the file exists.
-      for (const e of prevEntries) {
-        const key = normalizeGamelistPath(e.path);
-        if (!key || writtenPaths.has(key)) continue;
-        writtenPaths.add(key);
-        if (await relativeFileExists(consoleDirHandle, e.path)) lines.push(`  ${e.raw}`);
-      }
-      lines.push('</gameList>');
-
-      const fh = await consoleDirHandle.getFileHandle('gamelist.xml', { create: true });
-      const writable = await fh.createWritable();
-      await writable.write(lines.join('\n'));
-      await writable.close();
-    } catch {}
-  };
 
   const handleUndo = async () => {
     if (undoStack.length === 0 || isOrganizing) return;
@@ -12195,7 +11748,6 @@ export function App() {
     handleMassMoveRoms,
     handleMassSplitRoms,
     handleApplySortRulesInFolder,
-    handleEditorWriteGamelist,
     handleEditorScrapeMedia,
   };
 
@@ -12310,7 +11862,6 @@ export function App() {
         onMassMoveRoms={(ids: string[]) => void runWithSessionRoms('handleMassMoveRoms', ids)}
         romActions={romActionsApi}
         romDelete={romDeleteApi}
-        onEditorWriteGamelist={(ids) => void runWithSessionRoms('handleEditorWriteGamelist', ids)}
         onEditorScrapeMedia={(ids) => void runWithSessionRoms('handleEditorScrapeMedia', ids)}
         onMassSplitRoms={(mode) => void runWithSessionRoms('handleMassSplitRoms', mode)}
         onUndo={handleUndo}
