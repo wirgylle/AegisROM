@@ -13,7 +13,7 @@
 // the path core says (base/ of the single folder or the library folder) and holds the games (rows),
 // manual edits, groups and state. With folder access the library loads from it; changes go back.
 
-import { LIBRARY_DB_FILE, type ActiveStorageLayout } from './storage.ts';
+import { LIBRARY_DB_FILE, type ActiveStorageLayout, type LibraryLayoutInfo } from './storage.ts';
 
 export const LIBRARY_FILE_FORMAT = '0.7';
 
@@ -29,6 +29,9 @@ export interface LibraryFilePayload {
   manualEdits?: unknown;
   manualGroups?: unknown;
   state?: unknown;
+  /** Компоновка базы (план 1.1): «Папки рядом» или «Консоль: ромы + медиа», корень, схема каталога.
+   *  The library layout: single folder or separate folders, its root and catalog scheme. */
+  layout?: LibraryLayoutInfo;
 }
 
 const SESSION_FIELDS = ['fileObj', 'manualFile', 'companionFiles', 'parentHandle', 'targetDirHandle'] as const;
@@ -62,6 +65,7 @@ export function buildLibraryFile(input: {
   manualEdits?: unknown;
   manualGroups?: unknown;
   state?: unknown;
+  layout?: LibraryLayoutInfo;
   now?: Date;
 }): LibraryFilePayload {
   const rows = input.rows.map((r) => toStoredRow(r));
@@ -76,6 +80,7 @@ export function buildLibraryFile(input: {
     manualEdits: input.manualEdits,
     manualGroups: input.manualGroups,
     state: input.state,
+    ...(input.layout ? { layout: input.layout } : {}),
   };
 }
 
@@ -86,6 +91,8 @@ export interface ParsedLibraryFile {
   state: any | null;
   name: string;
   savedAt: string;
+  /** Компоновка из файла или null (старый файл). / The layout stored in the file, or null. */
+  layout: LibraryLayoutInfo | null;
   raw: any;
 }
 
@@ -102,7 +109,7 @@ export function parseLibraryFile(text: string): ParsedLibraryFile | null {
   } catch {
     return null;
   }
-  if (Array.isArray(raw)) return { rows: raw, state: null, name: '', savedAt: '', raw };
+  if (Array.isArray(raw)) return { rows: raw, state: null, name: '', savedAt: '', layout: null, raw };
   if (!raw || typeof raw !== 'object') return null;
   const rows = Array.isArray(raw.rows) ? raw.rows : null;
   let state: any = null;
@@ -118,7 +125,18 @@ export function parseLibraryFile(text: string): ParsedLibraryFile | null {
     state,
     name: typeof raw.databaseName === 'string' ? raw.databaseName : '',
     savedAt: String(raw.exportedAt || raw.lastSyncedAt || ''),
+    layout: parseLayoutInfo(raw.layout),
     raw,
+  };
+}
+
+function parseLayoutInfo(v: any): LibraryLayoutInfo | null {
+  if (!v || typeof v !== 'object') return null;
+  if (v.mode !== 'unified' && v.mode !== 'separate') return null;
+  return {
+    mode: v.mode,
+    root: typeof v.root === 'string' ? v.root : '',
+    ...(typeof v.catalogMode === 'string' ? { catalogMode: v.catalogMode } : {}),
   };
 }
 

@@ -34,6 +34,9 @@ import {
   mediaSearchDirsFor,
   mediaWriteDirFor,
   setSeparateMediaResolvers,
+  setLayoutWriteGuard,
+  layoutWriteBlocked,
+  currentLibraryLayout,
   openStorageLayout,
   pickerStartIn,
   resolvePickedFolder,
@@ -43,6 +46,7 @@ import {
   subscribeStorageLayout,
 } from './core/storage';
 import { buildLibraryFile, readLibraryFile, tidyLayoutRoot, writeLibraryFile } from './core/libraryFile';
+import { applyStrayMedia, planStrayMedia, type StrayFolder } from './utils/strayMedia';
 import { applyNativeStatus, setLibraryFileLabel } from './core/dataLocation';
 import {
   applyRelayout,
@@ -936,6 +940,8 @@ interface PhantomFolderCandidate {
   totalSizeBytes: number;
   checked: boolean;
   parentDirHandle?: any;
+  /** План «Чистки лишнего» по папке. / The leftovers plan for the folder. */
+  stray?: StrayFolder;
 }
 
 interface UndoAction {
@@ -2234,6 +2240,11 @@ export function App() {
   ]);
 
   const [libraryDirHandle, setLibraryDirHandle] = useState<any>(null);
+  const libraryDirHandleRef = useRef<any>(null);
+  libraryDirHandleRef.current = libraryDirHandle;
+  /** Ромы сеанса — со флешки или чужой папки: своя база, основная не трогается. / Session ROMs from a foreign folder. */
+  const foreignScanRef = useRef<{ id: string; name: string } | null>(null);
+  const [scanTargetDb, setScanTargetDb] = useState<{ id: string; name: string } | null>(null);
   const fallbackInputRef = useRef<HTMLInputElement | null>(null);
   const importLibraryFileInputRef = useRef<HTMLInputElement | null>(null);
   const [currentActionText, setCurrentActionText] = useState<string>('');
@@ -2343,6 +2354,35 @@ export function App() {
   const [mediaAccessVersion, setMediaAccessVersion] = useState(0);
   const restoreInFlightRef = useRef(false);
 
+  // Корень «Папок рядом», которого ждёт база (нет доступа в сеансе). / The single-folder root the library waits for.
+  const expectedLayoutRootRef = useRef<string>('');
+  useEffect(() => {
+    setLayoutWriteGuard(() => {
+      if (getActiveStorageLayout()) return null;
+      if (loadAppSettings().storageMode === 'unified') return expectedLayoutRootRef.current || 'AegisROM';
+      return expectedLayoutRootRef.current || null;
+    });
+    void loadDirectoryHandleRecord(AEGIS_ROOT_HANDLE_KEY)
+      .then((rec) => {
+        if (rec?.folderName && loadAppSettings().storageMode === 'unified') expectedLayoutRootRef.current = rec.folderName;
+      })
+      .catch(() => {});
+    return () => setLayoutWriteGuard(null);
+  }, []);
+
+  /**
+   * Файловая операция при недоступном корне базы: сообщить и не выполнять (план 1.1). true — запрещено.
+   * A file operation while the library root is unavailable: report and refuse. true when refused.
+   */
+  const refuseIfLayoutBlocked = (): boolean => {
+    const root = layoutWriteBlocked();
+    if (!root) return false;
+    const msg = tf('core.layout.blockedOp', { root });
+    addLog(msg);
+    setCurrentActionText(msg);
+    return true;
+  };
+
   const applyGrantedHandle = (rec: StoredDirHandleRecord) => {
     if (rec.key === AEGIS_ROOT_HANDLE_KEY) {
       // Единая папка: включается, только если выбрана в настройках. / Single folder: only when chosen in Settings.
@@ -2363,6 +2403,7 @@ export function App() {
     }
     if (rec.key === 'library_root') {
       setLibraryDirHandle(rec.handle);
+      libraryDirHandleRef.current = rec.handle;
       setRootDirHandle((prev: any) => prev || rec.handle);
       setSelectedFolderName((prev) => prev || rec.folderName);
       // «Отдельные папки»: библиотека из aegisrom_db.json папки библиотеки. В единой папке её
@@ -2475,6 +2516,7 @@ export function App() {
           addLog(t('storage.offLog'));
           return;
         }
+        expectedLayoutRootRef.current = '';
         const restoring = layoutRestoringRef.current;
         const roms = layout.dirs.roms;
         const rootName = layout.root.name;
@@ -2503,6 +2545,7 @@ export function App() {
           setPendingRestoreHandles((prev) => prev.filter((h) => !keys.includes(h.key)));
           if (!restoring || keptInside < keys.length) {
             setLibraryDirHandle(roms);
+            libraryDirHandleRef.current = roms;
             setRootDirHandle(roms);
             setSelectedFolderName(roms.name);
           }
@@ -2679,6 +2722,7 @@ export function App() {
     slot: VersionSlot,
     id: string | null
   ): Promise<string | null> => {
+    if (refuseIfLayoutBlocked()) return null;
     // Выбор версии переписывает основной файл: только в папку медиа по компоновке, не рядом с ромом.
     // Picking a version rewrites the main file: only into the layout media folder, never next to the ROM.
     const romLoc = await resolveRowMediaDir(row);
@@ -2903,6 +2947,8 @@ export function App() {
           manualEdits: exportManualEdits(),
           manualGroups: exportManualGroups(),
           state: dbStateRef.current,
+          // Компоновка — свойство базы (план 1.1). / The layout belongs to the library.
+          layout: currentLibraryLayout(target.label, loadAppSettings().catalogMode),
         })
       );
       return true;
@@ -2946,6 +2992,12 @@ export function App() {
     }
     libraryFileDirRef.current = { dir, label };
     setLibraryFileLabel(`${label}/aegisrom_db.json`);
+    // База записана как «Папки рядом», а единая папка в сеансе не включена: файловые операции запрещены.
+    // The file says single folder while it is off in this session: file operations are refused.
+    if (file?.layout?.mode === 'unified' && !layout) {
+      expectedLayoutRootRef.current = file.layout.root || expectedLayoutRootRef.current || label;
+      addLog(tf('core.layout.blockedLog', { root: expectedLayoutRootRef.current }));
+    }
     if (file?.state && Array.isArray(file.state.records)) {
       const nextState = { ...dbStateRef.current, ...file.state } as PersistentDbState;
       dbStateRef.current = nextState;
@@ -2961,6 +3013,8 @@ export function App() {
       // Ромы сеанса от прежней базы больше не годятся. / Session ROMs of the previous library no longer apply.
       sessionSourceRef.current = null;
       setSessionSource(null);
+      foreignScanRef.current = null;
+      setScanTargetDb(null);
       romsRef.current = [];
       setRoms([]);
       addLog(tf('core.lib.loadedLog', { dir: label, count: file.rows.length }));
@@ -3062,6 +3116,9 @@ export function App() {
     folderTitle: string,
     replaceAll = false
   ) => {
+    // Скан флешки или чужой папки не меняет состояние основной базы (решение №1).
+    // An SD card or foreign folder scan leaves the main library state alone.
+    if (foreignScanRef.current) return;
     const dbState = dbStateRef.current;
     const winners = deduplicated.filter((r) => r.status === 'verified');
     if (winners.length === 0 && !replaceAll) return;
@@ -4015,6 +4072,7 @@ export function App() {
           prev.filter((h) => h.key !== 'library_root' && h.key !== 'scan_root')
         );
         setLibraryDirHandle(dirHandle);
+        libraryDirHandleRef.current = dirHandle;
         if (!rootDirHandle) {
           setRootDirHandle(dirHandle);
         }
@@ -4328,6 +4386,7 @@ export function App() {
         if (!libraryDirHandle) {
           await saveDirectoryHandle('library_root', dirHandle, dirHandle.name);
           setLibraryDirHandle(dirHandle);
+          libraryDirHandleRef.current = dirHandle;
         }
         await scanDirectoryHandleRecursively(dirHandle, mode);
         return;
@@ -4463,14 +4522,44 @@ export function App() {
     return { sourceName, rows };
   };
 
+  /**
+   * Папка скана внутри библиотеки (roms/ единой папки или папка библиотеки). Чужая папка и флешка — нет:
+   * их скан идёт в отдельную базу, основная база и её aegisrom_db.json не меняются (решение №1).
+   * Whether the scan folder belongs to the library. Foreign folders and SD cards go to a separate base.
+   */
+  const isLibraryScanFolder = async (dir: any): Promise<boolean> => {
+    if (!dir) return false;
+    if (getActiveStorageLayout()) return isInsideActiveLayout(dir);
+    const lib = libraryDirHandleRef.current;
+    if (!lib) return true; // библиотеки ещё нет: скан и есть библиотека / no library yet: the scan becomes it
+    try {
+      if (typeof lib.isSameEntry === 'function' && (await lib.isSameEntry(dir))) return true;
+    } catch {}
+    try {
+      return typeof lib.resolve === 'function' ? (await lib.resolve(dir)) !== null : false;
+    } catch {
+      return false;
+    }
+  };
+
   const scanDirectoryHandleRecursively = async (
     pickedRootHandle: any,
-    mode: 'append' | 'replace' = scanModeRef.current
+    mode: 'append' | 'replace' = scanModeRef.current,
+    opts: { sdCard?: boolean; library?: boolean } = {}
   ) => {
     stopRequestedRef.current = false;
     // Единая папка: скан идёт по roms/, медиа читается из media/. / Single folder: scan roms/, read media from media/.
     const rootHandle = await scanRootFor(pickedRootHandle);
     const scanLayout = getActiveStorageLayout();
+    // Флешка и чужая папка — в отдельную базу (решение №1). / SD card and foreign folders: a separate base.
+    const foreign = !opts.library && (opts.sdCard || !(await isLibraryScanFolder(rootHandle)));
+    foreignScanRef.current = foreign
+      ? {
+          id: `db_scan_${String(rootHandle.name || 'folder').toLowerCase().replace(/[^a-z0-9а-яё]+/gi, '_')}`,
+          name: tf(opts.sdCard ? 'core.scan.sdDbTitle' : 'core.scan.foreignDbTitle', { name: rootHandle.name }),
+        }
+      : null;
+    if (foreign) addLog(tf('core.scan.separateLog', { name: rootHandle.name }));
     if (mode === 'replace') {
       // Полный скан заменяет ромы, взятые из базы. / A full scan replaces ROMs taken from the database.
       sessionSourceRef.current = null;
@@ -4781,6 +4870,7 @@ export function App() {
       romsRef.current = nextRoms;
       setRoms(nextRoms);
       setLastScanMode(mode);
+      setScanTargetDb(foreignScanRef.current);
       setScanRevision((n) => n + 1);
       syncScannedRomsIntoDb(nextRoms, rootHandle.name, mode === 'replace');
 
@@ -4957,6 +5047,8 @@ export function App() {
     romsRef.current = nextRoms;
     setRoms(nextRoms);
     setLastScanMode(mode);
+    foreignScanRef.current = null;
+    setScanTargetDb(null);
     setScanRevision((n) => n + 1);
     syncScannedRomsIntoDb(nextRoms, rootName, mode === 'replace');
     setIsScanning(false);
@@ -4977,6 +5069,7 @@ export function App() {
   };
 
   const handleRenameNumberedRoms = async () => {
+    if (refuseIfLayoutBlocked()) return;
     if (roms.length === 0 || reportBusy('rename')) return;
 
     stopRequestedRef.current = false;
@@ -5197,6 +5290,7 @@ export function App() {
     selectedMappings: SelectableXmlMapping[],
     sourceXmlLabel: string
   ) => {
+    if (refuseIfLayoutBlocked()) return;
     if (selectedMappings.length === 0 || isApplyingXml) return;
 
     stopRequestedRef.current = false;
@@ -5645,7 +5739,7 @@ export function App() {
 
       setSdRepairPlan(null);
       if (restoredRoms > 0) {
-        await scanDirectoryHandleRecursively(activeSdHandle, 'replace');
+        await scanDirectoryHandleRecursively(activeSdHandle, 'replace', { sdCard: true });
       }
     } catch (err) {
       addLog(tf('app.sd.repairErrLog', { label: fwName, err: String(err) }));
@@ -5655,131 +5749,51 @@ export function App() {
     }
   };
 
+  // «Чистка лишнего» = только дубли (решение №3): такие же файлы, что уже лежат в папке медиа по компоновке,
+  // но вне её (roms/<консоль>/images, download_images…), и пустые папки медиа рядом с ромами. Папки видов
+  // в media/ не трогаются, файлы без копии остаются. План → выбор → корзина (utils/strayMedia.ts).
+  // "Clean leftovers" = duplicates only: plan, choice, Recycle Bin. Kind folders under media/ are untouched.
   const handleScanPhantomFolders = async () => {
     if (isScanningPhantoms || isDeletingPhantoms) return;
-
-    if (!rootDirHandle) {
-      const demoPhantoms: PhantomFolderCandidate[] = [
-        {
-          id: 'phantom_1',
-          relPath: 'psx/download_images',
-          folderName: 'download_images',
-          parentConsole: 'psx',
-          categoryReason: t(PHANTOM_MEDIA_DIR_KEYS['download_images']),
-          fileCount: 142,
-          totalSizeBytes: 38 * 1024 * 1024,
-          checked: true,
-        },
-        {
-          id: 'phantom_2',
-          relPath: 'gba/download_images',
-          folderName: 'download_images',
-          parentConsole: 'gba',
-          categoryReason: t(PHANTOM_MEDIA_DIR_KEYS['download_images']),
-          fileCount: 95,
-          totalSizeBytes: 21 * 1024 * 1024,
-          checked: true,
-        },
-        {
-          id: 'phantom_3',
-          relPath: 'snes/downloaded_images',
-          folderName: 'downloaded_images',
-          parentConsole: 'snes',
-          categoryReason: t(PHANTOM_MEDIA_DIR_KEYS['downloaded_images']),
-          fileCount: 64,
-          totalSizeBytes: 14 * 1024 * 1024,
-          checked: true,
-        },
-      ];
-      setPhantomFolders(demoPhantoms);
-      setPhantomModalOpen(true);
-      addLog(t('app.phan.modalOpenedLog'));
+    const libRoot = rootDirHandle || libraryDirHandle;
+    if (!libRoot) {
+      addLog(t('stray.needDir'));
+      setCurrentActionText(t('stray.needDir'));
       return;
     }
 
     setIsScanningPhantoms(true);
     addLog(t('app.phan.scanStartStatus'));
-
-    const found: PhantomFolderCandidate[] = [];
-
-    async function walkPhantomDirs(dirHandle: any, relPrefix: string) {
-      for await (const entry of dirHandle.values()) {
-        if (entry.kind !== 'directory' || entry.name.startsWith('.')) continue;
-        const lower = entry.name.toLowerCase();
-        if (lower === '_duplicates_1g1r' || lower === '_baddumps_junk') continue;
-
-        const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
-
-        if (OFFICIAL_R36S_MEDIA_DIRS.has(lower)) continue;
-
-        if (PHANTOM_MEDIA_DIR_KEYS[lower]) {
-          let fCount = 0;
-          let totalBytes = 0;
-          for await (const sub of entry.values()) {
-            if (sub.kind === 'file') {
-              fCount++;
-              try {
-                totalBytes += await fileSizeOf(sub);
-              } catch {}
-            }
-          }
-          found.push({
-            id: rel,
-            relPath: rel,
-            folderName: entry.name,
-            parentConsole: relPrefix || rootDirHandle.name,
-            categoryReason: t(PHANTOM_MEDIA_DIR_KEYS[lower]),
-            fileCount: fCount,
-            totalSizeBytes: totalBytes,
-            checked: true,
-            parentDirHandle: dirHandle,
-          });
-          continue;
-        }
-
-        // Никогда не предлагаем удалить системные и консольные папки R36S (даже если они пустые!)
-        if (PROTECTED_R36S_DIRS.has(lower) || SD_SYSTEM_FOLDER_NAMES.has(lower)) {
-          await walkPhantomDirs(entry, rel);
-          continue;
-        }
-
-        let hasRoms = false;
-        let fCount = 0;
-        let totalBytes = 0;
-        for await (const sub of entry.values()) {
-          if (sub.kind === 'file') {
-            fCount++;
-            const dot = sub.name.lastIndexOf('.');
-            const ext = dot !== -1 ? sub.name.slice(dot).toLowerCase() : '';
-            if (EXT_TO_DEFAULT_CONSOLE[ext]) {
-              hasRoms = true;
-            }
-            try {
-              totalBytes += await fileSizeOf(sub);
-            } catch {}
-          }
-        }
-
-        if (!hasRoms && fCount === 0) {
-          found.push({
-            id: rel,
-            relPath: rel,
-            folderName: entry.name,
-            parentConsole: relPrefix || rootDirHandle.name,
-            categoryReason: t('app.phan.emptyReason'),
-            fileCount: 0,
-            totalSizeBytes: 0,
-            checked: true,
-            parentDirHandle: dirHandle,
-          });
-        } else {
-          await walkPhantomDirs(entry, rel);
-        }
-      }
-    }
-
     try {
-      await walkPhantomDirs(rootDirHandle, '');
+      const walkRoot = await scanRootFor(libRoot);
+      const layoutMedia = layoutDir('media');
+      const folders = await planStrayMedia(walkRoot, {
+        homeOf: (dir) => mediaMirrorDirFor(dir, false),
+        skipDir: async (dir) => {
+          if (!layoutMedia) return false;
+          try {
+            return Boolean(await layoutMedia.isSameEntry?.(dir));
+          } catch {
+            return false;
+          }
+        },
+        onProgress: (cur) => setCurrentActionText(tf('stray.checking', { path: cur })),
+      });
+      const found: PhantomFolderCandidate[] = folders.map((f) => ({
+        id: f.relPath,
+        relPath: f.relPath,
+        folderName: f.folderName,
+        parentConsole: f.relPath.split('/').slice(0, -1).join('/') || walkRoot.name,
+        categoryReason:
+          f.dups.length > 0
+            ? tf('stray.reasonDups', { count: f.dups.length, kept: f.uniqueCount, where: f.dups[0].keptAt })
+            : t('stray.reasonEmpty'),
+        fileCount: f.dups.length,
+        totalSizeBytes: f.dups.reduce((n, d) => n + d.bytes, 0),
+        checked: true,
+        parentDirHandle: f.parentDir,
+        stray: f,
+      }));
       setPhantomFolders(found);
       setPhantomModalOpen(true);
       addLog(tf('app.phan.scanDoneMsg', { count: found.length }));
@@ -5787,6 +5801,7 @@ export function App() {
       addLog(tf('app.phan.scanErrLog', { err: String(err) }));
     } finally {
       setIsScanningPhantoms(false);
+      setCurrentActionText('');
     }
   };
 
@@ -5801,65 +5816,45 @@ export function App() {
   };
 
   const handleDeleteSelectedPhantoms = async () => {
-    const selected = phantomFolders.filter((p) => p.checked);
+    const selected = phantomFolders.filter((p) => p.checked && p.stray);
     if (selected.length === 0 || isDeletingPhantoms) return;
 
     setIsDeletingPhantoms(true);
     setCurrentActionText(tf('app.phan.delStartStatus', { count: selected.length }));
-    let rescuedImages = 0;
-    let deletedDirs = 0;
-
     try {
-      for (const item of selected) {
-        if (!item.parentDirHandle) {
-          deletedDirs++;
-          continue;
-        }
-        try {
-          const phantomHandle = await item.parentDirHandle.getDirectoryHandle(item.folderName);
-          // Спасённые картинки — только в папку медиа по компоновке базы (media/…/images), не рядом с ромом.
-          // Без места по компоновке папку не удаляем, чтобы не потерять картинки.
-          // Rescued pictures go only to the layout media folder; with no such place the folder stays.
-          const rescueHome = await mediaWriteDirFor(item.parentDirHandle);
-          if (!rescueHome) {
-            addLog(tf('core.media.outsideLog', { name: item.folderName, dir: item.relPath || '' }));
-            continue;
-          }
-          const validImagesHandle = await rescueHome.getDirectoryHandle('images', { create: true });
-
-          for await (const entry of phantomHandle.values()) {
-            if (entry.kind !== 'file') continue;
-            const dot = entry.name.lastIndexOf('.');
-            const ext = dot !== -1 ? entry.name.slice(dot).toLowerCase() : '';
-            if (['.png', '.jpg', '.jpeg'].includes(ext)) {
-              let existsInValid = false;
-              try {
-                await validImagesHandle.getFileHandle(entry.name);
-                existsInValid = true;
-              } catch {}
-              if (!existsInValid) {
-                await copyFileHandle(entry, validImagesHandle, entry.name);
-                rescuedImages++;
-              }
+      const trash = await probeTrash();
+      const res = await applyStrayMedia(
+        selected.map((p) => p.stray!),
+        trash
+          ? {
+              trash: async (paths) => {
+                const resp = await fetch('/api/native/romcheck/trash', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ paths }),
+                });
+                const data = await resp.json().catch(() => null);
+                return { ok: resp.ok && Boolean(data?.ok) };
+              },
+              pathOf: (dir: any, name: string) =>
+                dir?.__aegisNativeFs && typeof dir.path === 'string' && dir.path
+                  ? `${dir.path.replace(/[\\/]+$/, '')}${dir.path.includes('\\') ? '\\' : '/'}${name}`
+                  : null,
             }
-          }
-
-          await item.parentDirHandle.removeEntry(item.folderName, { recursive: true });
-          deletedDirs++;
-          addLog(tf('app.phan.removedDirLog', { path: item.relPath }));
-        } catch {}
-      }
-
-      setPhantomFolders((prev) => prev.filter((p) => !p.checked));
-      addLog(
-        tf('app.phan.delDoneMsg', {
-          dirs: deletedDirs,
-          rescued: rescuedImages,
-        })
+          : {}
       );
-      if (phantomFolders.filter((p) => !p.checked).length === 0) {
-        setPhantomModalOpen(false);
-      }
+      for (const p of selected) addLog(tf('stray.folderLog', { path: p.relPath, count: p.fileCount }));
+      const msg = tf(trash ? 'stray.doneTrash' : 'stray.donePermanent', {
+        files: res.removedFiles,
+        dirs: res.removedDirs,
+        kept: res.keptFiles,
+        failed: res.failed,
+        size: formatSize(res.bytes),
+      });
+      addLog(msg);
+      setCurrentActionText(msg);
+      setPhantomFolders((prev) => prev.filter((p) => !p.checked));
+      if (phantomFolders.filter((p) => !p.checked).length === 0) setPhantomModalOpen(false);
     } catch (err) {
       addLog(tf('app.phan.delErrLog', { err: String(err) }));
     } finally {
@@ -6077,7 +6072,8 @@ export function App() {
       }
       items.push({ kind, from: r.relativePath || r.fileName, to: targetPath ? `${targetPath}/${newName}` : newName, bytes });
     }
-    const followUps: FilePlanFollowUp[] = ['orphanMedia'];
+    // Чистка сирот после раскладки больше не идёт (решение №2). / No orphan cleanup after sorting.
+    const followUps: FilePlanFollowUp[] = [];
     if (autoScrapeAfterSort) {
       followUps.push('scrape');
       if (scrapeShortVideos) followUps.push('videos');
@@ -6113,6 +6109,7 @@ export function App() {
   };
 
   const handleApplySortRulesInFolder = async (renameUsingConstructor = true) => {
+    if (refuseIfLayoutBlocked()) return;
     if (reportBusy('organize')) return;
 
     let activeTargetHandle = sortTargetDirHandle || rootDirHandle || libraryDirHandle;
@@ -6424,6 +6421,7 @@ export function App() {
 
   // 1-click button: move/group all multi-disc games into their own dedicated subfolder + .m3u
   const handleGroupMultiDiscFolders = async () => {
+    if (refuseIfLayoutBlocked()) return;
     if (reportBusy('organize')) return;
     const currentRoms = romsRef.current;
     const multiItems = currentRoms.filter(
@@ -6597,6 +6595,7 @@ export function App() {
     renameUsingConstructor = true,
     deletePermanently = deleteJunkPermanently
   ) => {
+    if (refuseIfLayoutBlocked()) return;
     const activeRoms = overrideRoms || romsRef.current;
     const activeRoot = overrideRootHandle || rootDirHandle;
     if (activeRoms.length === 0 || isOrganizing || isScraping || isCleaningMedia) return;
@@ -6815,8 +6814,8 @@ export function App() {
         });
         setCurrentActionText(orgDoneMsg);
         addLog(orgDoneMsg);
-
-        await handleCleanOrphanedMediaInternal(activeRoot);
+        // Чистка медиа-сирот после раскладки больше не запускается сама: только вручную, через план
+        // и корзину (решение №2). / Orphan media cleanup no longer runs after sorting: manual, with a plan.
       } catch (err) {
         addLog(tf('app.sort.errLog', { err: String(err) }));
       } finally {
@@ -7044,6 +7043,7 @@ export function App() {
   // Перенос выбранных хаков в hackroms/ рядом с ромом (в папке консоли).
   // Moves the chosen hacks into hackroms/ next to the ROM (inside the console folder).
   const handleMoveHacksToHackroms = async (ids: string[]) => {
+    if (refuseIfLayoutBlocked()) return;
     if (reportBusy('organize') || ids.length === 0) return;
     const idSet = new Set(ids);
     setIsOrganizing(true);
@@ -7462,6 +7462,7 @@ export function App() {
     /** Хаки и переводы — в <консоль>/hackroms/. / Hacks and translations into <console>/hackroms/. */
     hacksToHackroms?: boolean;
   }): Promise<{ moved: number; dups: number; media: number; resumed: number } | void> => {
+    if (refuseIfLayoutBlocked()) return;
     if (!override && reportBusy('buffer')) return;
     const sourceList =
       override?.sourceList ??
@@ -8315,6 +8316,8 @@ export function App() {
       if (getActiveStorageLayout()?.root !== layout.root) setActiveStorageLayout(layout);
     } else if (result.storageMode === 'separate' && loadAppSettings().storageMode !== 'separate') {
       updateAppSettings({ storageMode: 'separate' });
+      // Пользователь сам выбрал «отдельные папки»: запрет записи снимается. / The user chose separate folders.
+      expectedLayoutRootRef.current = '';
       setActiveStorageLayout(null);
     }
     if (!library || !storage) return;
@@ -8366,6 +8369,7 @@ export function App() {
         await saveDirectoryHandle('library_root', library, library.name);
         setPendingRestoreHandles((prev) => prev.filter((h) => h.key !== 'library_root'));
         setLibraryDirHandle(library);
+        libraryDirHandleRef.current = library;
         setMediaAccessVersion((v) => v + 1);
         await handleUpdateDbState({
           ...dbStateRef.current,
@@ -8409,7 +8413,8 @@ export function App() {
       setCombineTargetDirHandle(storage);
       setCombineTargetFolderName(storage.name);
       scanModeRef.current = 'replace';
-      await scanDirectoryHandleRecursively(storage, 'replace');
+      // Мастер собирает саму библиотеку. / The wizard builds the library itself.
+      await scanDirectoryHandleRecursively(storage, 'replace', { library: true });
       if (stopped()) return;
       updateSetupStage('scanStorage', {
         status: 'done',
@@ -8685,146 +8690,10 @@ export function App() {
     }
   };
 
-  const handleCleanOrphanedMedia = async () => {
-    if (reportBusy('cleanMedia')) return;
-
-    if (!rootDirHandle) {
-      addLog(t('app.orphan.needDirLog'));
-      return;
-    }
-
-    setIsCleaningMedia(true);
-    setCurrentActionText(t('app.orphan.startStatus'));
-    addLog(t('app.orphan.startLog'));
-    try {
-      const deletedCount = await handleCleanOrphanedMediaInternal(rootDirHandle);
-      const orphanDone = tf('app.orphan.doneMsg', { count: deletedCount });
-      setCurrentActionText(orphanDone);
-      addLog(orphanDone);
-    } catch (err) {
-      addLog(tf('app.orphan.errLog', { err: String(err) }));
-    } finally {
-      setIsCleaningMedia(false);
-    }
-  };
-
-  const handleCleanOrphanedMediaInternal = async (rootHandle: any): Promise<number> => {
-    let deletedCount = 0;
-    const mediaFolderNames = new Set([
-      'images',
-      'marquees',
-      'banners',
-      'videos',
-      'snap',
-      'boxart',
-      'wheels',
-    ]);
-    const suffixes = [
-      '-image',
-      '-thumb',
-      '-marquee',
-      '-video',
-      '-banner',
-      '-boxart',
-      '-snap',
-      '-wheel',
-      '-fanart',
-    ];
-
-    async function walkForMediaDirs(dirHandle: any) {
-      const activeRomBases = new Set<string>();
-      const activeRomNorms = new Set<string>();
-      const subMediaHandles: Array<{ name: string; handle: any }> = [];
-      const subDirHandles: any[] = [];
-
-      for await (const entry of dirHandle.values()) {
-        if (entry.name.startsWith('.')) continue;
-        const lower = entry.name.toLowerCase();
-        if (entry.kind === 'directory') {
-          if (lower === '_duplicates_1g1r' || lower === '_baddumps_junk') continue;
-          if (mediaFolderNames.has(lower)) {
-            subMediaHandles.push({ name: entry.name, handle: entry });
-          } else {
-            subDirHandles.push(entry);
-          }
-        } else if (entry.kind === 'file') {
-          const dot = entry.name.lastIndexOf('.');
-          const ext = dot !== -1 ? entry.name.slice(dot).toLowerCase() : '';
-          // Любой файл рядом считается ромом (не только известные расширения: .7z, .ws, .ngp…).
-          // Any file here counts as a ROM, not only known extensions (.7z, .ws, .ngp…).
-          if (EXT_TO_DEFAULT_CONSOLE[ext] || (ext && !['.xml', '.txt', '.cfg', '.srm', '.state', '.dat'].includes(ext))) {
-            const base = entry.name.slice(0, dot).toLowerCase();
-            activeRomBases.add(base);
-            activeRomNorms.add(buildComparisonKey(extractCleanTitle(entry.name)));
-          }
-        }
-      }
-      // Папки многодисковых игр: медиа называется по имени папки.
-      // Multi-disc game folders: media is named after the folder.
-      for (const sub of subDirHandles) {
-        activeRomBases.add(String(sub.name).toLowerCase());
-        activeRomNorms.add(buildComparisonKey(extractCleanTitle(sub.name)));
-      }
-      // Медиа, на которое ссылается gamelist.xml, не сирота, даже если названо не по имени рома.
-      // Раньше такое медиа удалялось после каждой сортировки.
-      // Media referenced by gamelist.xml is not an orphan even if named differently; it used to be
-      // deleted after every sort.
-      const referencedMedia = new Set<string>();
-      try {
-        const gl = await (await (await dirHandle.getFileHandle('gamelist.xml')).getFile()).text();
-        for (const e of parseGamelistEntries(gl)) {
-          for (const k of ['image', 'thumbnail', 'marquee', 'video', 'fanart', 'wheel', 'boxart', 'screenshot']) {
-            const v = (e.fields as Record<string, string | undefined>)[k];
-            if (v) referencedMedia.add(unescapeXml(v).split(/[\\/]/).pop()!.toLowerCase());
-          }
-        }
-      } catch {}
-
-      for (const mFolder of subMediaHandles) {
-        const toDelete: string[] = [];
-        for await (const mEntry of mFolder.handle.values()) {
-          if (mEntry.kind !== 'file') continue;
-          const dot = mEntry.name.lastIndexOf('.');
-          if (dot === -1) continue;
-          const mExt = mEntry.name.slice(dot).toLowerCase();
-          if (!['.png', '.jpg', '.jpeg', '.mp4', '.avi', '.mkv', '.gif'].includes(mExt)) {
-            continue;
-          }
-
-          let stripped = mEntry.name.slice(0, dot);
-          for (const sfx of suffixes) {
-            if (stripped.toLowerCase().endsWith(sfx)) {
-              stripped = stripped.slice(0, stripped.length - sfx.length);
-              break;
-            }
-          }
-
-          if (referencedMedia.has(mEntry.name.toLowerCase())) continue;
-          const hasExactRom = activeRomBases.has(stripped.toLowerCase());
-          const hasNormRom = activeRomNorms.has(buildComparisonKey(extractCleanTitle(stripped)));
-
-          if (!hasExactRom && !hasNormRom) {
-            toDelete.push(mEntry.name);
-          }
-        }
-
-        for (const delName of toDelete) {
-          try {
-            await mFolder.handle.removeEntry(delName);
-            deletedCount++;
-            addLog(tf('app.orphan.removedFileLog', { folder: mFolder.name, file: delName }));
-          } catch {}
-        }
-      }
-
-      for (const subDir of subDirHandles) {
-        await walkForMediaDirs(subDir);
-      }
-    }
-
-    await walkForMediaDirs(rootHandle);
-    return deletedCount;
-  };
+  // Чистка медиа-сирот (удаляла насовсем, без плана, и считала сиротами media/<вид> новой компоновки)
+  // убрана: ни одна кнопка её не вызывала, а после раскладки она больше не запускается (решение №2).
+  // Лишние копии убирает «Чистка дублей» медиа: план и корзина (PR #148).
+  // The orphan media cleanup (permanent, no plan, treated layout media/<kind> as orphans) is removed.
 
   // ---------------------------------------------------------------------------------------------
   // Ромы сеанса из базы без полного скана.
@@ -9154,6 +9023,7 @@ export function App() {
   // Scraper from Tools. After a restart the library comes from the database and the session has no
   // ROMs: they are taken from database records without a full scan (ensureSessionRoms). onlyIds narrows the scope.
   const handleScrapeLibraryMedia = async (onlyIds?: string[], opts: ScrapeOptions | null = null) => {
+    if (refuseIfLayoutBlocked()) return;
     if (reportBusy('scrape')) return;
     const hasScanned = romsRef.current.some((r) => r.status === 'verified');
     const plan = planScrapeStart(hasScanned, true);
@@ -10490,6 +10360,7 @@ export function App() {
   };
 
   const handleOnlineRenameRoms = async (onlyIds?: string[]) => {
+    if (refuseIfLayoutBlocked()) return;
     const activeList = romsRef.current;
     if (activeList.length === 0 || reportBusy('rename')) return;
     const scopeIds = onlyIds ? expandScopeIds(activeList, onlyIds) : null;
@@ -10818,7 +10689,7 @@ export function App() {
     if (activeSd) {
       setRootDirHandle(activeSd);
       setSelectedFolderName(activeSd.name);
-      await scanDirectoryHandleRecursively(activeSd, 'replace');
+      await scanDirectoryHandleRecursively(activeSd, 'replace', { sdCard: true });
     } else {
       fallbackInputRef.current?.click();
     }
@@ -10877,6 +10748,7 @@ export function App() {
   };
 
   const handleMassMoveRoms = async (targetIds: string[]) => {
+    if (refuseIfLayoutBlocked()) return;
     if (targetIds.length === 0 || reportBusy('organize')) return;
     const win = window as any;
     let destRoot = combineTargetDirHandle;
@@ -10982,6 +10854,7 @@ export function App() {
   };
 
   const handleRomRenameFile = async (row: UnifiedGameRow, rawStem: string): Promise<RomRowActionResult> => {
+    if (refuseIfLayoutBlocked()) return { ok: false, code: 'error', params: { msg: tf('core.layout.blockedOp', { root: layoutWriteBlocked() || '' }) } };
     if (reportBusy('organize')) return { ok: false, code: 'busy' };
     const newStem = sanitizeFileStem(rawStem);
     if (!newStem) return { ok: false, code: 'renameEmpty' };
@@ -11039,6 +10912,7 @@ export function App() {
   // Перенос в выбранную папку: ром, дорожки, медиа, сохранения и готовые копии.
   // Move into a chosen folder: the ROM, its tracks, media, saves and prepared copies.
   const handleRomMove = async (row: UnifiedGameRow): Promise<RomRowActionResult> => {
+    if (refuseIfLayoutBlocked()) return { ok: false, code: 'error', params: { msg: tf('core.layout.blockedOp', { root: layoutWriteBlocked() || '' }) } };
     if (reportBusy('organize')) return { ok: false, code: 'busy' };
     const win = window as any;
     if (typeof win.showDirectoryPicker !== 'function') return { ok: false, code: 'noPicker' };
@@ -11215,6 +11089,7 @@ export function App() {
   // Копия рома в формате устройства: chdman (CD → .chd) или встроенная правка картриджа.
   // A device-format copy of the ROM: chdman (CD → .chd) or the built-in cartridge fix.
   const handleRomCreateCopy = async (row: UnifiedGameRow, targetExt: string): Promise<RomActionResult> => {
+    if (refuseIfLayoutBlocked()) return { ok: false, code: 'error', params: { msg: tf('core.layout.blockedOp', { root: layoutWriteBlocked() || '' }) } };
     if (reportBusy('organize')) return { ok: false, code: 'busy' };
     const ext = targetExt.toLowerCase();
     if (ext === '.chd') {
@@ -11346,6 +11221,7 @@ export function App() {
   };
 
   const handleRomAddMedia = async (row: UnifiedGameRow, kind: GameMediaKind, file: File): Promise<RomMediaAddResult> => {
+    if (refuseIfLayoutBlocked()) return { ok: false, code: 'error', params: { msg: tf('core.layout.blockedOp', { root: layoutWriteBlocked() || '' }) } };
     const loc = await resolveRowMediaDir(row).catch(() => null);
     if (!loc) return { ok: false, code: 'noFolder' };
     const stem = loc.stems[0] || stemOf(row.oldFile || row.title);
@@ -11602,6 +11478,7 @@ export function App() {
   const handleMassSplitRoms = async (
     splitMode: 'by_console' | 'alphabetical' | 'disc_vs_cartridge' | 'multidisc_subfolders'
   ) => {
+    if (refuseIfLayoutBlocked()) return;
     if (reportBusy('organize')) return;
     if (splitMode === 'multidisc_subfolders') {
       await handleGroupMultiDiscFolders();
@@ -12402,6 +12279,7 @@ export function App() {
         onAddFolderToLibrary={handleAddFolderToLibrary}
         onScanExternalSourceForDiff={scanExternalSourceForDiff}
         lastScanMode={lastScanMode}
+        scanTargetDb={scanTargetDb}
         scanRevision={scanRevision}
         onOrganizeCatalog={(ids?: string[]) => void runWithSessionRoms('handleRun1G1R', ids)}
         onGroupMultiDiscFolders={() => void runWithSessionRoms('handleGroupMultiDiscFolders')}
@@ -12559,13 +12437,13 @@ export function App() {
             <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
               <div>
                 <div className="text-xs text-rose-700 font-bold uppercase">
-                  {t('appModal.phantomBadge')}
+                  {t('stray.phantomBadge')}
                 </div>
                 <h3 className="text-xl font-extrabold text-slate-900 mt-1">
-                  {tf('appModal.phantomTitle', { count: phantomFolders.length })}
+                  {tf('stray.phantomTitle', { count: phantomFolders.length })}
                 </h3>
                 <p className="text-sm text-slate-700 mt-1.5 leading-relaxed">
-                  {t('appModal.phantomDesc')}
+                  {t('stray.phantomDesc')}
                 </p>
               </div>
               <button
@@ -12580,10 +12458,10 @@ export function App() {
               <div className="py-12 text-center space-y-2">
                 <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
                 <div className="text-base font-bold text-slate-900">
-                  {t('appModal.phantomNoneTitle')}
+                  {t('stray.phantomNoneTitle')}
                 </div>
                 <p className="text-sm text-slate-600">
-                  {t('appModal.phantomNoneDesc')}
+                  {t('stray.phantomNoneDesc')}
                 </p>
               </div>
             ) : (
@@ -12615,7 +12493,7 @@ export function App() {
                             {pf.relPath}
                           </span>
                           <span className="px-2.5 py-0.5 text-xs font-mono font-semibold rounded-md bg-white border border-slate-300 text-slate-700">
-                            {tf('appModal.phantomFilesCount', {
+                            {tf('stray.phantomFilesCount', {
                               count: pf.fileCount,
                               size: formatSize(pf.totalSizeBytes),
                             })}
@@ -12653,8 +12531,8 @@ export function App() {
                     <Trash2 className="w-4 h-4" />
                     <span>
                       {isDeletingPhantoms
-                        ? t('appModal.phantomDeleting')
-                        : tf('appModal.phantomDeleteBtn', {
+                        ? t('stray.phantomDeleting')
+                        : tf('stray.phantomDeleteBtn', {
                             count: phantomFolders.filter((p) => p.checked).length,
                           })}
                     </span>

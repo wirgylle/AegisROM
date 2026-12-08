@@ -128,4 +128,17 @@ of that kind at its place (`mediaMirrorDirFor` + `gameMediaTargetPath` name). Eq
 Go (`/api/native/vfs/same`). Other versions of a kind and files not tied to a library game are deleted only when ticked;
 the last copy of a kind for a game without a place stays. Deletion goes to the Recycle Bin.
 
+The library layout is a property of the library: `aegisrom_db.json` stores `layout` (`unified`/`separate`, root,
+catalog scheme). When the library uses a single folder that is not switched on in the session (no access to the root),
+file operations are refused with a message (`layoutWriteBlocked`), instead of silently running as separate folders.
+SD card scans and scans of folders outside the library go into a separate base (`db_scan_*`); the folder base and its
+file are not changed. No orphan cleanup runs after sorting. "Clean leftovers" (`src/utils/strayMedia.ts`) removes only
+exact copies of files already in the layout media folder (and empty media folders next to ROMs); kind folders under
+`media/` are never touched, files without a copy stay; Recycle Bin when available.
+
+Компоновка — свойство базы: `aegisrom_db.json` хранит `layout`. Нет доступа к корню единой папки — файловые операции
+не выполняются. Скан флешки и чужой папки — в отдельную базу. Чистка сирот после раскладки не запускается. «Чистка
+лишнего» удаляет только точные копии медиа, которое уже лежит в папке медиа по компоновке, и пустые папки медиа рядом с
+ромами; `media/` не трогает.
+
 Checks: `npm test`, `go test ./aegisapi/`, `node scripts/core-paths-check.cjs`, `node scripts/media-dedup-check.cjs` (vite on :5179).
