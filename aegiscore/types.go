@@ -109,6 +109,7 @@ type libretroEntry struct {
 	FileName string
 	NormKey  string
 	Tokens   map[string]bool
+	Nums     map[string]bool // номера частей из Tokens / part numbers from Tokens
 }
 
 type archiveVideoEntry struct {

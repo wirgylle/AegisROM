@@ -17,6 +17,15 @@ const EN: Dict = {
   'task.name.libraryPick': 'library folder choice',
   'task.name.bufferPick': 'buffer folder choice',
   'bios.scan.unreadable': 'BIOS check: {count} files could not be read (first: {file}).',
+  'journal.filter.all': 'All ({count})',
+  'journal.filter.errors': 'Errors ({count})',
+  'journal.noErrors': 'No errors in this session.',
+  'journal.err.app': '❌ App error: {msg}',
+  'scrape.write.failedRom': '❌ {title}: not written — {slots}',
+  'scrape.write.failedMore': '❌ …and {count} more ROMs with write errors (see the summary below).',
+  'scrape.write.why.link-broken': 'broken link',
+  'scrape.write.why.rejected': 'file rejected (stub or wrong type)',
+  'scrape.write.why.io-error': 'download or write error',
 };
 
 const RU: Dict = {
@@ -33,6 +42,15 @@ const RU: Dict = {
   'task.name.libraryPick': 'Выбор папки библиотеки',
   'task.name.bufferPick': 'Выбор папки буфера',
   'bios.scan.unreadable': 'Проверка BIOS: не удалось прочитать файлов: {count} (первый: {file}).',
+  'journal.filter.all': 'Все ({count})',
+  'journal.filter.errors': 'Ошибки ({count})',
+  'journal.noErrors': 'Ошибок в этом сеансе нет.',
+  'journal.err.app': '❌ Ошибка приложения: {msg}',
+  'scrape.write.failedRom': '❌ {title}: не записано — {slots}',
+  'scrape.write.failedMore': '❌ …и ещё ромов с ошибками записи: {count} (итог ниже).',
+  'scrape.write.why.link-broken': 'битая ссылка',
+  'scrape.write.why.rejected': 'файл отклонён (заглушка или не тот тип)',
+  'scrape.write.why.io-error': 'ошибка скачивания или записи',
 };
 
 export const TASK_STRINGS: Record<'en' | 'ru', Dict> = { en: EN, ru: RU };
