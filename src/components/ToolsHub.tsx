@@ -4,6 +4,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   ArrowLeft,
   Boxes,
+  Cpu,
   ChevronRight,
   Database,
   Disc3,
@@ -429,6 +430,7 @@ const GROUP_LOOK: Record<string, { icon: LucideIcon; tone: HubTone }> = {
   card: { icon: Usb, tone: 'cyan' },
   buffer: { icon: Inbox, tone: 'slate' },
   mass: { icon: Boxes, tone: 'slate' },
+  convert: { icon: Cpu, tone: 'cyan' },
 };
 
 const tool = (t: T, id: string, icon: LucideIcon, group: string): HubTool => ({
@@ -472,9 +474,12 @@ export function hubGroups(t: T, mode: HubModeId): HubGroup[] {
       grp(t, 'order', [['g1r', Layers], ['cleanup', FolderSearch]], 'sdOrder'),
     ];
   }
-  // Хаки и патчи живут в Комбайне (запрос Valentin 2026-12-01). / Hacks & patches live in Combine.
+  // Хаки и патчи живут в «Работе с файлами» (запрос Valentin 2026-12-01), Конвертер перенесён
+  // сюда из «Сборок» (бэклог 2026-12-04, №11). / Hacks & patches live in File work; the Converter
+  // moved here from Builds (backlog 2026-12-04, #11).
   return [
     grp(t, 'buffer', [['buffer', Inbox], ['extrasSort', FolderInput]]),
+    grp(t, 'convert', [['converter', Cpu]]),
     grp(t, 'mass', [['mass', Boxes]]),
     grp(t, 'hacks', [['patcher', Wand2]]),
   ];

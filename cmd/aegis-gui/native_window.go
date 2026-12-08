@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -262,13 +263,18 @@ func runNativeWindow(handler http.Handler, appDir string, quit <-chan struct{}) 
 			WebviewUserDataPath: filepath.Join(appDir, "WebView2"),
 		},
 	})
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
+	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:     "AegisROM " + AEGIS_APP_VERSION,
 		Width:     1440,
 		Height:    900,
 		MinWidth:  960,
 		MinHeight: 600,
 		URL:       "/?v=" + AEGIS_APP_VERSION,
+	})
+	// Wails ставит только крупный значок; мелкий (заголовок, Alt+Tab) задаём сами.
+	// Wails sets only the big icon; the small one (title bar, Alt+Tab) is set here.
+	win.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) {
+		setNativeWindowIcons(uintptr(win.NativeWindow()))
 	})
 
 	done := make(chan struct{})
@@ -302,4 +308,19 @@ func runNativeWindow(handler http.Handler, appDir string, quit <-chan struct{}) 
 	setLegacyMarker(appDir, legacyReasonAuto)
 	windowModeReason.Store(legacyReasonAuto)
 	return false, err
+}
+
+// setNativeWindowIcons ставит значок приложения (группа ID 3 из .syso) в оба размера.
+// setNativeWindowIcons sets the app icon (group ID 3 from the .syso) in both sizes.
+func setNativeWindowIcons(hwnd uintptr) {
+	if hwnd == 0 {
+		return
+	}
+	hInst, _, _ := procGetModuleHandleW.Call(0)
+	icon, _, _ := procLoadIconW.Call(hInst, uintptr(3))
+	if icon == 0 {
+		return
+	}
+	procSendMessageW.Call(hwnd, WM_SETICON, 0, icon) // ICON_SMALL
+	procSendMessageW.Call(hwnd, WM_SETICON, 1, icon) // ICON_BIG
 }

@@ -98,7 +98,7 @@ export const DE: TranslationDict = {
   'tools.subtitle': 'Wartung der Bibliothek, SD-Karte/Ordner, neue ROMs hinzufügen und Stapelaktionen an einem Ort',
   'tools.tab.library': 'Bibliothek',
   'tools.tab.sdFolder': 'SD-Karte / Ordner',
-  'tools.tab.combine': 'Neue ROMs hinzufügen',
+  'tools.tab.combine': 'Arbeit mit Dateien',
 
   // Tools -> Library Tab
   'tools.lib.locationTitle': 'Speicherort der Haupt-ROM-Bibliothek',

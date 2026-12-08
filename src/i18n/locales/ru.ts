@@ -98,7 +98,7 @@ export const RU: TranslationDict = {
   'tools.subtitle': 'Обслуживание библиотеки, флешек и папок, добавление новых ромов и пакетные действия собраны здесь',
   'tools.tab.library': 'Библиотека',
   'tools.tab.sdFolder': 'Флешка / Папка',
-  'tools.tab.combine': 'Добавить новые ромы',
+  'tools.tab.combine': 'Работа с файлами',
 
   // Tools -> Library Tab
   'tools.lib.locationTitle': 'Расположение основной библиотеки ромов',
@@ -222,7 +222,7 @@ export const RU: TranslationDict = {
 
   // Filename Constructor
   'ctor.title': 'Правила имён',
-  'ctor.subtitle': 'Выберите блоки и порядок (работает в «Добавить новые ромы», онлайн-переименовании и XML)',
+  'ctor.subtitle': 'Выберите блоки и порядок (работает в разборе буфера, онлайн-переименовании и XML)',
   'ctor.presets': 'Шаблоны:',
   'ctor.tokensHint': 'Включайте блоки и меняйте порядок стрелками:',
   'ctor.enabled': 'Вкл',
@@ -1562,7 +1562,7 @@ export const RU: TranslationDict = {
   'emu.desc.portmaster_godot': 'Позволяет тестировать Godot .pck порты из PortMaster на обычном ПК перед записью на флешку.',
   'emu.desc.portmaster_retroarch': 'Тестирование игр на движках RPG Maker (EasyRPG), ScummVM, Doom, Quake, Cave Story прямо в RetroArch на ПК.',
 
-  'app.init.log1': 'AegisROM v0.7.4-dev (Beta) готов к работе: разделы «Библиотека», «Инструменты» (единое переименование XML + заголовки + Добавить новые ромы), «Сборки» и «Эмуляторы и BIOS».',
+  'app.init.log1': 'AegisROM v0.7.4-dev (Beta) готов к работе: разделы «Библиотека», «Инструменты» (единое переименование XML + заголовки + Работа с файлами), «Сборки» и «Эмуляторы и BIOS».',
   'app.init.log2': '• Глубокая сверка: файлы 000001 (World).chd автоматически очищаются от ложного тега (World) и сопоставляются с 000001.chd в gamelist.xml и заголовке диска.',
   'app.init.log3': '• Кнопка «⏹ СТОП» мгновенно останавливает любой процесс и сразу разблокирует все кнопки интерфейса.',
   'app.db.upgradeNumberedReason': 'На флешке порядковый номер {old} -> переименовать в {next}',

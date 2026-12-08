@@ -96,7 +96,7 @@ export const EN = {
   'tools.subtitle': 'All library maintenance, SD card/folder tools, adding new ROMs and batch actions live here',
   'tools.tab.library': 'Library',
   'tools.tab.sdFolder': 'Flash Drive / Folder',
-  'tools.tab.combine': 'Add new ROMs',
+  'tools.tab.combine': 'File work',
 
   // Tools -> Library Tab
   'tools.lib.locationTitle': 'Main ROM Library Location',
@@ -220,7 +220,7 @@ export const EN = {
 
   // Filename Constructor
   'ctor.title': 'Naming rules',
-  'ctor.subtitle': 'Choose tags and their exact order (used by Add new ROMs, online rename and XML)',
+  'ctor.subtitle': 'Choose tags and their exact order (used by buffer sorting, online rename and XML)',
   'ctor.presets': 'Presets:',
   'ctor.tokensHint': 'Enable blocks and reorder with arrows:',
   'ctor.enabled': 'On',
@@ -1560,7 +1560,7 @@ export const EN = {
   'emu.desc.portmaster_godot': 'Tests Godot .pck PortMaster ports directly on PC before copying to SD card.',
   'emu.desc.portmaster_retroarch': 'Tests RPG Maker (EasyRPG), ScummVM, Doom, Quake and Cave Story PortMaster engines in RetroArch on PC.',
 
-  'app.init.log1': 'AegisROM v0.7.4-dev (Beta) ready: "Library", "Tools" (unified XML + header rename & Add new ROMs), "Builds", and "Emulators & BIOS".',
+  'app.init.log1': 'AegisROM v0.7.4-dev (Beta) ready: "Library", "Tools" (unified XML + header rename & File work), "Builds", and "Emulators & BIOS".',
   'app.init.log2': '• Deep matching: files like 000001 (World).chd are stripped of spurious (World) tags and matched to 000001.chd in gamelist.xml and disc headers.',
   'app.init.log3': '• Clicking "⏹ STOP" immediately aborts any running task and unlocks all interface buttons.',
   'app.db.upgradeNumberedReason': 'Numbered ROM on drive ({old}) -> rename to {next}',

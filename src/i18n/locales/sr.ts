@@ -98,7 +98,7 @@ export const SR: TranslationDict = {
   'tools.subtitle': 'Održavanje biblioteke, fleške/foldera, dodavanje novih ROM-ova i grupne radnje nalaze se ovde',
   'tools.tab.library': 'Biblioteka',
   'tools.tab.sdFolder': 'Fleška / Folder',
-  'tools.tab.combine': 'Dodaj nove ROM-ove',
+  'tools.tab.combine': 'Rad sa fajlovima',
 
   // Tools -> Library Tab
   'tools.lib.locationTitle': 'Lokacija glavne ROM biblioteke',

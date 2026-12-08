@@ -268,9 +268,13 @@ func buildCOFFSyso(icon1, icon2, icon3, icon4, grpIcon, manifest []byte) []byte 
 		{3, subdirBit | 184},
 		{4, subdirBit | 208},
 	})
-	// Level 2: RT_GROUP_ICON Dir (offset 88)
+	// Level 2: RT_GROUP_ICON Dir (offset 88).
+	// RU: ID 3: окно Wails (своё окно) и его диалоги грузят значок только из группы с ID 3,
+	//     с ID 1 окно и панель задач показывали значок по умолчанию.
+	// EN: ID 3: the Wails window and its dialogs load the icon only from group ID 3;
+	//     with ID 1 the window and taskbar showed the default icon.
 	writeDir(1, [][2]uint32{
-		{1, subdirBit | 232},
+		{appIconGroupID, subdirBit | 232},
 	})
 	// Level 2: RT_MANIFEST Dir (offset 112)
 	writeDir(1, [][2]uint32{
@@ -416,6 +420,9 @@ const win11ManifestTemplate = `<?xml version="1.0" encoding="UTF-8" standalone="
     </windowsSettings>
   </application>
 </assembly>`
+
+// appIconGroupID — ID группы значков приложения (см. cmd/aegis-gui iconGroupID). / App icon group ID.
+const appIconGroupID = 3
 
 func main() {
 	img256 := renderIconRGBA(256)

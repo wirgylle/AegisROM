@@ -672,8 +672,9 @@ func main() {
 
 	hInst, _, _ := procGetModuleHandleW.Call(0)
 	hCursor, _, _ := procLoadCursorW.Call(0, IDC_ARROW)
-	// Load embedded RT_GROUP_ICON ID 1 from rsrc_windows_amd64.syso
-	hAppIcon, _, _ = procLoadIconW.Call(hInst, uintptr(1))
+	// Значок приложения: группа RT_GROUP_ICON с ID 3 (её же берёт окно Wails).
+	// App icon: RT_GROUP_ICON ID 3 (the Wails window loads the same group).
+	hAppIcon, _, _ = procLoadIconW.Call(hInst, uintptr(3))
 
 	hBrushBgMain, _, _ = procCreateSolidBrush.Call(CLR_BG_MAIN)
 	hBrushSurface, _, _ = procCreateSolidBrush.Call(CLR_BG_SURFACE)

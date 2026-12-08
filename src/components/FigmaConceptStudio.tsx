@@ -3,6 +3,7 @@ import {
   Database,
   Wrench,
   Share2,
+  Package as PackageIcon,
   Gamepad2,
   Play,
   ExternalLink,
@@ -66,7 +67,7 @@ import {
   SETUP_EXE_FILENAME,
   ZIP_PKG_FILENAME,
 } from '../version';
-import { SmartBuildsAndConverterTab } from './SmartBuildsAndConverterTab';
+import { SmartBuildsAndConverterTab, type SelectedBuildInfo } from './SmartBuildsAndConverterTab';
 import { requestBuildStop } from '../utils/buildQueue';
 import {
   EnvironmentEmulatorsTab,
@@ -178,7 +179,7 @@ import type {
   SavedBuildRecord,
   SyncDiffEntry,
 } from '../types/aegis';
-import type { InstalledPortInfo } from './PortMasterTab';
+import { PortMasterTab, type InstalledPortInfo } from './PortMasterTab';
 import type { PortInstallResult } from '../utils/portMasterInstall';
 
 export type FigmaConceptId = 'concept_a_sidebar' | 'concept_b_split' | 'concept_c_workbench';
@@ -2300,6 +2301,24 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
   // Полный вид игры в средней колонке (двойной щелчок по рому). Прокрутку списка запоминаем и возвращаем.
   // The full game view in the middle column (double click a ROM). The list scroll is kept and restored.
+  // Каталог PortMaster в Библиотеке (раньше вкладка «Эмуляторов и BIOS»), кнопка внизу левой колонки.
+  // The PortMaster catalog in the Library (was an Emulators & BIOS tab), button at the bottom of the left column.
+  const [portMasterOpen, setPortMasterOpen] = useState(false);
+  useEffect(() => {
+    if (previewTab !== 'library') setPortMasterOpen(false);
+  }, [previewTab]);
+  useEffect(() => {
+    if (!portMasterOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.querySelector('[aria-modal="true"]:not([hidden])')) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
+      setPortMasterOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [portMasterOpen]);
   const [gameDetailOpen, setGameDetailOpen] = useState(false);
   const gameDetailOpenRef = useRef(false);
   const libraryScrollTopRef = useRef(0);
@@ -2307,6 +2326,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     (id: string) => {
       if (!gameDetailOpenRef.current) libraryScrollTopRef.current = mainScrollRef.current?.scrollTop || 0;
       gameDetailOpenRef.current = true;
+      setPortMasterOpen(false);
       handleSelectGame(id);
       setGameDetailOpen(true);
       setInspectorOpen(false);
@@ -2337,6 +2357,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       }
       gameDetailOpenRef.current = false;
       setGameDetailOpen(false);
+      setPortMasterOpen(false);
       setGroupPage({ id, kind, fromDetail });
       requestAnimationFrame(() => mainScrollRef.current?.scrollTo({ top: 0 }));
     },
@@ -2638,6 +2659,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
   // Tools: the right panel describes the tool under the pointer / keyboard focus.
   const [hoveredTool, setHoveredTool] = useState<HoveredTool | null>(null);
+  // Сборка, выбранная одним щелчком в галерее «Сборок» (правая колонка). / Build chosen with one click.
+  const [selectedBuildInfo, setSelectedBuildInfo] = useState<SelectedBuildInfo | null>(null);
   useEffect(() => {
     setHoveredTool(null);
   }, [previewTab, toolsMode]);
@@ -3566,6 +3589,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         onClick={() => {
                           // Повторный щелчок по «Библиотеке» из полного вида игры — назад к списку всех ромов.
                           // Clicking Library again from the full game view goes back to the list of all ROMs.
+                          if (portMasterOpen) setPortMasterOpen(false);
                           if (tab.id === 'library' && previewTab === 'library' && gameDetailOpenRef.current) {
                             closeGameDetail();
                             return;
@@ -3627,6 +3651,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       startUiTransition(() => {
                         setSidebarGroupBy(mode.id as any);
                         setActiveSidebarFilterKey('ALL');
+                        setPortMasterOpen(false);
                         if (previewTab !== 'library' && previewTab !== 'tools') {
                           setPreviewTab('library');
                         }
@@ -3649,6 +3674,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                   onClick={() => {
                     startUiTransition(() => {
                       setActiveSidebarFilterKey('ALL');
+                      setPortMasterOpen(false);
                       if (previewTab !== 'library' && previewTab !== 'tools') {
                         setPreviewTab('library');
                       }
@@ -3681,6 +3707,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     onClick={() => {
                       startUiTransition(() => {
                         setActiveSidebarFilterKey(grp.key);
+                        setPortMasterOpen(false);
                         if (previewTab !== 'library' && previewTab !== 'tools') {
                           setPreviewTab('library');
                         }
@@ -3702,6 +3729,40 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                 ))}
               </div>
             </div>
+
+            {/* Каталог PortMaster: внизу левой колонки, открывается в Библиотеке. */}
+            {/* PortMaster catalog: at the bottom of the left column, opens in the Library. */}
+            <div className="shrink-0 border-t border-slate-200 dark:border-slate-800 pt-2">
+              <button
+                type="button"
+                data-testid="nav-portmaster"
+                onClick={() => {
+                  if (gameDetailOpenRef.current) closeGameDetail();
+                  if (groupPage) setGroupPage(null);
+                  setPreviewTab('library');
+                  setPortMasterOpen(true);
+                  requestAnimationFrame(() => mainScrollRef.current?.scrollTo({ top: 0 }));
+                }}
+                title={t('lib.pm.tip')}
+                aria-current={previewTab === 'library' && portMasterOpen ? 'page' : undefined}
+                className={`aegis-nav-item w-full flex items-center justify-between px-3 h-9 rounded-lg text-[13px] font-semibold transition-colors cursor-pointer ${
+                  previewTab === 'library' && portMasterOpen
+                    ? 'bg-accent-soft text-accent dark:bg-accent-soft-dark dark:text-accent-dark'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <PackageIcon className="w-4 h-4 shrink-0" />
+                  <span className="aegis-nav-label">{t('lib.pm.btn')}</span>
+                </span>
+                <span className="aegis-nav-rail-label" aria-hidden="true">PM</span>
+                {portMasterBuildSlugs.length > 0 && (
+                  <span className="aegis-nav-count text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                    {portMasterBuildSlugs.length}
+                  </span>
+                )}
+              </button>
+            </div>
           </aside>
         )}
 
@@ -3713,8 +3774,46 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           {/* ============================================================ */}
           {/* TAB 1: БИБЛИОТЕКА (Чистое отображение ромов + Открыть/Сохранить БД + «+» в сборку) */}
           {/* ============================================================ */}
-          {previewTab === 'library' && gameDetailOpen && gameView?.detail}
-          {previewTab === 'library' && !(gameDetailOpen && gameView) && groupPageData && (
+          {previewTab === 'library' && portMasterOpen && (
+            <div className="space-y-4" data-testid="library-portmaster">
+              <div className="flex flex-wrap items-center gap-3 pb-2.5 border-b border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setPortMasterOpen(false)}
+                  data-testid="library-portmaster-back"
+                  className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer transition shadow-2xs"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>{t('lib.pm.back')}</span>
+                  <kbd className="ml-1 text-[10px] font-mono text-slate-400 border border-slate-300 dark:border-slate-700 rounded px-1">Esc</kbd>
+                </button>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                    <PackageIcon className="w-5 h-5 text-accent shrink-0" />
+                    <span>{t('lib.pm.title')}</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{t('lib.pm.desc')}</p>
+                </div>
+              </div>
+              <PortMasterTab
+                portMasterBuildSlugs={portMasterBuildSlugs}
+                onToggleBuildPort={handleTogglePortMasterBuild}
+                libraryPortSlugs={libraryPortSlugs}
+                onAddPortToLibrary={handleAddPortMasterToLibrary}
+                installedPorts={installedPorts}
+                onPortInstalled={handlePortMasterInstalled}
+                isNativeDesktopHost={!!isNativeDesktopHost}
+                emulatorCustomPaths={emulatorCustomPaths}
+                libraryPath={effectiveLibraryPath}
+                sourceConfigs={portMasterSourceConfigs}
+                onUpdateSourceConfig={(slug, cfg) => setPortMasterSourceConfigs((prev) => ({ ...prev, [slug]: cfg }))}
+                onCatalogLoaded={setPortMasterCatalog}
+                onAddLog={onAddLog}
+              />
+            </div>
+          )}
+          {previewTab === 'library' && !portMasterOpen && gameDetailOpen && gameView?.detail}
+          {previewTab === 'library' && !portMasterOpen && !(gameDetailOpen && gameView) && groupPageData && (
             <div className="space-y-3.5" data-testid="group-page">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
                 <button
@@ -3765,7 +3864,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               />
             </div>
           )}
-          {previewTab === 'library' && !(gameDetailOpen && gameView) && !groupPageData && (
+          {previewTab === 'library' && !portMasterOpen && !(gameDetailOpen && gameView) && !groupPageData && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-slate-200 dark:border-slate-800">
                 <div>
@@ -4792,6 +4891,31 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               {/* ======================================================== */}
               {toolsMode === 'combine' && (
                 <div className="space-y-4">
+<ToolWindow tool={hubTool(hubGroupsNow, 'converter')} open={openTool === 'converter'} onClose={closeTool} wide>
+                  {/* Конвертер (раньше шаг «Сборок»): выбрать ромы, затем сменить формат и записать в папку. */}
+                  {/* Converter (was a Builds step): pick ROMs, then change the format and write to a folder. */}
+                  {openTool === 'converter' && (
+                    <SmartBuildsAndConverterTab
+                      variant="converter"
+                      scannedRows={gamesSource}
+                      modeShortCode={modeShortCode}
+                      activeRunning={activeRunning}
+                      isNativeDesktopHost={!!isNativeDesktopHost}
+                      selectedGameId={selectedGameId}
+                      onSelectGameId={setSelectedGameId}
+                      onStartSimulatedTask={startSimulatedProgressTask}
+                      onUpdateLiveProgress={updateLiveTaskProgress}
+                      onAddLog={onAddLog}
+                      portMasterCatalog={portMasterCatalog}
+                      portMasterBuildSlugs={portMasterBuildSlugs}
+                      onRemoveBuildPort={(slug) => setPortMasterBuildSlugs((prev) => prev.filter((x) => x !== slug))}
+                      onSetBuildPortSlugs={setPortMasterBuildSlugs}
+                      portMasterSourceConfigs={portMasterSourceConfigs}
+                      savedBuildsProp={savedBuilds}
+                      onSavedBuildsChanged={handleSavedBuildsChanged}
+                    />
+                  )}
+</ToolWindow>
 <ToolWindow tool={hubTool(hubGroupsNow, 'patcher')} open={openTool === 'patcher'} onClose={closeTool}>
                   <PatcherPanel disabled={activeRunning} />
 </ToolWindow>
@@ -5224,6 +5348,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               portMasterSourceConfigs={portMasterSourceConfigs}
               savedBuildsProp={savedBuilds}
               onSavedBuildsChanged={handleSavedBuildsChanged}
+              onSelectBuildCard={setSelectedBuildInfo}
             />
           )}
 
@@ -5253,6 +5378,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               onPortInstalled={handlePortMasterInstalled}
               libraryPath={effectiveLibraryPath}
               initialSubTab={envInitialSubTab}
+              onOpenPortMaster={() => {
+                setPreviewTab('library');
+                setPortMasterOpen(true);
+              }}
             />
           )}
         </main>
@@ -5284,6 +5413,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               bufferFolderName={bufferFolderName}
               bufferItemCount={bufferPreviewItems.length}
               savedBuilds={savedBuilds}
+              selectedBuild={previewTab === 'builds' ? selectedBuildInfo : null}
               buildPortCount={portMasterBuildSlugs.length}
               assignedEmulatorCount={Object.keys(starredEmulatorsByConsole || {}).length}
               customExeCount={Object.values(emulatorCustomPaths || {}).filter(Boolean).length}
