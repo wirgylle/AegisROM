@@ -36,6 +36,26 @@ export function romanToArabicInKey(lower: string): string {
   });
 }
 
+/**
+ * Убирает номер диска из слов названия: «disc 1», «cd 2», «disc1» (если что-то остаётся).
+ * Та же чистка в aegiscore.stripDiscWords: ключи сравнения клиента и Go должны совпадать.
+ * Drops the disc number from title words ("disc 1", "cd 2", "disc1") if anything is left.
+ * Same cleanup as aegiscore.stripDiscWords: client and Go comparison keys must match.
+ */
+export function stripDiscWords(words: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (/^(disc|disk|cd|диск)\d{1,2}$/.test(w)) continue;
+    if (/^(disc|disk|cd|диск)$/.test(w) && i + 1 < words.length && /^\d{1,2}$/.test(words[i + 1])) {
+      i++;
+      continue;
+    }
+    out.push(w);
+  }
+  return out.length > 0 ? out : words;
+}
+
 interface Alias {
   /** Сокращение в нижнем регистре. / Lower-case abbreviation. */
   abbr: string;

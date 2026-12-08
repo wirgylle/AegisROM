@@ -174,14 +174,25 @@ func MatchLibretroRom(libretroSystem, fileStem, cleanTitle, compKey, preferredRe
 	if name := exactFileMatch(libretroSystem, fileStem); name != "" {
 		return TitleMatch{FileName: name, Source: TitleSourceLibretroExact, Score: 1}
 	}
+	disc := discNumber(fileStem)
 	if numeric {
-		m := matchExactOnly(entries, compKey, preferredRegion)
+		m := matchExactOnly(entries, compKey, preferredRegion, disc)
 		if m.FileName == "" {
 			m.Reason, m.ReasonCode = "нет исходного названия для поиска (имя файла — номер)", MissNoTitle
 		}
 		return m
 	}
-	return matchInEntries(entries, cleanTitle, compKey, preferredRegion)
+	m := matchInEntriesDisc(entries, cleanTitle, compKey, preferredRegion, disc)
+	if m.FileName == "" {
+		// «FF7», «FFVII» из скана Go: раскрываем сокращение серии и ищем ещё раз.
+		// "FF7", "FFVII" from the Go scan: expand the series abbreviation and search again.
+		if exp := ExpandTitleAbbreviations(cleanTitle); exp != cleanTitle {
+			if m2 := matchInEntriesDisc(entries, exp, BuildComparisonKey(exp), preferredRegion, disc); m2.FileName != "" {
+				return m2
+			}
+		}
+	}
+	return m
 }
 
 // looksLikeRealNumberTitle: «1942», «2020 Super Baseball» — настоящие названия, а «000123» — нет.
@@ -191,7 +202,7 @@ func looksLikeRealNumberTitle(t string) bool {
 	return len(t) >= 2 && len(t) <= 5 && !strings.HasPrefix(t, "0")
 }
 
-func matchExactOnly(entries []libretroEntry, compKey, preferredRegion string) TitleMatch {
+func matchExactOnly(entries []libretroEntry, compKey, preferredRegion, disc string) TitleMatch {
 	if strings.TrimSpace(compKey) == "" {
 		return TitleMatch{}
 	}
@@ -204,11 +215,38 @@ func matchExactOnly(entries []libretroEntry, compKey, preferredRegion string) Ti
 	if len(cands) == 0 {
 		return TitleMatch{}
 	}
-	return TitleMatch{FileName: pickRegion(cands, preferredRegion), Source: TitleSourceLibretroExact, Score: 1}
+	return TitleMatch{FileName: pickRegionDisc(cands, preferredRegion, disc), Source: TitleSourceLibretroExact, Score: 1}
 }
 
 func pickRegion(cands []string, preferredRegion string) string {
+	return pickRegionDisc(cands, preferredRegion, "")
+}
+
+// pickRegionDisc: основная игра важнее демо и пробников; затем нужный диск; затем регион.
+// pickRegionDisc: the main game beats demos and samplers; then the right disc; then the region.
+func pickRegionDisc(cands []string, preferredRegion, disc string) string {
 	sort.Strings(cands)
+	var main []string
+	for _, c := range cands {
+		if !isSideRelease(c) {
+			main = append(main, c)
+		}
+	}
+	if len(main) > 0 {
+		cands = main
+	}
+	// Диск рома: «(Disc 2)» у второго диска; у первого или без номера — имя без диска или «(Disc 1)».
+	// The ROM's disc: "(Disc 2)" for disc 2; for disc 1 or none, a name without a disc or "(Disc 1)".
+	var byDisc []string
+	for _, c := range cands {
+		d := discNumber(c)
+		if d == disc || (d == "" && (disc == "" || disc == "1")) || (d == "1" && disc == "") {
+			byDisc = append(byDisc, c)
+		}
+	}
+	if len(byDisc) > 0 {
+		cands = byDisc
+	}
 	for _, c := range cands {
 		if preferredRegion != "" && strings.Contains(strings.ToLower(c), strings.ToLower(preferredRegion)) {
 			return c
@@ -223,26 +261,60 @@ func pickRegion(cands []string, preferredRegion string) string {
 }
 
 func matchInEntries(entries []libretroEntry, cleanTitle, compKey, preferredRegion string) TitleMatch {
-	var exactCandidates []string
-	for _, e := range entries {
-		if e.NormKey == compKey {
-			exactCandidates = append(exactCandidates, e.FileName)
+	return matchInEntriesDisc(entries, cleanTitle, compKey, preferredRegion, "")
+}
+
+func matchInEntriesDisc(entries []libretroEntry, cleanTitle, compKey, preferredRegion, disc string) TitleMatch {
+	// Ключ из названия: клиент мог прислать ключ старой версии (с «disc1»), пересчитываем.
+	// The key from the title: an older client may send a key with "disc1", so it is recomputed too.
+	keys := []string{compKey}
+	if k := BuildComparisonKey(cleanTitle); strings.TrimSpace(cleanTitle) != "" && k != compKey {
+		keys = append(keys, k)
+	}
+	for _, key := range keys {
+		if strings.TrimSpace(key) == "" {
+			continue
+		}
+		var exactCandidates []string
+		for _, e := range entries {
+			if e.NormKey == key {
+				exactCandidates = append(exactCandidates, e.FileName)
+			}
+		}
+		if len(exactCandidates) > 0 {
+			return TitleMatch{FileName: pickRegionDisc(exactCandidates, preferredRegion, disc), Source: TitleSourceLibretroExact, Score: 1}
 		}
 	}
-	if len(exactCandidates) > 0 {
-		return TitleMatch{FileName: pickRegion(exactCandidates, preferredRegion), Source: TitleSourceLibretroExact, Score: 1}
-	}
 
-	targetTokens := tokenizeNormalized(cleanTitle)
+	targetTokens := matchTokens(cleanTitle)
 	if len(targetTokens) == 0 {
 		return TitleMatch{Reason: "в названии нет слов для поиска", ReasonCode: MissNoTitle}
 	}
+	targetNums := titleNumbers(targetTokens)
 
 	bestName := ""
 	bestScore := 0.0
+	nearName := ""
+	nearScore := 0.0
 
 	for _, e := range entries {
 		if len(e.Tokens) == 0 {
+			continue
+		}
+		if !sameNumbers(targetNums, e.Nums) {
+			// Другая часть серии: в подсказку годится, в совпадение — нет.
+			// Another game of the series: fine as a hint, never as a match.
+			common := 0
+			for t := range targetTokens {
+				if e.Tokens[t] {
+					common++
+				}
+			}
+			if common > 0 {
+				if sc := float64(common) / float64(len(targetTokens)+len(e.Tokens)-common); sc > nearScore {
+					nearScore, nearName = sc, e.FileName
+				}
+			}
 			continue
 		}
 		common := 0
@@ -259,6 +331,11 @@ func matchInEntries(entries []libretroEntry, cleanTitle, compKey, preferredRegio
 		if strings.Contains(e.FileName, "(USA") {
 			score += 0.05
 		}
+		if isSideRelease(e.FileName) {
+			score -= 0.1
+		} else if d := discNumber(e.FileName); d != "" && d == disc {
+			score += 0.02
+		}
 		if score > bestScore {
 			bestScore = score
 			bestName = e.FileName
@@ -267,6 +344,12 @@ func matchInEntries(entries []libretroEntry, cleanTitle, compKey, preferredRegio
 
 	if bestScore >= libretroFuzzyThreshold {
 		return TitleMatch{FileName: bestName, Source: TitleSourceLibretroFuzzy, Score: bestScore}
+	}
+	if bestName == "" && nearName != "" {
+		return TitleMatch{
+			ReasonCode: MissNotInDB,
+			Reason:     fmt.Sprintf("в индексе Libretro нет этой части серии (ближайшее: «%s»)", nearName),
+		}
 	}
 	if bestName == "" {
 		return TitleMatch{Reason: "в индексе Libretro нет игр с такими словами", ReasonCode: MissNotInDB}
@@ -334,7 +417,7 @@ func GetOrLoadArchiveVideoIndex(archiveID string) []archiveVideoEntry {
 		entries = append(entries, archiveVideoEntry{
 			FileName: f.Name,
 			NormKey:  BuildComparisonKey(clean),
-			Tokens:   tokenizeNormalized(clean),
+			Tokens:   matchTokens(clean),
 		})
 	}
 
@@ -356,15 +439,16 @@ func FindBestArchiveVideoMatch(archiveID, cleanTitle, compKey string) string {
 		}
 	}
 
-	targetTokens := tokenizeNormalized(cleanTitle)
+	targetTokens := matchTokens(cleanTitle)
 	if len(targetTokens) == 0 {
 		return ""
 	}
+	targetNums := titleNumbers(targetTokens)
 
 	bestFile := ""
 	bestScore := 0.0
 	for _, e := range entries {
-		if len(e.Tokens) == 0 {
+		if len(e.Tokens) == 0 || !sameNumbers(targetNums, titleNumbers(e.Tokens)) {
 			continue
 		}
 		common := 0

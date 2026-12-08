@@ -127,7 +127,8 @@ import {
 } from './utils/sourceInventory';
 import { groupByDirHandle } from './utils/dirGroups';
 import { copyFileHandle } from './utils/diskFile';
-import { romanToArabicInKey } from './utils/titleAliases';
+import { romanToArabicInKey, stripDiscWords } from './utils/titleAliases';
+import { describeAppError } from './utils/logLevel';
 import {
   LEADING_NUM_REGEX,
   PURE_NUMBERED_ROM_REGEX,
@@ -1539,9 +1540,11 @@ function buildComparisonKey(cleanTitle: string): string {
   // II–XX → 2–20 (lone I, V, X untouched). Same mapping as aegiscore.BuildComparisonKey.
   s = romanToArabicInKey(s);
 
-  const words = s
-    .split(/[^a-z0-9а-яё]+/i)
-    .filter((w) => w.length > 0 && !NOISE_WORDS.has(w));
+  // «Final Fantasy VII - Disc 1», «… CD1»: номер диска не часть названия (как в aegiscore).
+  // A disc number is not part of the title (as in aegiscore).
+  const words = stripDiscWords(s.split(/[^a-z0-9а-яё]+/i).filter((w) => w.length > 0)).filter(
+    (w) => !NOISE_WORDS.has(w)
+  );
   return words.join('') || cleanTitle.toLowerCase().replace(/\s+/g, '');
 }
 
@@ -2279,8 +2282,47 @@ export function App() {
 
   const addLog = (msg: string) => {
     const ts = new Date().toLocaleTimeString(getActiveLocale(), { hour12: false });
-    setLogs((prev) => [...prev.slice(-250), `[${ts}] ${msg}`]);
+    // 1000 строк: при 250 ошибки из начала длинного скраппера вытеснялись итогами.
+    // 1000 lines: with 250, errors from the start of a long scrape were pushed out by the summary.
+    setLogs((prev) => [...prev.slice(-1000), `[${ts}] ${msg}`]);
   };
+
+  // Необработанные ошибки окна раньше уходили только в консоль браузера, и в журнале их не было.
+  // Unhandled window errors used to go only to the browser console and never reached the journal.
+  const addLogRef = useRef(addLog);
+  addLogRef.current = addLog;
+  useEffect(() => {
+    let last = '';
+    let lastAt = 0;
+    const report = (reason: unknown) => {
+      const msg = describeAppError(reason);
+      if (!msg || /ResizeObserver loop/i.test(msg)) return;
+      const now = Date.now();
+      if (msg === last && now - lastAt < 3000) return;
+      last = msg;
+      lastAt = now;
+      addLogRef.current(tf('journal.err.app', { msg }));
+    };
+    const onError = (e: ErrorEvent) => report(e.error || e.message);
+    const onRejection = (e: PromiseRejectionEvent) => report(e.reason);
+    window.addEventListener('error', onError);
+    window.addEventListener('unhandledrejection', onRejection);
+    return () => {
+      window.removeEventListener('error', onError);
+      window.removeEventListener('unhandledrejection', onRejection);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Задача закончилась: строка «⏳ Дозагрузка [2/117]» больше не висит как «готово», в строке
+  // состояния и в шапке журнала — последняя запись журнала (итог или ошибка).
+  // A task ended: "⏳ Downloading [2/117]" no longer hangs as "done"; the status line and the
+  // journal header show the latest log entry (the summary or an error).
+  const wasRunningRef = useRef(false);
+  useEffect(() => {
+    if (wasRunningRef.current && !isAnyProcessRunning) setCurrentActionText('');
+    wasRunningRef.current = isAnyProcessRunning;
+  }, [isAnyProcessRunning]);
 
   // Bumped whenever a library/scan folder handle becomes usable, so an already opened DB
   // re-resolves its local covers and videos without a rescan.
@@ -9926,15 +9968,26 @@ export function App() {
       const missSet: Record<string, ScrapeMiss> = {};
       const missClear: string[] = [];
 
+      // Счётчик — пройденные ромы, а не скачанные: раньше «[2/117]» стояло до конца, если медиа
+      // нашлось у двух ромов, и выглядело как зависание. / The counter counts processed ROMs, not
+      // downloaded ones: "[2/117]" used to stay to the end when only two ROMs got media.
+      let processedCount = 0;
+      const scrapeTotal = Math.max(1, nextRoms.filter((x) => matchMap.has(x.id)).length);
+      // Ошибки записи по ромам — в журнал (первые 20), а не только числом в итоге.
+      // Per-ROM write errors go to the journal (first 20), not only as a number in the summary.
+      let failedRomLogs = 0;
+      const MAX_FAILED_ROM_LOGS = 20;
+
       for (let i = 0; i < nextRoms.length; i++) {
         if (stopRequestedRef.current) break;
         const r = nextRoms[i];
         const m = matchMap.get(r.id);
         if (!m) continue;
+        processedCount++;
         setCurrentActionText(
           tf('app.scrape.downloading', {
-            i: downloadedMediaCount + 1,
-            total: romsNeedingScrape.length,
+            i: processedCount,
+            total: scrapeTotal,
             title: r.cleanTitle,
           })
         );
@@ -10103,6 +10156,20 @@ export function App() {
               results[slot] = saved[slot] ? 'ok' : 'io-error';
             }
           }
+          const failedSlots = (Object.keys(results) as MediaSlot[]).filter((sl) => results[sl] !== 'ok');
+          if (failedSlots.length > 0) {
+            failedRomLogs++;
+            if (failedRomLogs <= MAX_FAILED_ROM_LOGS) {
+              addLog(
+                tf('scrape.write.failedRom', {
+                  title: r.cleanTitle || r.fileName,
+                  slots: failedSlots
+                    .map((sl) => `${t(`scrape.opts.slot.${sl}`)} (${t(`scrape.write.why.${results[sl]}`)})`)
+                    .join(', '),
+                })
+              );
+            }
+          }
           recordRomWrite(
             writeStats,
             slots,
@@ -10165,7 +10232,10 @@ export function App() {
             : '✔ images/ + marquees/',
         };
 
-        setProgressPct(30 + Math.round(((downloadedMediaCount) / Math.max(1, romsNeedingScrape.length)) * 65));
+        setProgressPct(30 + Math.round((processedCount / scrapeTotal) * 65));
+      }
+      if (failedRomLogs > MAX_FAILED_ROM_LOGS) {
+        addLog(tf('scrape.write.failedMore', { count: failedRomLogs - MAX_FAILED_ROM_LOGS }));
       }
 
       for (const [dir, mf] of versionManifests) {

@@ -1,7 +1,7 @@
 // Тесты сокращений и римских цифр: `npm test`. / Abbreviation and Roman numeral tests.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { expandTitleAbbreviations, romanToArabicInKey } from './titleAliases.ts';
+import { expandTitleAbbreviations, romanToArabicInKey, stripDiscWords } from './titleAliases.ts';
 
 test('FFVIII и другие формы Final Fantasy', () => {
   assert.equal(expandTitleAbbreviations('FFVIII'), 'Final Fantasy VIII');
@@ -44,4 +44,11 @@ test('многодисковые имена: тег диска сохраняе�
   assert.equal(expandTitleAbbreviations('FF8 [Disc 3 of 4]'), 'Final Fantasy VIII [Disc 3 of 4]');
   assert.equal(expandTitleAbbreviations('ffix_cd2'), 'Final Fantasy IX_cd2');
   assert.equal(expandTitleAbbreviations('MGS (Disc 2)'), 'Metal Gear Solid (Disc 2)');
+});
+
+test('stripDiscWords: номер диска не часть названия (как aegiscore)', () => {
+  assert.deepEqual(stripDiscWords(['final', 'fantasy', '7', 'disc', '1']), ['final', 'fantasy', '7']);
+  assert.deepEqual(stripDiscWords(['final', 'fantasy', '7', 'cd1']), ['final', 'fantasy', '7']);
+  assert.deepEqual(stripDiscWords(['disc', '1']), ['disc', '1']);
+  assert.deepEqual(stripDiscWords(['disc', 'jockey']), ['disc', 'jockey']);
 });
