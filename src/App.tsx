@@ -47,6 +47,7 @@ import {
 } from './core/storage';
 import { buildLibraryFile, readLibraryFile, tidyLayoutRoot, writeLibraryFile } from './core/libraryFile';
 import { applyStrayMedia, planStrayMedia, type StrayFolder } from './utils/strayMedia';
+import { appendEntry, joinRel, lastUndoable, markUndone, readJournal, segsUnder, splitRel, writeJournal } from './core/opJournal';
 import { applyNativeStatus, setLibraryFileLabel } from './core/dataLocation';
 import {
   applyRelayout,
@@ -2231,6 +2232,10 @@ export function App() {
   const [downloadStatus, setDownloadStatus] = useState<string>('');
 
   const [undoStack, setUndoStack] = useState<UndoAction[]>([]);
+  // Есть ли что отменить по журналу на диске (переживает перезапуск). / Undo available from the on-disk journal.
+  const [journalUndoOp, setJournalUndoOp] = useState<string | null>(null);
+  // Переносы текущей операции для журнала. / Moves of the current operation for the journal.
+  const opUndoRef = useRef<UndoAction[]>([]);
   // Хаки, которые 1G1R предлагает перенести в hackroms/. / Hacks that 1G1R offers to move into hackroms/.
   const [hackMoveCandidates, setHackMoveCandidates] = useState<HackMoveCandidate[]>([]);
   const [logs, setLogs] = useState<string[]>(() => [
@@ -6737,6 +6742,7 @@ export function App() {
         setLastScanMode('replace');
         setScanRevision((n) => n + 1);
         setUndoStack(newUndoBatch);
+        await commitUndoJournal('sort', newUndoBatch);
         syncScannedRomsIntoDb(cleanedRoms, activeRoot.name, true);
         const orgDoneMsg = tf('app.sort.doneMsg', {
           moved,
@@ -6910,6 +6916,7 @@ export function App() {
       setLastScanMode('replace');
       setScanRevision((n) => n + 1);
       if (newUndoBatch.length > 0) setUndoStack(newUndoBatch);
+      await commitUndoJournal('g1r', newUndoBatch);
       syncScannedRomsIntoDb(remaining, activeRoot.name, true);
 
       const doneMsg = tf(stopRequestedRef.current ? 'app.g1r.stopped' : 'app.g1r.done', {
@@ -7060,6 +7067,7 @@ export function App() {
       setLastScanMode('replace');
       setScanRevision((n) => n + 1);
       if (newUndoBatch.length > 0) setUndoStack(newUndoBatch);
+      await commitUndoJournal('hacks', newUndoBatch);
       if (rootDirHandle) syncScannedRomsIntoDb(updated, rootDirHandle.name, true);
       const msg = tf('app.g1r.hacksMoved', { moved, failed, dir: HACKROMS_DIR });
       setCurrentActionText(msg);
@@ -10583,6 +10591,7 @@ export function App() {
             const newStem = safeNewName.replace(/\.[^/.]+$/, '');
             await writeRomWithCompanionsToDir(r, r.parentHandle, safeNewName, true);
             await renameMediaAndSavesForRom(r.parentHandle, r.parentHandle, oldStem, newStem);
+            opUndoRef.current.push({ fromDirHandle: r.parentHandle, fromName: safeNewName, toDirHandle: r.parentHandle, toName: r.fileName, fileData: new ArrayBuffer(0) });
           }
           renamed++;
         }
@@ -10620,6 +10629,7 @@ export function App() {
           missed: onlineMissed,
         })
       );
+      await commitUndoJournal('rename', opUndoRef.current.splice(0));
       addLog(tf('app.rename.onlineDone', { renamed, total: targets.length }));
     } catch (err) {
       addLog(tf('app.rename.onlineErr', { err: String(err) }));
@@ -10805,6 +10815,7 @@ export function App() {
     }
     const oldStem = stemOf(r.fileName);
     await writeRomWithCompanionsToDir(r, destDir, name, move);
+    if (move) opUndoRef.current.push({ fromDirHandle: destDir, fromName: name, toDirHandle: r.parentHandle, toName: r.fileName, fileData: new ArrayBuffer(0) });
     // Медиа и сохранения едут за ромом только при переносе. / Media and saves follow only on a move.
     if (move) await renameMediaAndSavesForRom(r.parentHandle, destDir, oldStem, stemOf(name));
     let fileObj = r.fileObj;
@@ -10886,6 +10897,7 @@ export function App() {
         setProgressPct(Math.max(10, Math.round((movedCount / targetIds.length) * 95)));
       }
       updated.push(...extra);
+      await commitUndoJournal('transfer', opUndoRef.current.splice(0));
 
       romsRef.current = updated;
       setRoms(updated);
@@ -11019,7 +11031,9 @@ export function App() {
     setIsOrganizing(true);
     try {
       const relFolder = relSegs.join('/');
+      opUndoRef.current = [];
       const next = await transferRomTo(r, dest, relFolder, choice);
+      await commitUndoJournal('transfer', opUndoRef.current.splice(0));
       if (!next) return { ok: false, code: 'cancelled' };
       if (choice.transfer !== 'copy' && !r.isMultiDisc && r.parentHandle) {
         const stem = stemOf(r.fileName);
@@ -11637,6 +11651,7 @@ export function App() {
         }
       }
       updated.push(...extra);
+      await commitUndoJournal('transfer', opUndoRef.current.splice(0));
 
       romsRef.current = updated;
       setRoms(updated);
@@ -11664,39 +11679,117 @@ export function App() {
   };
 
 
-  const handleUndo = async () => {
-    if (undoStack.length === 0 || isOrganizing) return;
-    setIsOrganizing(true);
-    addLog(tf('app.undo.start', { count: undoStack.length }));
-    let restored = 0;
+  /** Корень ромов и папка журнала (рядом с aegisrom_db.json). / The ROM root and the journal folder. */
+  const journalPlaces = async (): Promise<{ root: any; dir: any } | null> => {
+    const lib = rootDirHandle || libraryDirHandle;
+    if (!lib) return null;
+    return { root: await scanRootFor(lib), dir: libraryDbDirFor(lib) };
+  };
 
+  /** Записать переносы операции в журнал «Отменить» (решение №17). / Write the operation's moves to the undo journal. */
+  const commitUndoJournal = async (op: string, batch: UndoAction[]) => {
+    if (batch.length === 0) return;
+    const places = await journalPlaces();
+    if (!places) return;
+    const moves: Array<{ from: string; to: string }> = [];
+    for (const u of batch) {
+      // UndoAction: from* — где файл сейчас, to* — куда его вернуть. / from*: where it is now; to*: where it goes back.
+      const now = await segsUnder(places.root, u.fromDirHandle);
+      const was = await segsUnder(places.root, u.toDirHandle);
+      if (!now || !was) continue;
+      moves.push({ from: joinRel(was, u.toName), to: joinRel(now, u.fromName) });
+    }
+    if (moves.length === 0) return;
     try {
-      for (let i = undoStack.length - 1; i >= 0; i--) {
-        const u = undoStack[i];
-        const movedFast = await tryFastMoveFile(u.fromDirHandle, u.fromName, u.toDirHandle, u.toName);
-        if (!movedFast) {
-          if (u.fileData && u.fileData.byteLength > 0) {
-            const origHandle = await u.toDirHandle.getFileHandle(u.toName, { create: true });
-            const writable = await origHandle.createWritable();
-            await writable.write(u.fileData);
-            await writable.close();
-            try {
-              await u.fromDirHandle.removeEntry(u.fromName);
-            } catch {}
-          } else {
-            const srcFh = await u.fromDirHandle.getFileHandle(u.fromName);
-            const srcFile = await srcFh.getFile();
-            await streamWriteFileToDir(srcFile, u.toDirHandle, u.toName);
-            await u.fromDirHandle.removeEntry(u.fromName);
+      const j = await readJournal(places.dir);
+      await writeJournal(
+        places.dir,
+        appendEntry(j, { id: `${Date.now().toString(36)}`, op, at: new Date().toISOString(), moves })
+      );
+      setJournalUndoOp(op);
+    } catch (err) {
+      addLog(tf('undo.journalErr', { err: String(err) }));
+    }
+  };
+
+  // При открытии библиотеки: есть ли в журнале что отменить. / On library open: anything to undo in the journal.
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const places = await journalPlaces();
+      if (!places) return;
+      const e = lastUndoable(await readJournal(places.dir));
+      if (alive) setJournalUndoOp(e ? e.op : null);
+    })();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rootDirHandle, libraryDirHandle]);
+
+  /**
+   * «Отменить»: последняя операция из журнала на диске. Ром возвращается на старое место и под старым
+   * именем вместе с парными файлами (.cue/.bin), медиа и сохранениями.
+   * Undo the latest journal operation: the ROM goes back with its paired files, media and saves.
+   */
+  const handleUndo = async () => {
+    if (isOrganizing) return;
+    if (refuseIfLayoutBlocked()) return;
+    const places = await journalPlaces();
+    if (!places) return;
+    const journal = await readJournal(places.dir);
+    const entry = lastUndoable(journal);
+    if (!entry) {
+      setJournalUndoOp(null);
+      addLog(t('undo.nothing'));
+      return;
+    }
+    setIsOrganizing(true);
+    addLog(tf('app.undo.start', { count: entry.moves.length }));
+    let restored = 0;
+    let failed = 0;
+    const dirBy = async (segs: string[], create: boolean) => {
+      let d = places.root;
+      for (const seg of segs) d = await d.getDirectoryHandle(seg, create ? { create: true } : undefined);
+      return d;
+    };
+    try {
+      for (let i = entry.moves.length - 1; i >= 0; i--) {
+        const m = entry.moves[i];
+        try {
+          const now = splitRel(m.to);
+          const was = splitRel(m.from);
+          const curDir = await dirBy(now.segs, false);
+          const backDir = await dirBy(was.segs, true);
+          const fileObj: File = await (await curDir.getFileHandle(now.name)).getFile();
+          let companionFiles: File[] = [];
+          let cueText: string | undefined;
+          if (/\.cue$/i.test(now.name)) {
+            cueText = await fileObj.text();
+            for (const mm of cueText.matchAll(/FILE\s+"([^"]+)"/gi)) {
+              try {
+                companionFiles.push(await (await curDir.getFileHandle(mm[1])).getFile());
+              } catch {}
+            }
           }
+          let backName = was.name;
+          if (await fileExistsIn(backDir, backName)) backName = await freeName(backName, (n) => fileExistsIn(backDir, n));
+          const pseudo = { fileObj, fileName: now.name, parentHandle: curDir, companionFiles, cueText } as unknown as ScannedRomFile;
+          await writeRomWithCompanionsToDir(pseudo, backDir, backName, true);
+          await renameMediaAndSavesForRom(curDir, backDir, stemOf(now.name), stemOf(backName));
+          restored++;
+        } catch (err) {
+          failed++;
+          addLog(tf('undo.itemErr', { path: m.to, err: String(err) }));
         }
-        restored++;
       }
+      const next = markUndone(journal, entry.id);
+      await writeJournal(places.dir, next);
       setUndoStack([]);
-      addLog(tf('app.undo.done', { count: restored }));
-      if (rootDirHandle) {
-        await scanDirectoryHandleRecursively(rootDirHandle, 'replace');
-      }
+      const more = lastUndoable(next);
+      setJournalUndoOp(more ? more.op : null);
+      addLog(tf('undo.doneLog', { count: restored, failed }));
+      await scanDirectoryHandleRecursively(rootDirHandle || libraryDirHandle, 'replace');
     } catch (err) {
       addLog(tf('app.undo.err', { err: String(err) }));
     } finally {
@@ -12083,7 +12176,7 @@ export function App() {
         onEditorScrapeMedia={(ids) => void runWithSessionRoms('handleEditorScrapeMedia', ids)}
         onMassSplitRoms={(mode, ids) => void runWithSessionRoms('handleMassSplitRoms', mode, ids)}
         onUndo={handleUndo}
-        canUndo={undoStack.length > 0}
+        canUndo={undoStack.length > 0 || Boolean(journalUndoOp)}
         catalogMode={catalogMode}
         onChangeCatalogMode={(m) => {
           setCatalogMode(m);
