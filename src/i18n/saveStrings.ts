@@ -7,7 +7,7 @@ type Dict = Record<string, string>;
 
 const EN: Dict = {
   'sv.footerDisk':
-    'Saves are files next to the ROM: “{name}.srm” (written every 30 s and when you close this window) and “{name}.state” (Save State / Load State buttons). Previous versions are kept in the .aegis-saves folder. RetroArch picks these files up when it keeps saves in the game folder.',
+    'Saves are files next to the ROM: “{name}.srm” (written every 30 s and when you close this window) and “{name}.state” (Save State / Load State buttons). Previous versions are kept in the history folder (base/saves-history in the single folder). RetroArch picks these files up when it keeps saves in the game folder.',
   'sv.written': 'Saved {name} at {time}.',
   'sv.writeFailed': 'Could not write {name}: {err}',
   'sv.stateSaved': 'State saved: {name}',
@@ -40,7 +40,7 @@ const EN: Dict = {
   'sv.panel.takeHint': 'Copy next to the ROM. The current file goes to history first.',
   'sv.panel.shared': 'shared card',
   'sv.panel.sharedHint': 'A memory card shared by all games of the emulator: it is not copied per game.',
-  'sv.panel.hint': 'Files next to the ROM, named like RetroArch. Every overwrite keeps the previous version in .aegis-saves (10 per type).',
+  'sv.panel.hint': 'Files next to the ROM, named like RetroArch. Every overwrite keeps the previous version in the history folder: base/saves-history in the single folder, .aegis-saves otherwise (10 per type).',
   'sv.panel.exported': 'exported {name}',
   'sv.panel.restored': 'version from {when} restored as {name}',
   'sv.panel.imported': '{name} imported from {from}',
@@ -49,12 +49,12 @@ const EN: Dict = {
   'sv.panel.browserFound': 'The scan found {count} save type(s) next to this ROM. History, restore and import work in the desktop app.',
   'sv.bx.sync': 'Saves travel with the build',
   'sv.bx.syncHint': 'Game saves (.srm, .sav, memory cards) are copied next to the ROMs on the device. On the next export the newer save comes back to the library; both versions stay in the library history. Save states are not copied: RetroArch on a handheld opens them only with the same core version.',
-  'sv.bx.log': 'Saves: {toDevice} to the device, {fromDevice} back to the library, {conflicts} conflict(s) resolved by time (both versions kept in .aegis-saves)',
+  'sv.bx.log': 'Saves: {toDevice} to the device, {fromDevice} back to the library, {conflicts} conflict(s) resolved by time (both versions kept in the save history)',
 };
 
 const RU: Dict = {
   'sv.footerDisk':
-    'Сохранения лежат файлами рядом с ромом: «{name}.srm» (пишется каждые 30 с и при закрытии окна) и «{name}.state» (кнопки «Сохранить состояние» и «Загрузить состояние»). Прошлые версии хранятся в папке .aegis-saves. RetroArch подхватит эти файлы, если хранит сохранения в папке игры.',
+    'Сохранения лежат файлами рядом с ромом: «{name}.srm» (пишется каждые 30 с и при закрытии окна) и «{name}.state» (кнопки «Сохранить состояние» и «Загрузить состояние»). Прошлые версии хранятся в истории (в единой папке — base/saves-history). RetroArch подхватит эти файлы, если хранит сохранения в папке игры.',
   'sv.written': '{name} записан в {time}.',
   'sv.writeFailed': 'Не удалось записать {name}: {err}',
   'sv.stateSaved': 'Состояние сохранено: {name}',
@@ -85,7 +85,7 @@ const RU: Dict = {
   'sv.panel.takeHint': 'Скопировать рядом с ромом. Текущий файл сначала уйдёт в историю.',
   'sv.panel.shared': 'общая карта',
   'sv.panel.sharedHint': 'Карта памяти общая для всех игр эмулятора: по играм не копируется.',
-  'sv.panel.hint': 'Файлы рядом с ромом, имена как у RetroArch. При каждой перезаписи прошлая версия остаётся в .aegis-saves (10 на каждый вид).',
+  'sv.panel.hint': 'Файлы рядом с ромом, имена как у RetroArch. При каждой перезаписи прошлая версия остаётся в истории: в единой папке base/saves-history, иначе .aegis-saves (10 на каждый вид).',
   'sv.panel.exported': 'экспортирован {name}',
   'sv.panel.restored': 'версия от {when} восстановлена как {name}',
   'sv.panel.imported': '{name} импортирован из {from}',
@@ -94,7 +94,7 @@ const RU: Dict = {
   'sv.panel.browserFound': 'Скан нашёл рядом с ромом видов сохранений: {count}. История, восстановление и импорт работают в десктоп-версии.',
   'sv.bx.sync': 'Сохранения едут со сборкой',
   'sv.bx.syncHint': 'Игровые сохранения (.srm, .sav, карты памяти) копируются рядом с ромами на устройство. При следующей выгрузке более новое сохранение возвращается в библиотеку, обе версии остаются в её истории. Снимки состояний не копируются: RetroArch на приставке открывает их только с той же версией ядра.',
-  'sv.bx.log': 'Сохранения: на устройство {toDevice}, обратно в библиотеку {fromDevice}, конфликтов решено по времени {conflicts} (обе версии в .aegis-saves)',
+  'sv.bx.log': 'Сохранения: на устройство {toDevice}, обратно в библиотеку {fromDevice}, конфликтов решено по времени {conflicts} (обе версии в истории сохранений)',
 };
 
 export const SAVE_STRINGS: Record<string, Dict> = { en: EN, ru: RU };

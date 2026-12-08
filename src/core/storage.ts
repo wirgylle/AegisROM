@@ -361,3 +361,98 @@ export async function writeThemeCache(key: string, label: string, bytes: Uint8Ar
     return false;
   }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Служебные данные приложения в единой папке: base/<вид>/<путь от roms/ или media/>.
+// Раньше они лежали скрытыми папками в roms/ и media/ (.aegis-saves, .aegis-media) и уезжали
+// вместе с ромами в сборки и бэкапы. В «Отдельных папках» стандартного места нет — там старые имена.
+// App service data in the single folder: base/<kind>/<path under roms/ or media/>. It used to sit
+// in hidden folders inside roms/ and media/ and travelled with ROMs into builds and backups. In
+// "Separate folders" there is no standard place, so the old names stay there.
+// ---------------------------------------------------------------------------------------------
+
+export type ServiceDirKind = 'saves-history' | 'media-versions';
+
+/**
+ * Папка служебных данных для папки рома (или медиа). inLayout=false — папка не в единой папке,
+ * пусть вызывающий пользуется старым местом. dir=null — в единой папке, но папки ещё нет.
+ * The service data folder for a ROM (or media) folder. inLayout=false: not in the single folder,
+ * the caller uses the old place. dir=null: in the single folder but the folder does not exist yet.
+ */
+export async function serviceDirFor(
+  dir: any,
+  kind: ServiceDirKind,
+  opts: { create?: boolean } = {}
+): Promise<{ inLayout: boolean; dir: any | null }> {
+  const layout = active;
+  if (!layout || !dir || !layout.dirs.base) return { inLayout: false, dir: null };
+  let segs = await resolveUnder(layout.dirs.roms, dir);
+  if (!segs) segs = await resolveUnder(layout.dirs.media, dir);
+  if (!segs) return { inLayout: false, dir: null };
+  let cur = layout.dirs.base;
+  try {
+    for (const seg of [kind, ...segs]) cur = await cur.getDirectoryHandle(seg, opts.create ? { create: true } : undefined);
+  } catch {
+    return { inLayout: true, dir: null };
+  }
+  return { inLayout: true, dir: cur };
+}
+
+/**
+ * Переносит содержимое старой папки в новую (файлы не затираются) и удаляет старую.
+ * Moves an old folder's contents into the new one (no overwrites) and removes the old one.
+ */
+export async function moveDirContents(from: any, to: any): Promise<number> {
+  let moved = 0;
+  for await (const e of from.values()) {
+    const name = String(e.name);
+    if (e.kind === 'directory') {
+      moved += await moveDirContents(e, await to.getDirectoryHandle(name, { create: true }));
+      continue;
+    }
+    let exists = false;
+    try {
+      await to.getFileHandle(name);
+      exists = true;
+    } catch {}
+    if (exists) continue;
+    const file = await e.getFile();
+    const fh = await to.getFileHandle(name, { create: true });
+    const w = await fh.createWritable();
+    await w.write(await file.arrayBuffer());
+    await w.close();
+    moved++;
+  }
+  return moved;
+}
+
+/**
+ * Служебная папка вида kind для dir с переносом старой скрытой папки legacyName (если есть).
+ * Вне единой папки — dir/legacyName, как раньше. null — папки нет и create=false.
+ * The kind service folder for dir, moving the old hidden legacyName folder in (if any).
+ * Outside the single folder dir/legacyName, as before. null: no folder and create=false.
+ */
+export async function serviceDirWithLegacy(
+  dir: any,
+  kind: ServiceDirKind,
+  legacyName: string,
+  create: boolean
+): Promise<any | null> {
+  let legacy: any = null;
+  try {
+    legacy = await dir.getDirectoryHandle(legacyName);
+  } catch {}
+  const svc = await serviceDirFor(dir, kind, { create: create || Boolean(legacy) });
+  if (!svc.inLayout) {
+    if (legacy) return legacy;
+    if (!create) return null;
+    return dir.getDirectoryHandle(legacyName, { create: true });
+  }
+  if (legacy && svc.dir) {
+    try {
+      await moveDirContents(legacy, svc.dir);
+      await dir.removeEntry(legacyName, { recursive: true });
+    } catch {}
+  }
+  return svc.dir;
+}
