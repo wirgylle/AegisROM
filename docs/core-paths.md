@@ -29,7 +29,7 @@
 Где лежит медиа по схеме:
 
 - **Единая папка** (пример `H:\AegisROM`): `H:\AegisROM\media\<путь консоли от roms\>\<вид>\…`, путь консоли по `catalogMode`
-  (`битность → консоль`: `media\4_32_64bit\psx\images\Игра-image.png`). Ром вне `roms\` — медиа не пишется вообще.
+  (`битность → консоль`: `media\4_32_64bit\psx\boxes\Игра.png`; папка = вид, имя = имя рома, как у Skraper — `docs/skraper-media.md`). Ром вне `roms\` — медиа не пишется вообще.
 - **Отдельные папки** (пример `D:\Roms`): `D:\Roms\psx\media\<вид>\…`; вложенные папки ромов (hackroms, папка
   многодисковой игры) — `D:\Roms\psx\media\hackroms\<вид>\…` (`separateMediaHome` в `storage.ts`).
 - Схема базы **не зависит от прошивок** (решение Valentin, 2026-12-08). Раскладки устройств (`images/`, `marquees/`,

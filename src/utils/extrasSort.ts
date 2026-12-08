@@ -275,14 +275,12 @@ function targetFor(item: ExtrasItem, name: string, saveSuffix?: string): ExtrasT
     case 'maps':
     case 'manuals': {
       if (!rom || !item.mediaKind) return null;
-      const path = gameMediaTargetPath(item.mediaKind, rom.stem, extOfName(name));
-      const segs = path.split('/');
-      let file = segs[segs.length - 1];
-      // Skraper: Игра_map001, Игра_map002… — вторая и дальше карты не затирают первую.
+      // Skraper: Игра_map001, Игра_map002… — вторая и дальше карты не затирают первую (maps/<ром>-map2).
       // Skraper: Game_map001, Game_map002… — the second and later maps do not overwrite the first.
       const n = item.mediaKind === 'map' ? mapIndexOf(name) : 0;
-      if (n > 1) file = file.replace(/-map(\.[^.]+)$/i, `-map${n}$1`);
-      return { base: 'media', segs: segs.slice(0, -1), name: file };
+      const path = gameMediaTargetPath(item.mediaKind, rom.stem, extOfName(name), n);
+      const segs = path.split('/');
+      return { base: 'media', segs: segs.slice(0, -1), name: segs[segs.length - 1] };
     }
     case 'saves':
       if (!rom || !saveSuffix) return null;

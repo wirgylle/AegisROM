@@ -5,7 +5,7 @@
 // Only folder (handle) work and pure functions live here; App updates the session state.
 
 import { rewriteCue } from './romCheckActions.ts';
-import type { GameMediaKind } from './gameMediaKinds.ts';
+import { gameMediaTargetPath, type GameMediaKind } from './gameMediaKinds.ts';
 import type { UnifiedGameRow } from '../components/FigmaConceptStudio';
 
 /**
@@ -258,22 +258,6 @@ export interface RomMediaFile {
   url: string;
 }
 
-const SUFFIX_FOR: Partial<Record<GameMediaKind, string>> = {
-  boxart: 'image',
-  box3d: 'box3d',
-  boxback: 'boxback',
-  image: 'mix',
-  snap: 'thumb',
-  title: 'title',
-  screenmarquee: 'screenmarquee',
-  steamgrid: 'steamgrid',
-  fanart: 'fanart',
-  support: 'cartridge',
-  supporttexture: 'supporttexture',
-  map: 'map',
-  bezel: 'bezel',
-  tips: 'tips',
-};
 
 /** Виды, которые можно добавить вручную. / Kinds that can be added by hand. */
 export const ADDABLE_MEDIA_KINDS: GameMediaKind[] = [
@@ -301,11 +285,12 @@ export function mediaTargetFor(
   pickedName: string
 ): { dir: string; name: string; field?: 'image' | 'thumbnail' | 'marquee' | 'video' } {
   const ext = extOf(pickedName) || (kind === 'video' ? '.mp4' : kind === 'manual' ? '.pdf' : '.png');
-  if (kind === 'video') return { dir: 'videos', name: `${stem}-video${ext}`, field: 'video' };
-  if (kind === 'manual') return { dir: 'manuals', name: `${stem}-manual${ext}` };
-  if (kind === 'marquee') return { dir: 'marquees', name: `${stem}-marquee${ext}`, field: 'marquee' };
-  const field = kind === 'boxart' ? 'image' : kind === 'snap' ? 'thumbnail' : undefined;
-  return { dir: 'images', name: `${stem}-${SUFFIX_FOR[kind] || kind}${ext}`, field };
+  // Папка = вид, имя = имя рома (как у Skraper). / Folder = kind, name = ROM name (like Skraper).
+  const rel = gameMediaTargetPath(kind, stem, ext);
+  const i = rel.lastIndexOf('/');
+  const field =
+    kind === 'boxart' ? 'image' : kind === 'snap' ? 'thumbnail' : kind === 'marquee' ? 'marquee' : kind === 'video' ? 'video' : undefined;
+  return { dir: rel.slice(0, i), name: rel.slice(i + 1), field };
 }
 
 export async function writeMediaFile(base: any, target: { dir: string; name: string }, file: File): Promise<void> {

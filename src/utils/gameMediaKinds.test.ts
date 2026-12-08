@@ -38,7 +38,8 @@ test('project layout: the suffix decides', () => {
   assert.deepEqual(c('Contra (USA)-screenmarquee.png', 'marquees'), { kind: 'screenmarquee', stem: 'Contra (USA)' });
   assert.deepEqual(c('Contra (USA)-map.pdf', 'manuals'), { kind: 'map', stem: 'Contra (USA)' });
   assert.deepEqual(c('Contra (USA).pdf', 'manuals'), { kind: 'manual', stem: 'Contra (USA)' });
-  assert.deepEqual(c('Contra (USA).png', 'images'), { kind: 'boxart', stem: 'Contra (USA)' });
+  // images/ без суффикса — микс Skraper. / Plain images/ is the Skraper mix.
+  assert.deepEqual(c('Contra (USA).png', 'images'), { kind: 'image', stem: 'Contra (USA)' });
   // Без суффикса в папке рома — не медиа. / No suffix in a ROM folder: not media.
   assert.equal(c('Contra (USA).png', 'nes'), null);
 });

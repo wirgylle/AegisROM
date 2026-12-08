@@ -32,7 +32,9 @@ import {
   extOfName,
   gameMediaNameKey,
   gameMediaTargetPath,
+  KIND_DIR,
   mapIndexOf,
+  stripScraperHash,
   type GameMediaKind,
 } from './gameMediaKinds.ts';
 import { MEDIA_CONTAINER_DIRS } from './skraperMedia.ts';
@@ -122,13 +124,24 @@ const stemOf = (name: string) => name.replace(/\.[^/.]+$/, '');
 
 /** Имя файла на своём месте для вида и рома (с номером карты). / The file name at its place. */
 export function homeNameFor(kind: GameMediaKind, romStem: string, fileName: string): { sub: string; name: string } {
-  const ext = extOfName(fileName);
-  const rel = gameMediaTargetPath(kind, romStem, ext);
-  const i = rel.lastIndexOf('/');
-  let name = rel.slice(i + 1);
   const n = kind === 'map' ? mapIndexOf(fileName) : 0;
-  if (n > 1) name = name.replace(/-map(\.[^.]+)$/i, `-map${n}$1`);
-  return { sub: rel.slice(0, i), name };
+  const rel = gameMediaTargetPath(kind, romStem, extOfName(fileName), n);
+  const i = rel.lastIndexOf('/');
+  return { sub: rel.slice(0, i), name: rel.slice(i + 1) };
+}
+
+/**
+ * Файл на своём месте: в папке своего вида прямо в папке медиа рома (boxes/, wheels/, marquees/…),
+ * имя без хеша Skraper равно имени рома. Так «как у Skraper» папки (wheels и marquees) обе свои.
+ * At its place: in a folder of its kind right in the ROM media folder, the name (Skraper hash dropped)
+ * equals the ROM name. Both Skraper folders of a kind (wheels and marquees) count.
+ */
+function nameIsHome(kind: GameMediaKind, romStem: string, fileName: string, dirName: string): boolean {
+  const low = dirName.toLowerCase();
+  if (GAME_MEDIA_DIR_KIND[low] !== kind && KIND_DIR[kind] !== low) return false;
+  let stem = stripScraperHash(stemOf(fileName).trim());
+  if (kind === 'map') stem = stem.replace(/[-_]maps?\d*$/i, '');
+  return stem.toLowerCase() === romStem.toLowerCase();
 }
 
 async function sameDir(a: any, b: any): Promise<boolean> {
@@ -270,9 +283,8 @@ export async function planMediaDedup(opts: DedupOptions): Promise<DedupPlan> {
     delete (f as any)._cands;
     for (const g of cands) {
       for (const stem of g.stems) {
-        const want = homeNameFor(f.kind!, stem, f.name);
-        if (want.name.toLowerCase() !== f.name.toLowerCase()) continue;
-        const sub = await homeSub(g, want.sub);
+        if (!nameIsHome(f.kind!, stem, f.name, String(f.dir.name || ''))) continue;
+        const sub = await homeSub(g, String(f.dir.name || ''));
         if (sub && (await sameDir(sub, f.dir))) {
           f.home = true;
           f.gameId = g.id;

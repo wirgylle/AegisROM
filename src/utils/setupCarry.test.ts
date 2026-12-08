@@ -94,11 +94,11 @@ class MemDir {
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
 const norm = (n: string) => n.replace(/\.[^.]+$/, '').replace(/\(.*?\)/g, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
 
-test('mediaTargetFor names files like the scraper', () => {
-  assert.deepEqual(mediaTargetFor('image', 'Mario', 'x.jpg'), { folder: 'images', name: 'Mario-image.jpg' });
-  assert.deepEqual(mediaTargetFor('thumb', 'Mario', 'x.png'), { folder: 'images', name: 'Mario-thumb.png' });
-  assert.deepEqual(mediaTargetFor('marquee', 'Mario', 'x.png'), { folder: 'marquees', name: 'Mario-marquee.png' });
-  assert.deepEqual(mediaTargetFor('video', 'Mario', 'x.mp4'), { folder: 'videos', name: 'Mario-video.mp4' });
+test('mediaTargetFor: folder = kind, name = ROM name (like Skraper)', () => {
+  assert.deepEqual(mediaTargetFor('image', 'Mario', 'x.jpg'), { folder: 'boxes', name: 'Mario.jpg' });
+  assert.deepEqual(mediaTargetFor('thumb', 'Mario', 'x.png'), { folder: 'screenshot', name: 'Mario.png' });
+  assert.deepEqual(mediaTargetFor('marquee', 'Mario', 'x.png'), { folder: 'wheels', name: 'Mario.png' });
+  assert.deepEqual(mediaTargetFor('video', 'Mario', 'x.mp4'), { folder: 'videos', name: 'Mario.mp4' });
 });
 
 test('carryRomMedia copies images/ and Skraper media/ under the new name, re-run skips', async () => {
@@ -113,19 +113,19 @@ test('carryRomMedia copies images/ and Skraper media/ under the new name, re-run
 
   const first = await carryRomMedia(idx, 'Super Mario World (USA)', 'Super Mario World', norm, dest, 'Super Mario World [USA]');
   assert.equal(first.copied, 4);
-  assert.ok(dest.file('images/Super Mario World [USA]-image.png'));
-  assert.ok(dest.file('images/Super Mario World [USA]-thumb.png'));
-  assert.ok(dest.file('marquees/Super Mario World [USA]-marquee.png'));
-  assert.ok(dest.file('videos/Super Mario World [USA]-video.mp4'));
+  assert.ok(dest.file('boxes/Super Mario World [USA].png'));
+  assert.ok(dest.file('screenshot/Super Mario World [USA].png'));
+  assert.ok(dest.file('wheels/Super Mario World [USA].png'));
+  assert.ok(dest.file('videos/Super Mario World [USA].mp4'));
 
   const again = await carryRomMedia(idx, 'Super Mario World (USA)', 'Super Mario World', norm, dest, 'Super Mario World [USA]');
   assert.deepEqual(again, { copied: 0, skipped: 4 });
 
   // Другая картинка с тем же именем: не трогаем, пока не выбрано «Заменить». / Different image: only on "replace".
-  dest.file('images/Super Mario World [USA]-image.png')!.data = new Uint8Array([1]);
+  dest.file('boxes/Super Mario World [USA].png')!.data = new Uint8Array([1]);
   assert.equal((await carryRomMedia(idx, 'Super Mario World (USA)', 'Super Mario World', norm, dest, 'Super Mario World [USA]')).copied, 0);
   assert.equal((await carryRomMedia(idx, 'Super Mario World (USA)', 'Super Mario World', norm, dest, 'Super Mario World [USA]', 'replace')).copied, 1);
-  assert.equal(dest.file('images/Super Mario World [USA]-image.png')!.data.length, PNG.length);
+  assert.equal(dest.file('boxes/Super Mario World [USA].png')!.data.length, PNG.length);
 });
 
 test('carryRomMedia without media does nothing', async () => {
@@ -301,11 +301,12 @@ test('carryExtraMedia copies maps, manuals, fan art under the new name, only the
   const dest = new MemDir('snes');
   const r1 = await carryExtraMedia(idx, 'Chrono Trigger (USA)', 'Chrono Trigger', dest, 'Chrono Trigger [USA]');
   assert.equal(r1.copied, 3);
-  assert.ok(dest.file('images/Chrono Trigger [USA]-map.png'));
-  assert.ok(dest.file('images/Chrono Trigger [USA]-fanart.jpg'));
+  // Папка = вид, имя = имя рома. / Folder = kind, name = ROM name.
+  assert.ok(dest.file('maps/Chrono Trigger [USA].png'));
+  assert.ok(dest.file('fanart/Chrono Trigger [USA].jpg'));
   assert.ok(dest.file('manuals/Chrono Trigger [USA].pdf'));
-  assert.equal(dest.file('images/Chrono Trigger [USA]-steamgrid.png'), undefined);
-  assert.equal(dest.file('images/Chrono Trigger [USA]-box3d.png'), undefined);
+  assert.equal(dest.file('steamgrid/Chrono Trigger [USA].png'), undefined);
+  assert.equal(dest.file('box3d/Chrono Trigger [USA].png'), undefined);
   // Повторный запуск ничего не копирует. / A re-run copies nothing.
   assert.deepEqual(await carryExtraMedia(idx, 'Chrono Trigger (USA)', 'Chrono Trigger', dest, 'Chrono Trigger [USA]'), {
     copied: 0,

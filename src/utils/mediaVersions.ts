@@ -3,7 +3,7 @@
 // Раньше скраппер писал одну картинку на слот и больше её не трогал: если первой нашлась
 // неподходящая (например, боксарт PSX-игры в оформлении Genesis), она оставалась навсегда.
 // Теперь каждая найденная картинка сохраняется как версия, получает оценку соответствия,
-// а основной файл (images/<имя>-image.png и т.д.) — это копия выбранной версии.
+// а основной файл (boxes/<имя>.png, screenshot/, wheels/; старые images/<имя>-image.png) — это копия выбранной версии.
 //
 // Хранение, рядом с ромами консоли:
 //   <папка консоли>/.aegis-media/versions.json            — манифест
@@ -405,11 +405,25 @@ export function safeStemDir(stem: string): string {
 // Работа с папкой (FileSystemDirectoryHandle или NativeDirectoryHandle)
 // Folder operations (FileSystemDirectoryHandle or NativeDirectoryHandle)
 
-/** Где лежит основной файл слота и какие имена проверять. / Where the slot's main file lives. */
-export const PRIMARY_LOCATIONS: Record<VersionSlot, { folder: string; suffixes: string[] }> = {
-  image: { folder: 'images', suffixes: ['-image.png', '-image.jpg', '.png', '.jpg'] },
-  thumb: { folder: 'images', suffixes: ['-thumb.png', '-thumb.jpg'] },
-  marquee: { folder: 'marquees', suffixes: ['-marquee.png', '-marquee.jpg', '.png'] },
+/**
+ * Где лежит основной файл слота. Первое место — раскладка базы по папкам видов (boxes/<ром>.png,
+ * screenshot/, wheels/), туда пишется новый файл; дальше старые места (images/<ром>-image…),
+ * найденный там файл переписывается на месте.
+ * Where the slot's main file lives. First the library kind folders (new files go there), then old places.
+ */
+export const PRIMARY_LOCATIONS: Record<VersionSlot, Array<{ folder: string; suffixes: string[] }>> = {
+  image: [
+    { folder: 'boxes', suffixes: ['.png', '.jpg'] },
+    { folder: 'images', suffixes: ['-image.png', '-image.jpg'] },
+  ],
+  thumb: [
+    { folder: 'screenshot', suffixes: ['.png', '.jpg'] },
+    { folder: 'images', suffixes: ['-thumb.png', '-thumb.jpg'] },
+  ],
+  marquee: [
+    { folder: 'wheels', suffixes: ['.png', '.jpg'] },
+    { folder: 'marquees', suffixes: ['.png', '-marquee.png', '-marquee.jpg'] },
+  ],
 };
 
 async function readText(dir: any, name: string): Promise<string | null> {
@@ -454,20 +468,21 @@ export async function saveManifest(consoleDir: any, m: MediaVersionsManifest): P
 
 /** Основной файл слота: {dir, name} или null. / The slot's main file, or null. */
 export async function findPrimaryFile(consoleDir: any, stem: string, slot: VersionSlot): Promise<{ dir: any; name: string } | null> {
-  const loc = PRIMARY_LOCATIONS[slot];
-  let dir: any;
-  try {
-    dir = await consoleDir.getDirectoryHandle(loc.folder);
-  } catch {
-    return null;
-  }
-  for (const sfx of loc.suffixes) {
+  for (const loc of PRIMARY_LOCATIONS[slot]) {
+    let dir: any;
     try {
-      const name = `${stem}${sfx}`;
-      const fh = await dir.getFileHandle(name);
-      const f = await fh.getFile();
-      if (f.size > 0) return { dir, name };
-    } catch {}
+      dir = await consoleDir.getDirectoryHandle(loc.folder);
+    } catch {
+      continue;
+    }
+    for (const sfx of loc.suffixes) {
+      try {
+        const name = `${stem}${sfx}`;
+        const fh = await dir.getFileHandle(name);
+        const f = await fh.getFile();
+        if (f.size > 0) return { dir, name };
+      } catch {}
+    }
   }
   return null;
 }
@@ -514,7 +529,7 @@ async function writePrimary(consoleDir: any, stem: string, slot: VersionSlot, bu
     await writeBytes(existing.dir, existing.name, buf);
     return;
   }
-  const loc = PRIMARY_LOCATIONS[slot];
+  const loc = PRIMARY_LOCATIONS[slot][0];
   const dir = await consoleDir.getDirectoryHandle(loc.folder, { create: true });
   await writeBytes(dir, `${stem}${loc.suffixes[0]}`, buf);
 }

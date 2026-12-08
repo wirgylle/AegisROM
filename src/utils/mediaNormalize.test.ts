@@ -89,7 +89,7 @@ test('normSlotOf maps Skraper folders and suffixes', () => {
   // Папки Skraper у Valentin. / Valentin's Skraper folders.
   assert.equal(normSlotOf('Game.png', 'boxes')?.slot, 'boxart');
   assert.equal(normSlotOf('Game.png', 'wheels')?.slot, 'marquee');
-  assert.equal(normSlotOf('Game.png', 'screenmarquee')?.slot, 'marquee');
+  assert.equal(normSlotOf('Game.png', 'screenmarquee')?.slot, 'screenmarquee');
   assert.equal(normSlotOf('Game.png', 'screenmarquee')?.own, 'screenmarquee');
   assert.equal(normSlotOf('Game.png', 'fanart')?.slot, 'fanart');
   assert.equal(normSlotOf('Game.png', 'maps')?.slot, 'map');
@@ -110,64 +110,68 @@ test('matchRomStem: exact, then unique normalized', () => {
   assert.equal(matchRomStem('1942', ['1942 (Japan)']), null);
 });
 
-test('plan + apply: move, rename, duplicates, conflicts, gamelist', async () => {
+test('Skraper kind folders stay; merged files go back to kind folders under the ROM name', async () => {
+  // Папка медиа консоли — сама цель («Отдельные папки»: <консоль>/media). / The console media folder is the target.
   const t = mkTree({
-    'Game (USA).chd': 'ROM',
-    'Other (Europe).sfc': 'ROM',
-    'media/box2dfront/Game (USA).png': 'BOX',
-    'media/images/Game (USA).png': 'BOX', // та же картинка / identical
-    'media/screenshot/Game (USA).png': 'SNAP',
-    'media/videos/Game (USA).mp4': 'VID',
-    'media/manuals/Game (USA).pdf': 'PDF',
-    'media/wheel/Other.png': 'LOGO', // переименуется / renamed
-    'media/fanart/Game (USA).png': 'FAN',
-    'media/box2dfront/Unknown Game.png': 'X',
-    'images/Other (Europe)-image.png': 'OLD',
-    'media/box2dfront/Other (Europe).png': 'NEW', // конфликт / conflict
-    'gamelist.xml': '<gameList><game><path>./Game (USA).chd</path><image>./media/box2dfront/Game (USA).png</image><manual>./media/manuals/Game (USA).pdf</manual></game></gameList>',
+    'boxes/Game (USA).png': 'BOX',
+    'images/Game (USA).png': 'MIX',
+    'manuals/Game (USA).pdf': 'PDF',
+    'fanart/Game (USA).png': 'FAN',
+    'wheel/Other (Europe).png': 'W0',
+    // Слитые раньше (до PR #149). / Merged earlier (before PR #149).
+    'images/Game (USA)-image.png': 'BOX',
+    'images/Game (USA)-thumb.png': 'SNAP',
+    'images/Game (USA)-map.png': 'MAP1',
+    'images/Game (USA)-map2.png': 'MAP2',
+    'images/Game (USA)-fanart.png': 'FAN2',
+    'marquees/Game (USA)-marquee.png': 'LOGO',
+    'marquees/Game (USA)-screenmarquee.png': 'SM',
+    'videos/Game (USA)-video.mp4': 'VID',
   });
-  const dir = handle('psx', t);
-  const plan = await planConsoleMedia(dir, 'psx');
-  const by = (type: string) => plan.actions.filter((a) => a.type === type).map((a) => a.from).sort();
-  assert.deepEqual(by('move'), [
-    'media/box2dfront/Game (USA).png',
-    'media/fanart/Game (USA).png',
-    'media/manuals/Game (USA).pdf',
-    'media/screenshot/Game (USA).png',
-    'media/videos/Game (USA).mp4',
-    'media/wheel/Other.png',
+  const dir = handle('media', t);
+  const plan = await planConsoleMedia(dir, 'psx/media', { direct: true });
+  const of = (type: string) =>
+    plan.actions.filter((a) => a.type === type).map((a: any) => `${a.from} -> ${a.to}`).sort();
+  assert.deepEqual(of('move'), [
+    'images/Game (USA)-map.png -> maps/Game (USA).png',
+    'images/Game (USA)-map2.png -> maps/Game (USA)-map2.png',
+    'images/Game (USA)-thumb.png -> screenshot/Game (USA).png',
+    'marquees/Game (USA)-marquee.png -> wheel/Game (USA).png', // папка вида, что уже есть / the existing kind folder
+    'marquees/Game (USA)-screenmarquee.png -> screenmarquee/Game (USA).png',
+    'videos/Game (USA)-video.mp4 -> videos/Game (USA).mp4',
   ]);
-  assert.deepEqual(by('duplicate'), ['media/images/Game (USA).png']);
-  assert.deepEqual(by('conflict'), ['media/box2dfront/Other (Europe).png']);
-  const wheel = plan.actions.find((a) => a.from === 'media/wheel/Other.png') as any;
-  assert.equal(wheel.to, 'marquees/Other (Europe)-marquee.png');
-  assert.equal(wheel.renamed, true);
+  assert.deepEqual(of('duplicate'), ['images/Game (USA)-image.png -> boxes/Game (USA).png']);
+  assert.deepEqual(of('conflict'), ['images/Game (USA)-fanart.png -> fanart/Game (USA).png']);
 
-  // Без удаления дублей: дубль остаётся. / Without duplicate deletion the duplicate stays.
   const r = await applyConsolePlan(plan, { deleteDuplicates: false });
   assert.deepEqual(r, { moved: 6, deleted: 0, failed: 0 });
-  assert.deepEqual(ls(t, 'images'), [
-    'Game (USA)-fanart.png',
-    'Game (USA)-image.png',
-    'Game (USA)-thumb.png',
-    'Other (Europe)-image.png',
-  ]);
-  assert.equal(t.dirs.get('images')!.files.get('Other (Europe)-image.png'), 'OLD');
-  assert.deepEqual(ls(t, 'videos'), ['Game (USA)-video.mp4']);
-  assert.deepEqual(ls(t, 'manuals'), ['Game (USA).pdf']);
-  assert.deepEqual(ls(t, 'media/images'), ['Game (USA).png']);
-  assert.ok(!t.dirs.get('media')!.dirs.has('fanart'), 'fan art moved too');
-  assert.ok(!t.dirs.get('media')!.dirs.has('videos'), 'emptied folder removed');
-  const gl = t.files.get('gamelist.xml')!;
-  assert.match(gl, /<image>\.\/images\/Game \(USA\)-image\.png<\/image>/);
-  assert.match(gl, /<manual>\.\/manuals\/Game \(USA\)\.pdf<\/manual>/);
+  assert.deepEqual(ls(t, 'maps'), ['Game (USA)-map2.png', 'Game (USA).png']);
+  assert.equal(t.dirs.get('maps')!.files.get('Game (USA)-map2.png'), 'MAP2');
+  assert.deepEqual(ls(t, 'screenshot'), ['Game (USA).png']);
+  assert.deepEqual(ls(t, 'wheel'), ['Game (USA).png', 'Other (Europe).png']);
+  assert.deepEqual(ls(t, 'videos'), ['Game (USA).mp4']);
+  // Ничего не удалено: дубль и другой fanart остались. / Nothing deleted: the duplicate and the other fan art stay.
+  assert.deepEqual(ls(t, 'images'), ['Game (USA)-fanart.png', 'Game (USA)-image.png', 'Game (USA).png']);
+  assert.equal(t.dirs.get('fanart')!.files.get('Game (USA).png'), 'FAN');
+  assert.ok(!t.dirs.has('marquees'), 'emptied folder removed');
 
-  // Второй проход с удалением дублей. / A second pass with duplicate deletion.
-  const plan2 = await planConsoleMedia(dir, 'psx');
-  assert.deepEqual(plan2.actions.filter((a) => a.type === 'duplicate').map((a) => a.from), ['media/images/Game (USA).png']);
+  // Повтор: только дубль и конфликт; с галочкой дубль уходит. / Re-run: only the duplicate and the conflict.
+  const plan2 = await planConsoleMedia(dir, 'psx/media', { direct: true });
+  assert.deepEqual(plan2.actions.filter((a) => a.type === 'move'), []);
   const r2 = await applyConsolePlan(plan2, { deleteDuplicates: true });
   assert.equal(r2.deleted, 1);
-  assert.ok(!t.dirs.get('media')!.dirs.has('images'));
+  assert.deepEqual(ls(t, 'images'), ['Game (USA)-fanart.png', 'Game (USA).png']);
+});
+
+test('apply never overwrites a target that appeared after planning', async () => {
+  const t = mkTree({ 'images/A-thumb.png': 'S1' });
+  const dir = handle('media', t);
+  const plan = await planConsoleMedia(dir, 'nes/media', { direct: true });
+  t.dirs.set('screenshot', { dirs: new Map(), files: new Map([['A.png', 'OTHER']]) });
+  const r = await applyConsolePlan(plan, { deleteDuplicates: true });
+  assert.deepEqual(r, { moved: 0, deleted: 0, failed: 1 });
+  assert.equal(t.dirs.get('screenshot')!.files.get('A.png'), 'OTHER');
+  assert.deepEqual(ls(t, 'images'), ['A-thumb.png']);
 });
 
 test('findConsoleDirsWithMedia finds consoles under roms/', async () => {
@@ -184,11 +188,11 @@ test('rewriteGamelistPaths handles escaped ampersands', () => {
   );
 });
 
-test('all Skraper folders: extras move under their own names, stand-ins keep their kind', async () => {
+test('all Skraper folders inside the console media/ stay as they are', async () => {
   const t = mkTree({
     'Battletoads (USA).nes': 'ROM',
     'media/boxes/Battletoads (USA).png': 'BOX',
-    'media/images/Battletoads (USA).png': 'MIX', // другой файл: едет как -mix / different file: goes as -mix
+    'media/images/Battletoads (USA).png': 'MIX',
     'media/screenshot/Battletoads (USA).png': 'SNAP',
     'media/wheels/Battletoads (USA).png': 'WHEEL',
     'media/screenmarquee/Battletoads (USA).png': 'SM',
@@ -201,46 +205,19 @@ test('all Skraper folders: extras move under their own names, stand-ins keep the
     'media/videos/Battletoads (USA).mp4': 'VID',
     'media/manuals/Battletoads (USA).pdf': 'MAN',
   });
-  const dir = handle('nes', t);
   let seen = 0;
-  const plan = await planConsoleMedia(dir, 'nes', { onFile: () => seen++ });
+  const plan = await planConsoleMedia(handle('nes', t), 'nes', { onFile: () => seen++ });
   assert.equal(seen, 13);
-  const moves = Object.fromEntries(plan.actions.filter((a) => a.type === 'move').map((a: any) => [a.from.split('/')[1], a.to]));
-  assert.deepEqual(moves, {
-    boxes: 'images/Battletoads (USA)-image.png',
-    images: 'images/Battletoads (USA)-mix.png',
-    screenshot: 'images/Battletoads (USA)-thumb.png',
-    wheels: 'marquees/Battletoads (USA)-marquee.png',
-    screenmarquee: 'marquees/Battletoads (USA)-screenmarquee.png',
-    steamgrid: 'images/Battletoads (USA)-steamgrid.png',
-    support: 'images/Battletoads (USA)-cartridge.png',
-    supporttexture: 'images/Battletoads (USA)-supporttexture.png',
-    maps: 'images/Battletoads (USA)-map.png',
-    tipsandtricks: 'manuals/Battletoads (USA)-tips.pdf',
-    fanart: 'images/Battletoads (USA)-fanart.jpg',
-    videos: 'videos/Battletoads (USA)-video.mp4',
-    manuals: 'manuals/Battletoads (USA).pdf',
-  });
-  const r = await applyConsolePlan(plan, { deleteDuplicates: false });
-  assert.equal(r.moved, 13);
-  assert.ok(!t.dirs.has('media'), 'media/ emptied and removed');
-});
-
-test('screen marquee becomes the logo when there is no wheel', async () => {
-  const t = mkTree({ 'A.nes': 'R', 'media/screenmarquee/A.png': 'SM' });
-  const plan = await planConsoleMedia(handle('nes', t), 'nes');
-  assert.deepEqual(
-    plan.actions.map((a: any) => a.to),
-    ['marquees/A-marquee.png']
-  );
+  assert.deepEqual(plan.actions, []);
 });
 
 test('plan and apply stop on abort', async () => {
-  const t = mkTree({ 'A.nes': 'R', 'media/boxes/A.png': 'B', 'media/fanart/A.png': 'F' });
+  const t = mkTree({ 'images/A-image.png': 'B', 'images/A-fanart.png': 'F' });
   const ac = new AbortController();
   ac.abort();
-  await assert.rejects(planConsoleMedia(handle('nes', t), 'nes', { signal: ac.signal }), /aborted/);
-  const plan = await planConsoleMedia(handle('nes', t), 'nes');
+  await assert.rejects(planConsoleMedia(handle('media', t), 'nes/media', { signal: ac.signal, direct: true }), /aborted/);
+  const plan = await planConsoleMedia(handle('media', t), 'nes/media', { direct: true });
+  assert.equal(plan.actions.length, 2);
   const r = await applyConsolePlan(plan, { deleteDuplicates: false, signal: ac.signal });
   assert.equal(r.moved, 0);
   assert.equal(r.aborted, true);
@@ -276,9 +253,10 @@ test('ES-DE: downloaded_media/<console>/covers goes next to the ROMs', async () 
   assert.equal(found[0].direct, true);
   const plan = await planConsoleMedia(found[0].dir, found[0].path, { romDir: found[0].romDir, targetDir: found[0].targetDir, direct: true });
   const moves = plan.actions.filter((a) => a.type === 'move').map((a: any) => a.to).sort();
-  assert.deepEqual(moves, ['images/Super Metroid (USA)-thumb.png', 'images/Super Metroid (USA)-image.png'].sort());
+  // Папки и имена ES-DE не меняются. / ES-DE folders and names stay.
+  assert.deepEqual(moves, ['covers/Super Metroid (USA).png', 'screenshots/Super Metroid (USA).png']);
   await applyConsolePlan(plan, { deleteDuplicates: false });
-  assert.deepEqual(ls(t, 'ROMs/snes/images'), ['Super Metroid (USA)-image.png', 'Super Metroid (USA)-thumb.png']);
+  assert.deepEqual(ls(t, 'ROMs/snes/covers'), ['Super Metroid (USA).png']);
   assert.equal(t.dirs.get('downloaded_media')!.dirs.get('snes')!.dirs.size, 0);
 });
 
@@ -296,16 +274,17 @@ test('single folder: Skraper media in roms/<console>/media goes to the media/ mi
     return m;
   };
   const found = await findConsoleDirsWithMedia(root, 4, targetFor);
-  // Уже разложенное media/8bit/nes/images не трогается. / The laid-out media/8bit/nes/images is left alone.
-  assert.deepEqual(found.map((f) => f.path), ['roms/8bit/nes']);
+  // Зеркало тоже смотрится: слитые раньше файлы вернутся в папки видов. / The mirror is read too: merged files go back.
+  assert.deepEqual(found.map((f) => f.path), ['roms/8bit/nes', 'media/8bit/nes']);
   const f = found[0];
   const plan = await planConsoleMedia(f.dir, f.path, { targetDir: f.targetDir });
   await applyConsolePlan(plan, { deleteDuplicates: false });
-  assert.deepEqual(ls(t, 'media/8bit/nes/images'), ['Mega Man 2 (USA)-image.png', 'Metroid (USA)-image.png']);
+  assert.deepEqual(ls(t, 'media/8bit/nes/box2dfront'), ['Metroid (USA).png']);
+  assert.deepEqual(ls(t, 'media/8bit/nes/images'), ['Mega Man 2 (USA)-image.png']);
   assert.equal(t.dirs.get('roms')!.dirs.get('8bit')!.dirs.get('nes')!.dirs.has('images'), false);
 });
 
-test('single folder: files already in the media/ mirror are not planned', async () => {
+test('single folder: a merged file in the mirror goes back to its kind folder, a different one there is a conflict', async () => {
   const t = mkTree({
     'roms/8bit/nes/Metroid (USA).nes': '',
     'media/8bit/nes/images/Metroid (USA)-image.png': 'M',
@@ -316,7 +295,7 @@ test('single folder: files already in the media/ mirror are not planned', async 
   const found = await findConsoleDirsWithMedia(root, 4, targetFor);
   assert.deepEqual(found.map((f) => [f.path, f.direct]), [['media/8bit/nes', true]]);
   const plan = await planConsoleMedia(found[0].dir, found[0].path, { romDir: found[0].romDir, targetDir: found[0].targetDir, direct: true });
-  // images/ — уже раскладка, её файлы не в плане; box2dfront упирается в другую обложку — конфликт, ничего не трогаем.
-  // images/ is the layout and stays out of the plan; box2dfront hits a different cover: a conflict, left alone.
-  assert.deepEqual(plan.actions.map((a: any) => [a.type, a.from]), [['conflict', 'box2dfront/Metroid (USA).png']]);
+  // box2dfront на месте; images/<ром>-image упирается в другую обложку в box2dfront — конфликт, ничего не трогаем.
+  // box2dfront is in place; images/<rom>-image hits a different cover in box2dfront: a conflict, left alone.
+  assert.deepEqual(plan.actions.map((a: any) => [a.type, a.from, a.to]), [['conflict', 'images/Metroid (USA)-image.png', 'box2dfront/Metroid (USA).png']]);
 });

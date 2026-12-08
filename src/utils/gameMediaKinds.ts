@@ -6,7 +6,14 @@
 // boxes, fanart, images, manuals, maps, screenmarquee, screenshot, steamgrid, support,
 // supporttexture, tipsandtricks, videos, wheels. Имена настраиваются, поэтому словарь шире.
 //
-// Раскладка проекта (после «Упорядочить медиа»), в духе Batocera:
+// Раскладка базы (решение Valentin, 2026-12-08): папка = вид, имя = имя рома, как у Skraper.
+// <папка медиа рома>/boxes/<ром>.png, fanart/, images/ (микс), screenshot/, maps/ (<ром>-map2 для
+// второй карты), wheels/, screenmarquee/, steamgrid/, support/, supporttexture/, tipsandtricks/,
+// videos/, manuals/ и т. д. (KIND_DIR). Слияние в images/marquees и суффиксы — только в выгрузке сборки.
+// Library layout (Valentin, 2026-12-08): folder = kind, name = ROM name, like Skraper (KIND_DIR).
+// Merging into images/marquees with suffixes happens only in the build export.
+//
+// Старая раскладка проекта (до PR #149, читается; «Упорядочить медиа» возвращает её в папки видов):
 //   images/<ром>-image   боксарт            images/<ром>-thumb       скриншот
 //   images/<ром>-title   титульный экран    images/<ром>-mix         основное изображение (микс)
 //   images/<ром>-box3d   3D-коробка         images/<ром>-boxback     задник коробки
@@ -366,8 +373,10 @@ export function classifyGameMediaFile(fileName: string, dirPath?: string): Class
   } else if (layout && dir === 'manuals' && DOC_EXTS.has(ext)) {
     kind = 'manual';
   } else if (layout && dir === 'images' && IMAGE_EXTS.has(ext)) {
-    // images/Игра.png без суффикса: обложка по старой раскладке. / Plain images/Game.png: the cover.
-    kind = 'boxart';
+    // images/Игра.png без суффикса — микс Skraper (папка images раскладки базы). Обложкой он всё равно
+    // станет, если нет boxes/. / Plain images/Game.png is the Skraper mix (the library images folder);
+    // it still serves as the cover when there is no boxes/.
+    kind = 'image';
   } else if (layout && dir === 'marquees' && IMAGE_EXTS.has(ext)) {
     kind = 'marquee';
   } else {
@@ -383,48 +392,35 @@ export function isNonCoverMediaFile(fileName: string, dirPath?: string): boolean
   return Boolean(c && NON_COVER_KINDS.has(c.kind));
 }
 
+/** Вид → папка в папке медиа базы (имена Skraper). / Kind → folder in the library media folder (Skraper names). */
+export const KIND_DIR: Readonly<Record<GameMediaKind, string>> = {
+  boxart: 'boxes',
+  box3d: 'box3d',
+  boxback: 'boxback',
+  image: 'images',
+  snap: 'screenshot',
+  title: 'titlescreens',
+  marquee: 'wheels',
+  screenmarquee: 'screenmarquee',
+  steamgrid: 'steamgrid',
+  fanart: 'fanart',
+  support: 'support',
+  supporttexture: 'supporttexture',
+  map: 'maps',
+  bezel: 'bezels',
+  video: 'videos',
+  manual: 'manuals',
+  tips: 'tipsandtricks',
+};
+
 /**
- * Куда «Упорядочить медиа» кладёт файл вида kind для рома romStem (путь от папки консоли).
- * Where "Tidy media" puts a file of this kind for the ROM (path from the console folder).
+ * Куда положить файл вида kind для рома romStem (путь от папки медиа рома): <папка вида>/<ром>.<расш>.
+ * mapIndex > 1 — вторая и дальше карта: maps/<ром>-map2.png.
+ * Where a file of this kind goes for the ROM (path from the ROM media folder): <kind folder>/<rom>.<ext>.
  */
-export function gameMediaTargetPath(kind: GameMediaKind, romStem: string, ext: string): string {
-  const img = (suffix: string) => `images/${romStem}-${suffix}${ext}`;
-  switch (kind) {
-    case 'boxart':
-      return img('image');
-    case 'snap':
-      return img('thumb');
-    case 'title':
-      return img('title');
-    case 'image':
-      return img('mix');
-    case 'box3d':
-      return img('box3d');
-    case 'boxback':
-      return img('boxback');
-    case 'fanart':
-      return img('fanart');
-    case 'support':
-      return img('cartridge');
-    case 'supporttexture':
-      return img('supporttexture');
-    case 'steamgrid':
-      return img('steamgrid');
-    case 'bezel':
-      return img('bezel');
-    case 'marquee':
-      return `marquees/${romStem}-marquee${ext}`;
-    case 'screenmarquee':
-      return `marquees/${romStem}-screenmarquee${ext}`;
-    case 'video':
-      return `videos/${romStem}-video${ext}`;
-    case 'manual':
-      return `manuals/${romStem}${ext}`;
-    case 'map':
-      return IMAGE_EXTS.has(ext) ? img('map') : `manuals/${romStem}-map${ext}`;
-    case 'tips':
-      return IMAGE_EXTS.has(ext) ? img('tips') : `manuals/${romStem}-tips${ext}`;
-  }
+export function gameMediaTargetPath(kind: GameMediaKind, romStem: string, ext: string, mapIndex = 0): string {
+  const n = kind === 'map' && mapIndex > 1 ? `-map${mapIndex}` : '';
+  return `${KIND_DIR[kind]}/${romStem}${n}${ext}`;
 }
 
 /**
@@ -484,7 +480,8 @@ export async function listGameMediaInDir<F = File>(
     for await (const e of dir.values()) {
       if (e.kind !== 'directory') continue;
       const low = String(e.name).toLowerCase();
-      if (LAYOUT_MEDIA_DIRS.has(low)) folders.push({ handle: e, rel: e.name });
+      // Старая раскладка и папки видов прямо в папке медиа (boxes/, maps/…). / Legacy layout and kind folders.
+      if (LAYOUT_MEDIA_DIRS.has(low) || GAME_MEDIA_DIR_KIND[low]) folders.push({ handle: e, rel: e.name });
       else if (GAME_MEDIA_CONTAINERS.includes(low)) {
         try {
           for await (const sub of e.values()) {
