@@ -2,7 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { Check, FolderOpen, Loader2, Square, Wand2, X } from 'lucide-react';
 import { useI18n } from '../i18n/translations';
 import { checkOrRequestHandlePermission, loadDirectoryHandleRecord } from '../utils/persistentHandles';
-import { mediaHomeFor } from '../utils/storageLayout';
+import { mediaTargetForSource } from '../core/mediaTarget';
+import { dirLabel } from '../utils/extrasSort';
 import { type NormAction } from '../utils/mediaNormalize';
 import { GAME_MEDIA_LABELS, type GameMediaKind } from '../utils/gameMediaKinds';
 import {
@@ -67,6 +68,8 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     'r.unknown': 'unknown media kind',
     'r.extra': 'another version of the same kind, left',
     more: '…and {count} more',
+    dest: 'Media goes to: {path}',
+    skipped: 'Skipped, nowhere to put them by the library layout (console unknown or outside the library): {list}',
   },
   ru: {
     title: 'Упорядочить медиа (media/ Skraper)',
@@ -107,6 +110,8 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     'r.unknown': 'неизвестный вид медиа',
     'r.extra': 'ещё одна версия того же вида, остаётся',
     more: '…и ещё {count}',
+    dest: 'Медиа пишется в: {path}',
+    skipped: 'Пропущено, по схеме базы класть некуда (консоль не понять или вне базы): {list}',
   },
 };
 
@@ -198,7 +203,16 @@ export const MediaTidyModal: React.FC<MediaTidyModalProps> = ({ onClose, onAddLo
       return;
     }
     // Не ждём: план строится в фоне, окно показывает прогресс. / Not awaited: the plan builds in the background.
-    void startTidyPlan(r, { targetFor: (romDir) => mediaHomeFor(romDir, { create: true }) });
+    // Ядро путей: ищем только в выбранной папке, кладём по схеме базы. / Path core: read the pick, write by the layout.
+    const rootParts = String(r?.path || r?.name || '')
+      .split(/[\\/]+/)
+      .filter((x: string) => x && !/^[a-z]:$/i.test(x));
+    void startTidyPlan(r, {
+      resolve: async (srcRomDir, path) => {
+        const res = await mediaTargetForSource(srcRomDir, [...rootParts, ...String(path || '').split('/').filter(Boolean)]);
+        return 'targetDir' in res ? res : null;
+      },
+    });
   };
 
   const apply = () => {
@@ -319,6 +333,18 @@ export const MediaTidyModal: React.FC<MediaTidyModalProps> = ({ onClose, onAddLo
 
           {note && <p className="text-xs">{note}</p>}
           {plans && plans.length === 0 && <p className="text-xs">{s('none')}</p>}
+          {plans && plans.length > 0 && (
+            <p className="text-[11px] font-mono text-slate-500 break-all" data-testid="media-tidy-dest">
+              {s('dest', {
+                path: Array.from(new Set(plans.map((p) => dirLabel(p.targetDir || p.dir)))).slice(0, 6).join(', '),
+              })}
+            </p>
+          )}
+          {st.phase === 'planned' && st.skipped.length > 0 && (
+            <p className="text-[11px] text-amber-700 dark:text-amber-400 break-all" data-testid="media-tidy-skipped">
+              {s('skipped', { list: st.skipped.slice(0, 8).join(', ') + (st.skipped.length > 8 ? ' …' : '') })}
+            </p>
+          )}
 
           {plans && plans.length > 0 && (
             <>

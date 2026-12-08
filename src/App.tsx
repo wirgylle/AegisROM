@@ -174,7 +174,9 @@ import {
 } from './utils/scrapeOptions';
 import { fetchSsQuota, LOCAL_MEDIA_HANDLE_KEY, ssStateOf } from './components/ScrapeSourcesPanel';
 import type { ExtrasSortHost } from './components/ExtrasSortPanel';
-import { dirLabel } from './utils/extrasSort';
+import { DEFAULT_CONSOLE_DIR_ALIASES, dirLabel } from './utils/extrasSort';
+import { carryMediaWithRom } from './core/mediaCarry';
+import { setLibraryResolvers } from './core/mediaTarget';
 import { planSources, type ScrapeSourceId, type SourceStatus } from './utils/scrapeSources';
 import {
   buildLocalConsoleIndex,
@@ -5126,38 +5128,8 @@ export function App() {
             // Версии медиа (.aegis-media) тоже. / Media versions (.aegis-media) too.
             await carryMediaVersions(romMediaHome, romMediaHome, oldBaseNoExt, safeBase).catch(() => false);
 
-            // В заводском XML R36S обложки, -marquee.png и -thumb.png лежат внутри папки images/!
-            const mediaPairs: Array<{ folder: string; suffixes: string[] }> = [
-              {
-                folder: 'images',
-                suffixes: [
-                  '.png',
-                  '-image.png',
-                  '-thumb.png',
-                  '-marquee.png',
-                  '.bmp',
-                  '.jpg',
-                  '-image.jpg',
-                ],
-              },
-              { folder: 'marquees', suffixes: ['-marquee.png', '.png'] },
-              { folder: 'videos', suffixes: ['-video.mp4', '.mp4'] },
-            ];
-
-            for (const mp of mediaPairs) {
-              try {
-                const mDir = await romMediaHome.getDirectoryHandle(mp.folder);
-                for (const sfx of mp.suffixes) {
-                  try {
-                    const oldMediaHandle = await mDir.getFileHandle(`${oldBaseNoExt}${sfx}`);
-                    await copyFileHandle(oldMediaHandle, mDir, `${safeBase}${sfx}`);
-                    await mDir.removeEntry(`${oldBaseNoExt}${sfx}`);
-                  } catch {}
-                }
-              } catch {}
-            }
-            // Медиа и мануалы Skraper в media/* тоже едут за ромом. / Skraper media and manuals in media/* follow the ROM.
-            await renameRomMediaInContainers(romMediaHome, oldBaseNoExt, safeBase);
+            // Медиа едет за ромом из всех мест в папку по схеме (ядро путей). / Media follows the ROM (path core).
+            await carryMediaWithRom(r.parentHandle, r.parentHandle, oldBaseNoExt, safeBase);
           } catch {}
         }
 
@@ -5312,9 +5284,10 @@ export function App() {
                 foundDiskName.replace(/\.[^/.]+$/, ''),
                 m.proposedFileName.replace(/\.[^/.]+$/, '')
               );
+              const xmlMediaHome = await mediaHomeFor(rootDirHandle);
               await carryMediaVersions(
-                rootDirHandle,
-                rootDirHandle,
+                xmlMediaHome,
+                xmlMediaHome,
                 foundDiskName.replace(/\.[^/.]+$/, ''),
                 m.proposedFileName.replace(/\.[^/.]+$/, '')
               );
@@ -5327,40 +5300,8 @@ export function App() {
                 foundDiskName.replace(/\.[^/.]+$/, ''),
               ].filter(Boolean))
             );
-
-            try {
-              const imgDir = await rootDirHandle.getDirectoryHandle('images');
-              for (const oldSt of mediaCandidateStems) {
-                for (const sfx of ['.png', '-image.png', '-marquee.png', '-thumb.png', '.bmp', '.jpg']) {
-                  try {
-                    const oldImg = await imgDir.getFileHandle(`${oldSt}${sfx}`);
-                    await copyFileHandle(oldImg, imgDir, `${m.proposedBaseName}${sfx}`);
-                    if (`${oldSt}${sfx}`.toLowerCase() !== `${m.proposedBaseName}${sfx}`.toLowerCase()) {
-                      await imgDir.removeEntry(`${oldSt}${sfx}`);
-                    }
-                  } catch {}
-                }
-              }
-            } catch {}
-
-            try {
-              const vidDir = await rootDirHandle.getDirectoryHandle('videos');
-              for (const oldSt of mediaCandidateStems) {
-                for (const sfx of ['-video.mp4', '.mp4']) {
-                  try {
-                    const oldVid = await vidDir.getFileHandle(`${oldSt}${sfx}`);
-                    await copyFileHandle(oldVid, vidDir, `${m.proposedBaseName}${sfx}`);
-                    if (`${oldSt}${sfx}`.toLowerCase() !== `${m.proposedBaseName}${sfx}`.toLowerCase()) {
-                      await vidDir.removeEntry(`${oldSt}${sfx}`);
-                    }
-                  } catch {}
-                }
-              }
-            } catch {}
-            // Медиа и мануалы Skraper в media/*. / Skraper media and manuals in media/*.
-            for (const oldSt of mediaCandidateStems) {
-              await renameRomMediaInContainers(rootDirHandle, oldSt, m.proposedBaseName);
-            }
+            // Медиа из всех мест рома в папку по схеме (ядро путей). / Media from every place, by the layout.
+            await carryMediaWithRom(rootDirHandle, rootDirHandle, mediaCandidateStems, m.proposedBaseName).catch(() => null);
           } catch {}
         }
       }
@@ -6604,40 +6545,12 @@ export function App() {
       }
     } catch {}
 
-    const mediaPairs: Array<{ folder: string; suffixes: string[] }> = [
-      {
-        folder: 'images',
-        suffixes: ['.png', '-image.png', '-thumb.png', '-marquee.png', '.bmp', '.jpg', '-image.jpg'],
-      },
-      { folder: 'marquees', suffixes: ['-marquee.png', '.png'] },
-      { folder: 'videos', suffixes: ['-video.mp4', '.mp4'] },
-    ];
-
-    // Единая папка: медиа переезжает внутри media/, ромы — внутри roms/. / Single folder: media moves inside media/.
-    const srcMediaHome = await mediaHomeFor(srcConsoleDir);
-    const destMediaHome = await mediaHomeFor(destConsoleDir, { create: true });
-    for (const mp of mediaPairs) {
-      try {
-        const srcMedia = await srcMediaHome.getDirectoryHandle(mp.folder);
-        const destMedia =
-          (await isSameDirHandle(srcMediaHome, destMediaHome))
-            ? srcMedia
-            : await destMediaHome.getDirectoryHandle(mp.folder, { create: true });
-        for (const sfx of mp.suffixes) {
-          const oldName = `${oldBaseNoExt}${sfx}`;
-          const newName = `${newBaseNoExt}${sfx}`;
-          if (oldName.toLowerCase() === newName.toLowerCase() && srcMedia === destMedia) continue;
-          const moved = await tryFastMoveFile(srcMedia, oldName, destMedia, newName);
-          if (!moved) {
-            try {
-              const oldF = await (await srcMedia.getFileHandle(oldName)).getFile();
-              await streamWriteFileToDir(oldF, destMedia, newName);
-              await srcMedia.removeEntry(oldName);
-            } catch {}
-          }
-        }
-      } catch {}
-    }
+    // Ядро путей: медиа из всех мест рома (зеркало media/ и рядом с ромом, media/<вид> Skraper)
+    // едет в папку медиа назначения по схеме базы. / Path core: media from every place follows the ROM.
+    try {
+      const c = await carryMediaWithRom(srcConsoleDir, destConsoleDir, oldBaseNoExt, newBaseNoExt);
+      if (c.left > 0) addLog(tf('core.mediaLeftLog', { name: newBaseNoExt, count: c.left }));
+    } catch {}
   };
 
   // 1G1R и замена версии (JP → RU): сохранения убранного дубля переезжают к оставленной версии.
@@ -7800,8 +7713,10 @@ export function App() {
           const libDir = libMatch.targetDirHandle || libMatch.parentHandle;
           let home = libDir ? sameMediaCache.get(libDir) : undefined;
           if (libDir && !home) {
-            home = await mediaHomeFor(libDir, { create: true });
-            sameMediaCache.set(libDir, home);
+            // Только по схеме базы: ром вне roms/ — медиа не к нему, а в папку по схеме ниже.
+            // Only by the library layout: a ROM outside roms/ gets its media by the layout below.
+            home = (await mediaWriteDirFor(libDir)) || undefined;
+            if (home) sameMediaCache.set(libDir, home);
           }
           if (!home) {
             // Папка рома неизвестна — по схеме. / ROM folder unknown: by the layout.
@@ -9311,6 +9226,25 @@ export function App() {
     },
   };
 
+  // Ядро путей: где корень ромов базы и как найти папку консоли по схеме. Нужно инструментам,
+  // которые берут файлы из папки-источника («Упорядочить медиа»): кладут по схеме базы.
+  // Path core: the library ROM root and console folders by the layout, for tools that read a source.
+  useEffect(() => {
+    setLibraryResolvers({
+      romsRoot: () => layoutDir('roms') || rootDirHandle || libraryDirHandle || null,
+      consoleDir: async (code, create) => {
+        // Выбрана сама папка консоли (D:\Roms\psx) — она и есть цель. / The console folder itself was picked.
+        const root = layoutDir('roms') || rootDirHandle || libraryDirHandle;
+        if (root && !getActiveStorageLayout() && String(root.name || '').toLowerCase() === code) return root;
+        return extrasSortHost.dest.consoleDirFor(code, create);
+      },
+      consoleOfDirName: (name) => {
+        const low = String(name || '').trim().toLowerCase();
+        return CONSOLE_CATALOG[low] ? low : DEFAULT_CONSOLE_DIR_ALIASES[low] || null;
+      },
+    });
+  });
+
   // Проверка ромов: файлы на месте, не обрезаны, .cue/.m3u ссылаются на существующие файлы, CHD годятся
   // для консоли, BIOS есть. Ромов в сеансе нет — берём записи базы без скана; не найденные на диске
   // попадают в отчёт как ошибка «нет файла».
@@ -9816,7 +9750,10 @@ export function App() {
             w.isMultiDisc && w.multiDiscFolderName ? w.multiDiscFolderName : w.fileName.replace(/\.[^/.]+$/, '')
           ).trim();
           try {
-            const res = await carryExtraMedia(ex, romStem, w.cleanTitle, await mediaHomeFor(consoleDir, { create: true }), romStem);
+            // Только по схеме базы (ядро путей). / Only by the library layout (path core).
+            const extraHome = await mediaWriteDirFor(consoleDir);
+            if (!extraHome) continue;
+            const res = await carryExtraMedia(ex, romStem, w.cleanTitle, extraHome, romStem);
             extraSkipped += res.skipped;
             if (res.copied > 0) {
               extraFiles += res.copied;
@@ -11394,7 +11331,9 @@ export function App() {
     const stem = loc.stems[0] || stemOf(row.oldFile || row.title);
     const target = mediaTargetFor(kind, stem, file.name);
     try {
-      const home = await mediaHomeFor(loc.dir, { create: true });
+      // Ядро путей: только папка медиа по схеме базы. / Path core: only the layout media folder.
+      const home = await mediaWriteDirFor(loc.dir);
+      if (!home) return { ok: false, code: 'error', params: { msg: t('core.mediaOutside') } };
       await writeMediaFile(home, target, file);
       addLog(`🖼 ${target.dir}/${target.name}`);
       return {
