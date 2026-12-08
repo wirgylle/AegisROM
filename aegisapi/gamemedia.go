@@ -205,6 +205,15 @@ func gameMediaBases(romPath string) ([]string, []string) {
 			bases = append(bases, filepath.Dir(m))
 		}
 	}
+	// «Отдельные папки»: медиа вложенной папки рома (hackroms, папка многодисковой игры) лежит в
+	// <консоль>/media/<имя папки> (ядро путей, separateMediaHome в src/core/storage.ts).
+	// Separate folders: a nested ROM folder's media sits in <console>/media/<folder name>.
+	if parent := filepath.Dir(dir); parent != dir {
+		cand := filepath.Join(parent, "media", filepath.Base(dir))
+		if st, err := os.Stat(cand); err == nil && st.IsDir() {
+			bases = append(bases, cand)
+		}
+	}
 	return bases, []string{stem, filepath.Base(dir)}
 }
 

@@ -191,6 +191,71 @@ export function libraryDbDirFor(handle: any): any {
   return layoutDir('base') || handle;
 }
 
+
+// ---------- «Отдельные папки»: медиа в <консоль>/media / separate folders: media in <console>/media ----------
+// Решение Valentin (2026-12-08): схема хранения базы не зависит от прошивок. В «Отдельных папках» медиа
+// лежит в <папка консоли>/media/<вид>/… (D:\Roms\psx\media), вложенные папки ромов (hackroms, папки
+// многодисковых) — media/<их путь>. Раскладки устройств (images/, marquees/ рядом с ромами) делает
+// только выгрузка сборки.
+// Valentin's decision: the library layout does not depend on firmware. In separate folders media lives in
+// <console folder>/media/<kind>/…; device layouts are produced only by the build export.
+
+export const SEPARATE_MEDIA_DIR = 'media';
+
+let separateRomsRoot: (() => any | null) | null = null;
+let consoleNameOf: ((name: string) => string | null) | null = null;
+
+/** App сообщает корень ромов библиотеки и консоль по имени папки. / App registers the ROM root and console names. */
+export function setSeparateMediaResolvers(romsRoot: (() => any | null) | null, consoleOf: ((name: string) => string | null) | null): void {
+  separateRomsRoot = romsRoot;
+  consoleNameOf = consoleOf;
+  mediaDirCache.clear();
+}
+
+/** Папка консоли для папки рома и путь рома внутри неё. / The console folder for a ROM folder and the rest of the path. */
+async function separateConsoleOf(romDir: any): Promise<{ consoleDir: any; rest: string[] }> {
+  const root = separateRomsRoot?.() || null;
+  const isConsole = (n: string) => Boolean(consoleNameOf && consoleNameOf(String(n || '').toLowerCase()));
+  const segs = root ? await resolveUnder(root, romDir) : null;
+  if (root && segs) {
+    let idx = -2;
+    for (let i = segs.length - 1; i >= 0; i--) {
+      if (isConsole(segs[i])) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx === -2 && isConsole(root.name)) idx = -1;
+    if (idx > -2) {
+      let cur = root;
+      try {
+        for (let i = 0; i <= idx; i++) cur = await cur.getDirectoryHandle(segs[i]);
+        return { consoleDir: cur, rest: segs.slice(idx + 1) };
+      } catch {}
+    }
+  }
+  return { consoleDir: romDir, rest: [] };
+}
+
+/** <консоль>/media/<путь>: с create создаётся, без create — null, если её нет. / <console>/media/<path>. */
+async function separateMediaHome(romDir: any, create: boolean): Promise<any | null> {
+  const { consoleDir, rest } = await separateConsoleOf(romDir);
+  const path = [SEPARATE_MEDIA_DIR, ...mirrorMediaSegments(rest)];
+  const key = `sep|${create ? 1 : 0}|${typeof consoleDir?.path === 'string' ? consoleDir.path : ''}|${String(consoleDir?.name || '')}|${path.join('/')}`.toLowerCase();
+  if (typeof consoleDir?.path === 'string' && consoleDir.path) {
+    const hit = mediaDirCache.get(key);
+    if (hit) return hit;
+  }
+  let cur = consoleDir;
+  try {
+    for (const seg of path) cur = await cur.getDirectoryHandle(seg, create ? { create: true } : undefined);
+  } catch {
+    return null;
+  }
+  if (typeof consoleDir?.path === 'string' && consoleDir.path) mediaDirCache.set(key, cur);
+  return cur;
+}
+
 /** Путь медиа для папки рома: тот же путь под media/. / Media path for a ROM folder: the same path under media/. */
 export function mirrorMediaSegments(romSegments: string[]): string[] {
   return romSegments.filter((s) => s && s !== '.' && s !== '..');
@@ -206,7 +271,10 @@ export function mirrorMediaSegments(romSegments: string[]): string[] {
  */
 export async function mediaHomeFor(romDir: any, opts: { create?: boolean } = {}): Promise<any> {
   const layout = active;
-  if (!layout || !romDir || !layout.dirs.media || !layout.dirs.roms) return romDir;
+  if (!romDir) return romDir;
+  if (!layout || !layout.dirs.media || !layout.dirs.roms) {
+    return (await separateMediaHome(romDir, Boolean(opts.create))) || romDir;
+  }
   let segs: string[] | null = null;
   try {
     segs = typeof layout.dirs.roms.resolve === 'function' ? await layout.dirs.roms.resolve(romDir) : null;
@@ -277,7 +345,7 @@ export async function mediaSearchDirsFor(romDir: any): Promise<any[]> {
 export async function mediaWriteDirFor(romDir: any): Promise<any | null> {
   if (!romDir) return null;
   const layout = active;
-  if (!layout || !layout.dirs.roms || !layout.dirs.media) return romDir;
+  if (!layout || !layout.dirs.roms || !layout.dirs.media) return (await separateMediaHome(romDir, true)) || romDir;
   const segs = await resolveUnder(layout.dirs.roms, romDir);
   if (!segs) return null;
   const home = await mediaHomeFor(romDir, { create: true });
@@ -295,7 +363,7 @@ export async function mediaWriteDirFor(romDir: any): Promise<any | null> {
 export async function mediaMirrorDirFor(romDir: any, create: boolean): Promise<any | null> {
   if (!romDir) return null;
   const layout = active;
-  if (!layout || !layout.dirs.roms || !layout.dirs.media) return romDir;
+  if (!layout || !layout.dirs.roms || !layout.dirs.media) return separateMediaHome(romDir, create);
   const segs = await resolveUnder(layout.dirs.roms, romDir);
   if (!segs) return null;
   let cur = layout.dirs.media;

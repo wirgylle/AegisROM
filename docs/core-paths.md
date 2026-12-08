@@ -9,9 +9,9 @@
 | --- | --- |
 | `romsRootFor(папка)` | Корень ромов: `roms/` единой папки, иначе данная папка |
 | `libraryDbDirFor(папка)` | Папка файла библиотеки: `base/` единой папки, иначе папка библиотеки |
-| `mediaHomeFor(папка рома)` | Где лежит медиа рома: `media/<путь от roms/>` или рядом с ромом |
+| `mediaHomeFor(папка рома)` | Папка медиа рома: `media/<путь от roms/>` (единая папка) или `<консоль>/media/<путь>` (отдельные папки) |
 | `mediaSearchDirsFor(папка рома)` | Где искать медиа: зеркало в `media/`, затем рядом с ромом (старые базы) |
-| `mediaWriteDirFor(папка рома)` | Куда писать медиа. `null`, если ром вне `roms/` единой папки: в старое место не пишем |
+| `mediaWriteDirFor(папка рома)` | Куда писать медиа (та же папка, создаётся). `null`, если ром вне `roms/` единой папки: в старое место не пишем |
 | `resolvePickedFolder(папка)` | Выбранная папка: корень единой папки (есть `aegisrom-layout.json`) → её `roms/`, раскладка включается |
 | `isInsideActiveLayout(папка)` | Внутри ли папка активной единой папки |
 | `serviceDirFor` / `serviceDirWithLegacy` | Служебные данные приложения: `base/saves-history/<путь>` (история сохранений), `base/media-versions/<путь>` (версии медиа). Старые `.aegis-saves`/`.aegis-media` в `roms/` и `media/` переносятся туда при первом обращении. Вне единой папки — старые имена |
@@ -30,9 +30,13 @@
 
 - **Единая папка** (пример `H:\AegisROM`): `H:\AegisROM\media\<путь консоли от roms\>\<вид>\…`, путь консоли по `catalogMode`
   (`битность → консоль`: `media\4_32_64bit\psx\images\Игра-image.png`). Ром вне `roms\` — медиа не пишется вообще.
-- **Отдельные папки** (пример `D:\Roms`): папка консоли библиотеки, `D:\Roms\psx\images|marquees|videos|manuals\…`
-  (так ждут ArkOS/ES и `gamelist.xml` с путями `./images/…`). `media\<вид>` Skraper внутри папки консоли читается, при
-  переименовании остаётся `media\<вид>`.
+- **Отдельные папки** (пример `D:\Roms`): `D:\Roms\psx\media\<вид>\…`; вложенные папки ромов (hackroms, папка
+  многодисковой игры) — `D:\Roms\psx\media\hackroms\<вид>\…` (`separateMediaHome` в `storage.ts`).
+- Схема базы **не зависит от прошивок** (решение Valentin, 2026-12-08). Раскладки устройств (`images/`, `marquees/`,
+  `covers/`, `Imgs/` рядом с ромами, `gamelist.xml` для ArkOS/ES и др.) делает только **выгрузка сборки**
+  (`src/utils/buildMedia.ts`, `planMediaTargets`), она берёт медиа через `mediaSearchDirsFor`.
+- Старые `images/ marquees/ videos/ manuals/` рядом с ромами читаются; «Упорядочить медиа», переименование и перенос
+  переносят их в папку медиа базы.
 
 | Инструмент | Откуда берёт | Куда пишет |
 | --- | --- | --- |
@@ -48,7 +52,7 @@
 | Сохранения | эмулятор / флешка / WebDAV | рядом с ромом (так ищут эмуляторы); история — `base\saves-history\<путь>` |
 | Версии медиа | — | `base\media-versions\<путь от media>` |
 | Патчер | ром + патч | `<папка рома>\hackroms`, патч в `<папка рома>\patch` |
-| Сборки, Конвертер | ромы базы | выбранная папка выгрузки / флешка, по схеме прошивки (не схема базы) |
+| Сборки, Конвертер | ромы базы, медиа через `mediaSearchDirsFor` | выбранная папка выгрузки / флешка, по схеме прошивки (единственное место, где она есть) |
 | Починка флешки, фантомные папки | флешка | флешка, по схеме прошивки |
 
 Не через ядро (известно): классический Win32-интерфейс `cmd/aegis-gui/main.go` (веб-интерфейс его не использует);
@@ -109,7 +113,8 @@ are removed) and relinks saved folders that point outside it to its `roms/`.
 
 Rule for every tool: files are **read only where the user pointed** and **written by the chosen layout at the library
 location**. Single folder: `<root>/media/<console path under roms/>/<kind>/…`; a ROM outside `roms/` gets no media.
-Separate folders: the library console folder (`D:\Roms\psx\images|marquees|videos|manuals`, as ArkOS/ES expect).
+Separate folders: `<console>/media/<kind>/…` (`D:\Roms\psx\media`). The library layout never depends on firmware: device
+layouts (`images/`, `marquees/` next to ROMs, `gamelist.xml`) are produced only by the build export.
 `mediaTargetForSource` (`src/core/mediaTarget.ts`) maps a source folder to the library (unknown console: skipped, never
 tidied in place); `carryMediaWithRom` (`src/core/mediaCarry.ts`) moves a ROM's media from every place into the
 destination's media folder on rename and move. The per-tool table is in the RU section above.

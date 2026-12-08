@@ -79,6 +79,8 @@ export async function sameDirEntry(a: any, b: any): Promise<boolean> {
   }
 }
 
+const PROJECT_MEDIA_DIRS = new Set(['images', 'marquees', 'videos', 'manuals']);
+
 /** Где лежат файлы источника: пары «папка вида + префикс пути». / Source kind folders with their path prefix. */
 async function kindDirsOf(
   dir: NormDir,
@@ -91,6 +93,8 @@ async function kindDirsOf(
       if (sub.kind !== 'directory' || sub.name.startsWith('.')) continue;
       // Цель та же папка: images/, videos/… уже раскладка проекта. / Same target: images/, videos/… already in place.
       if (skipLayout && LAYOUT_DIRS.has(sub.name.toLowerCase())) continue;
+      // Не папка вида (hackroms/ и т. п. внутри media/) — не источник. / Not a kind folder: not a source.
+      if (!PROJECT_MEDIA_DIRS.has(sub.name.toLowerCase()) && !GAME_MEDIA_DIR_KIND[sub.name.toLowerCase()]) continue;
       out.push({ sub, prefix: sub.name });
     }
     return out;
@@ -433,11 +437,15 @@ export async function findConsoleDirsWithMedia(
   const visit = async (d: NormDir, path: string, depth: number) => {
     let hasMedia = false;
     const subs: NormDir[] = [];
+    const conts: NormDir[] = [];
+    let ownKinds = false;
     for await (const e of d.values()) {
       if (e.kind !== 'directory' || e.name.startsWith('.')) continue;
       const low = e.name.toLowerCase();
+      if (PROJECT_MEDIA_DIRS.has(low) || GAME_MEDIA_DIR_KIND[low]) ownKinds = true;
       if (MEDIA_CONTAINER_DIRS.has(low)) {
         hasMedia = true;
+        conts.push(e);
         if (depth === 0) rootContainers.push({ dir: e, name: e.name });
       } else if (!LAYOUT_DIRS.has(low) && !GAME_MEDIA_DIR_KIND[low] && !low.startsWith('_')) subs.push(e);
     }
@@ -447,12 +455,22 @@ export async function findConsoleDirsWithMedia(
       if (!romDirs.has(key)) romDirs.set(key, d);
     }
     // Корень с одной лишь media/ (без ромов) — это источник случая 2. / A root with only media/ is case 2.
-    if (hasMedia && (depth > 0 || romsHere)) {
+    if ((hasMedia || (resolver && ownKinds && romsHere)) && (depth > 0 || romsHere)) {
       if (resolver) {
         const r = await resolver.resolve(d, path).catch(() => null);
         if (!r) resolver.onSkip?.(path || d.name);
         else if (await sameDirEntry(r.targetDir, d)) out.push({ dir: d, path });
-        else out.push({ dir: d, path, targetDir: r.targetDir, ...(r.romDir !== d ? { romDir: r.romDir } : {}) });
+        else {
+          // Каждая media/ как прямой источник: если она и есть цель («Отдельные папки»: <консоль>/media),
+          // её images/, videos/… уже на месте. / Each media/ as a direct source; when it is the target itself
+          // (separate folders: <console>/media) its images/, videos/… are already in place.
+          for (const c of conts) {
+            out.push({ dir: c, path: path ? `${path}/${c.name}` : c.name, romDir: r.romDir, targetDir: r.targetDir, direct: true });
+          }
+          // images/, videos/… рядом с ромами (старая раскладка устройства) тоже уезжают в папку медиа базы.
+          // images/, videos/… next to the ROMs (an old device layout) move into the library media folder too.
+          if (ownKinds) out.push({ dir: d, path: path || d.name, romDir: r.romDir, targetDir: r.targetDir, direct: true });
+        }
       } else {
         const t = await target(d);
         out.push((await sameDirEntry(t, d)) ? { dir: d, path } : { dir: d, path, targetDir: t });

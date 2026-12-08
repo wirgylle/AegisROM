@@ -33,6 +33,7 @@ import {
   mediaMirrorDirFor,
   mediaSearchDirsFor,
   mediaWriteDirFor,
+  setSeparateMediaResolvers,
   openStorageLayout,
   pickerStartIn,
   resolvePickedFolder,
@@ -9230,6 +9231,15 @@ export function App() {
   // которые берут файлы из папки-источника («Упорядочить медиа»): кладут по схеме базы.
   // Path core: the library ROM root and console folders by the layout, for tools that read a source.
   useEffect(() => {
+    // «Отдельные папки»: медиа в <консоль>/media — ядру нужно знать корень ромов и имена консолей.
+    // Separate folders: media in <console>/media; the core needs the ROM root and console names.
+    setSeparateMediaResolvers(
+      () => rootDirHandle || libraryDirHandle || null,
+      (name) => {
+        const low = String(name || '').trim().toLowerCase();
+        return CONSOLE_CATALOG[low] ? low : DEFAULT_CONSOLE_DIR_ALIASES[low] || null;
+      }
+    );
     setLibraryResolvers({
       romsRoot: () => layoutDir('roms') || rootDirHandle || libraryDirHandle || null,
       consoleDir: async (code, create) => {
