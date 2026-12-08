@@ -6,6 +6,12 @@
 type Dict = Record<string, string>;
 
 const EN: Dict = {
+  'bx.layout.title': 'Media layout on the device:',
+  'bx.layout.es': 'EmulationStation: images/, marquees/, videos/ + gamelist.xml',
+  'bx.layout.covers': 'Covers: covers/ next to the ROMs',
+  'bx.layout.single': 'One picture: Imgs/',
+  'bx.layout.none': 'No media',
+  'bx.layout.profile': 'profile',
   'bx.title': 'Build export settings',
   'bx.summary': '{count} games, about {size}',
   'bx.mediaToggle': 'Copy media with the ROMs',
@@ -73,6 +79,12 @@ const EN: Dict = {
 };
 
 const RU: Dict = {
+  'bx.layout.title': 'Компоновка медиа на устройстве:',
+  'bx.layout.es': 'EmulationStation: images/, marquees/, videos/ + gamelist.xml',
+  'bx.layout.covers': 'Обложки: covers/ рядом с ромами',
+  'bx.layout.single': 'Одна картинка: Imgs/',
+  'bx.layout.none': 'Без медиа',
+  'bx.layout.profile': 'профиль',
   'bx.title': 'Параметры выгрузки сборки',
   'bx.summary': '{count} игр, примерно {size}',
   'bx.mediaToggle': 'Копировать медиа вместе с ромами',

@@ -1256,7 +1256,8 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
     // Папки, медиа и gamelist.xml / Folders, media and gamelist.xml
     const dirCache = new DirCache(targetRootHandle);
     const mediaIndex = new MediaSourceIndex();
-    const mediaLayout = profileMediaLayout(selectedProfile.mediaFolders);
+    // Компоновка из окна выгрузки, иначе профиля (решение №7). / The layout from the export window, else the profile's.
+    const mediaLayout = opts.mediaLayout || profileMediaLayout(selectedProfile.mediaFolders);
     const wantMedia = opts.includeMedia && mediaLayout !== 'none';
     const wantGamelist = opts.writeGamelist && selectedProfile.gamelistFormat === 'emulationstation_xml';
     const gamelistByFolder = new Map<string, BuildGamelistGame[]>();
