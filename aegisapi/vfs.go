@@ -511,6 +511,9 @@ func RegisterVFSRoutes(mux *http.ServeMux, dataDir string, touch func(), opts VF
 
 	// Сравнение двух файлов байт в байт на диске: окну не нужно читать их в Blob.
 	// Compares two files byte for byte on disk, so the window never reads them into Blobs.
+	// CRC32 рома с диска для скана (vfs_crc.go). / ROM CRC32 from disk for the scan (vfs_crc.go).
+	registerVFSCRCRoute(mux, dataDir, touch, resolveQuery)
+
 	mux.HandleFunc("/api/native/vfs/same", func(w http.ResponseWriter, r *http.Request) {
 		touch()
 		a, ok := resolveQuery(w, r, "a")

@@ -53,7 +53,7 @@ function domError(name: string, message?: string): Error {
 }
 
 /** Операции, которые можно повторить без вреда. / Operations that are safe to resend. */
-const RETRY_SAFE = new Set(['stat', 'list', 'read', 'write', 'mkdir', 'copy', 'roots']);
+const RETRY_SAFE = new Set(['stat', 'list', 'read', 'write', 'mkdir', 'copy', 'roots', 'crc']);
 const RETRY_DELAYS_MS = [300, 1200, 3000];
 
 /** Путь из строки запроса — для понятной ошибки. / The path from the query, for a readable error. */
@@ -467,6 +467,28 @@ export class NativeFileHandle extends NativeHandle {
   async createWritable(opts?: { keepExistingData?: boolean }): Promise<any> {
     return new NativeWritable(this, Boolean(opts?.keepExistingData));
   }
+}
+
+/**
+ * CRC32 рома для скана, посчитанный Go прямо с диска (с кешем по пути, размеру и дате).
+ * В окно не уходят байты рома: раньше скан большой базы гнал через окно гигабайты и висел.
+ * null: файл не из нативной прослойки или Go не ответил — считать по-старому.
+ * A ROM's scan CRC32 computed by Go straight from disk (cached by path, size and date).
+ * No ROM bytes go to the window: a scan of a big library used to push gigabytes through it and hang.
+ * null: not a native-layer file or Go did not answer, so compute it the old way.
+ */
+export async function nativeScanCrc(
+  file: unknown,
+  limit: number,
+  kind: '' | 'nes' | 'snes'
+): Promise<{ crc: string; headerless: string } | null> {
+  const path = nativePathOf(file);
+  if (!path) return null;
+  try {
+    const data = await call(`crc?path=${qp(path)}&limit=${Math.max(1, Math.floor(limit))}${kind ? `&kind=${kind}` : ''}`);
+    if (typeof data?.crc === 'string' && typeof data?.headerless === 'string') return { crc: data.crc, headerless: data.headerless };
+  } catch {}
+  return null;
 }
 
 /**
