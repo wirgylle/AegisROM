@@ -76,10 +76,10 @@ test('mediaWriteDirFor: media goes to media/<path under roms/>, never to an old 
   }
 });
 
-test('mediaWriteDirFor without a single folder writes next to the ROM (separate folders)', async () => {
+test('mediaWriteDirFor without a single folder writes to <console>/media (separate folders)', async () => {
   setActiveStorageLayout(null);
   const d = new MemDir('snes');
-  assert.equal(await mediaWriteDirFor(d), d);
+  assert.equal(await mediaWriteDirFor(d), d.entries.get('media'));
   assert.equal(await mediaWriteDirFor(null), null);
 });
 

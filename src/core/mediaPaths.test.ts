@@ -2,7 +2,7 @@
 // Path rule for every tool: the source is where the user pointed, the target is the library layout.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ensureStorageLayout, setActiveStorageLayout } from './storage.ts';
+import { ensureStorageLayout, setActiveStorageLayout, setSeparateMediaResolvers } from './storage.ts';
 import { carriedMediaName, carryMediaWithRom } from './mediaCarry.ts';
 import { consoleFromPathParts, mediaTargetForSource, setLibraryResolvers } from './mediaTarget.ts';
 import { MemDir, MemFile } from './memFs.ts';
@@ -100,9 +100,9 @@ test('separate folders: media from outside goes to the library console folder', 
   try {
     const src = new MemDir('Skraper');
     const t = await mediaTargetForSource(null, ['Skraper', 'media', 'psx']);
-    assert.equal((t as any).targetDir, await dirAt(lib, 'psx'));
+    assert.equal((t as any).targetDir, await dirAt(lib, 'psx/media'));
     const inLib = await dirAt(lib, 'gba');
-    assert.equal(((await mediaTargetForSource(inLib, ['gba'])) as any).targetDir, inLib);
+    assert.equal(((await mediaTargetForSource(inLib, ['gba'])) as any).targetDir, await dirAt(lib, 'gba/media'));
     void src;
   } finally {
     setLibraryResolvers(null);
@@ -144,18 +144,29 @@ test('carryRomMedia: single folder renames mirror and old next-to-ROM media into
   }
 });
 
-test('carryRomMedia: separate folders rename in place, Skraper media/ stays media/', async () => {
+test('carryRomMedia: separate folders move media into <console>/media, never overwrite', async () => {
   setActiveStorageLayout(null);
   const lib = new MemDir('Roms');
-  const psx = await dirAt(lib, 'psx');
-  await put(lib, 'psx/images/Old-image.png');
-  await put(lib, 'psx/media/box2dfront/Old.png');
-  await put(lib, 'psx/images/New-image.png'); // уже есть — не затираем / exists: never overwritten
-  const r = await carryMediaWithRom(psx, psx, 'Old', 'New');
-  assert.equal(r.moved, 1);
-  assert.equal(r.left, 1);
-  assert.ok(await has(lib, 'psx/media/box2dfront/New.png'));
-  assert.ok(await has(lib, 'psx/images/Old-image.png'));
+  setSeparateMediaResolvers(() => lib, (n) => ALIASES[n] || null);
+  try {
+    const psx = await dirAt(lib, 'psx');
+    await put(lib, 'psx/images/Old-image.png'); // старое место ArkOS / old ArkOS place
+    await put(lib, 'psx/media/box2dfront/Old.png'); // Skraper
+    await put(lib, 'psx/media/images/New-image.png'); // уже есть — не затираем / exists: never overwritten
+    const r = await carryMediaWithRom(psx, psx, 'Old', 'New');
+    assert.equal(r.moved, 1);
+    assert.equal(r.left, 1);
+    assert.ok(await has(lib, 'psx/media/box2dfront/New.png'));
+    assert.ok(await has(lib, 'psx/images/Old-image.png'));
+    // hackroms: медиа в <консоль>/media/hackroms. / hackroms: media in <console>/media/hackroms.
+    const hack = await dirAt(lib, 'psx/hackroms');
+    const r2 = await carryMediaWithRom(psx, hack, 'New', 'New');
+    assert.ok(r2.moved >= 2);
+    assert.ok(await has(lib, 'psx/media/hackroms/images/New-image.png'));
+    assert.ok(await has(lib, 'psx/media/hackroms/box2dfront/New.png'));
+  } finally {
+    setSeparateMediaResolvers(null, null);
+  }
 });
 
 test('tidy media: a source outside the library is planned into the library layout, unknown consoles are skipped', async () => {
@@ -179,12 +190,75 @@ test('tidy media: a source outside the library is planned into the library layou
       onSkip: (p) => skipped.push(p),
     });
     assert.equal(found.length, 1);
-    assert.equal(found[0].path, 'psx');
+    assert.equal(found[0].path, 'psx/media');
     assert.equal(found[0].targetDir, await dirAt(root, 'media/4_32_64bit/psx'));
     assert.equal(found[0].romDir, await dirAt(root, 'roms/4_32_64bit/psx'));
     assert.deepEqual(skipped, ['misc']);
   } finally {
     setActiveStorageLayout(null);
     setLibraryResolvers(null);
+  }
+});
+
+test('tidy media, separate folders: Skraper media/ is tidied into <console>/media, its images/ stays put', async () => {
+  const { findConsoleDirsWithMedia, planConsoleMedia } = await import('../utils/mediaNormalize.ts');
+  setActiveStorageLayout(null);
+  const lib = new MemDir('Roms');
+  registerLibrary(lib, false);
+  setSeparateMediaResolvers(() => lib, (n) => ALIASES[n] || null);
+  try {
+    await put(lib, 'psx/Game.cue');
+    await put(lib, 'psx/media/box2dfront/Game.png');
+    await put(lib, 'psx/media/images/Game-thumb.png');
+    const found = await findConsoleDirsWithMedia(lib as any, 4, {
+      resolve: async (d, path) => {
+        const r = await mediaTargetForSource(d, ['Roms', ...path.split('/').filter(Boolean)]);
+        return 'targetDir' in r ? (r as any) : null;
+      },
+    });
+    assert.equal(found.length, 1);
+    const media = await dirAt(lib, 'psx/media');
+    assert.equal(found[0].targetDir, media);
+    const plan = await planConsoleMedia(found[0].dir as any, found[0].path, {
+      romDir: found[0].romDir as any,
+      targetDir: found[0].targetDir as any,
+      direct: found[0].direct,
+    });
+    const moves = plan.actions.filter((a: any) => a.type === 'move').map((a: any) => `${a.from} -> ${a.to}`);
+    assert.deepEqual(moves, ['box2dfront/Game.png -> images/Game-image.png']);
+  } finally {
+    setLibraryResolvers(null);
+    setSeparateMediaResolvers(null, null);
+  }
+});
+
+test('tidy media, separate folders: old images/ next to the ROMs moves into <console>/media', async () => {
+  const { findConsoleDirsWithMedia, planConsoleMedia } = await import('../utils/mediaNormalize.ts');
+  setActiveStorageLayout(null);
+  const lib = new MemDir('Roms');
+  registerLibrary(lib, false);
+  setSeparateMediaResolvers(() => lib, (n) => ALIASES[n] || null);
+  try {
+    await put(lib, 'psx/Game.cue');
+    await put(lib, 'psx/images/Game-image.png');
+    await put(lib, 'psx/videos/Game-video.mp4');
+    const found = await findConsoleDirsWithMedia(lib as any, 4, {
+      resolve: async (d, path) => {
+        const r = await mediaTargetForSource(d, ['Roms', ...path.split('/').filter(Boolean)]);
+        return 'targetDir' in r ? (r as any) : null;
+      },
+    });
+    assert.equal(found.length, 1);
+    const plan = await planConsoleMedia(found[0].dir as any, found[0].path, {
+      romDir: found[0].romDir as any,
+      targetDir: found[0].targetDir as any,
+      direct: found[0].direct,
+    });
+    const moves = plan.actions.filter((a: any) => a.type === 'move').map((a: any) => `${a.from} -> ${a.to}`).sort();
+    assert.deepEqual(moves, ['images/Game-image.png -> images/Game-image.png', 'videos/Game-video.mp4 -> videos/Game-video.mp4']);
+    assert.equal(plan.targetDir, await dirAt(lib, 'psx/media'));
+  } finally {
+    setLibraryResolvers(null);
+    setSeparateMediaResolvers(null, null);
   }
 });

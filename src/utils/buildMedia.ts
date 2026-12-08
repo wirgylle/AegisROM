@@ -14,6 +14,7 @@ import {
   splitRelativeMediaPath,
 } from './gamelistXml.ts';
 import { listMediaKindDirs } from './skraperMedia.ts';
+import { mediaSearchDirsFor } from '../core/storage.ts';
 import { type MediaKind, type MediaSet, mediaSetOf } from './mediaKinds.ts';
 
 export type BuildMediaKind = 'image' | 'thumbnail' | 'marquee' | 'video';
@@ -579,9 +580,19 @@ export async function resolveGameMedia(input: ResolveGameMediaInput): Promise<Pa
   }
   if (BUILD_MEDIA_KINDS.every((k) => out[k]) || !dir) return out;
 
-  const local = await index.find(dir, romFileName, extraStems, true);
-  for (const kind of BUILD_MEDIA_KINDS) {
-    if (!out[kind] && local[kind]) out[kind] = local[kind];
+  // Все места медиа рома по ядру путей: папка медиа базы (media/… или <консоль>/media), затем рядом с ромом.
+  // Every place of the ROM's media by the path core: the library media folder, then next to the ROM.
+  let dirs: any[] = [dir];
+  try {
+    const found = await mediaSearchDirsFor(dir);
+    if (found.length) dirs = found;
+  } catch {}
+  for (const d of dirs) {
+    const local = await index.find(d, romFileName, extraStems, true);
+    for (const kind of BUILD_MEDIA_KINDS) {
+      if (!out[kind] && local[kind]) out[kind] = local[kind];
+    }
+    if (BUILD_MEDIA_KINDS.every((k) => out[k])) break;
   }
   return out;
 }

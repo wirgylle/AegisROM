@@ -135,7 +135,9 @@ test('service folder names', () => {
 test('without an active layout everything points back at the given folder', async () => {
   setActiveStorageLayout(null);
   const dir = new MemDir('snes');
-  assert.equal(await mediaHomeFor(dir, { create: true }), dir);
+  // Медиа «Отдельных папок» — <консоль>/media. / Separate-folder media: <console>/media.
+  assert.equal(await mediaHomeFor(dir), dir);
+  assert.equal(await mediaHomeFor(dir, { create: true }), dir.entries.get('media'));
   assert.equal(await scanRootFor(dir), dir);
   assert.equal(libraryDbDirFor(dir), dir);
   assert.deepEqual(pickerStartIn('export', { mode: 'readwrite' }), { mode: 'readwrite' });

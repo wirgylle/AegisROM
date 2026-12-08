@@ -1,14 +1,14 @@
 // ЯДРО ПУТЕЙ: куда класть медиа и доп. файлы, которые взяты из папки-источника.
 // Правило (Valentin, 2026-12-08): файлы ищутся только там, куда указал пользователь, а кладутся
 // по выбранной схеме в месте базы. Единая папка: <корень>/media/<путь консоли от roms/>/<вид>/…
-// (H:\AegisROM\media\3_Portable (…)\gba\images). Отдельные папки: папка консоли библиотеки
-// (D:\Roms\psx\images, как ждут ArkOS/ES). Источник вне базы в базу не превращается: медиа из
+// (H:\AegisROM\media\3_Portable (…)\gba\images). Отдельные папки: <консоль>/media библиотеки
+// (D:\Roms\psx\media). Схемы прошивок — только в выгрузке сборки. Источник вне базы в базу не превращается: медиа из
 // старой папки F:\BDRoms\psx уезжает в базу, а не раскладывается на месте.
 //
 // PATH CORE: where media and extra files taken from a source folder go. Rule: files are looked up
 // only where the user pointed, and placed by the chosen layout at the library location. Single
-// folder: <root>/media/<console path under roms/>/<kind>/… Separate folders: the library console
-// folder (as ArkOS/ES expect). A source outside the library is never tidied in place.
+// folder: <root>/media/<console path under roms/>/<kind>/… Separate folders: <console>/media of the
+// library. Firmware layouts live only in the build export. A source outside the library is never tidied in place.
 //
 // Модуль без React и без App: App регистрирует, где корень ромов и как найти папку консоли.
 // No React and no App here: App registers the ROM root and how to find a console folder.
