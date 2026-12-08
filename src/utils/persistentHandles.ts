@@ -10,6 +10,7 @@ import { MediaKindIndex, stripBlobMedia, stripMediaSuffix } from './mediaKinds';
 import { isManualFile, isNonCoverDir, manualStem } from './skraperMedia';
 import { ScanMediaIndex } from './scanMediaIndex';
 import { classifyGameMediaFile, gameMediaNameKey, NON_COVER_KINDS, type GameMediaKind } from './gameMediaKinds';
+import { openLazyFile } from './diskFile';
 
 const IDB_NAME = 'AegisROM_FS_Handles_v5';
 const IDB_STORE = 'directory_handles';
@@ -320,7 +321,9 @@ export async function collectLocalMediaFromHandle(
         } else if (entry.kind === 'file') {
           if (/\.(png|jpe?g|webp|bmp|gif|mp4|webm|mkv|pdf|txt)$/i.test(entry.name)) {
             try {
-              const f = await entry.getFile();
+              // Без чтения байтов: иначе всё медиа папки (сотни ГБ) уходит в Blob окна.
+              // No bytes read: otherwise all media of the folder (hundreds of GB) goes into window Blobs.
+              const f = await openLazyFile(entry);
               const path = prefix ? `${prefix}/${entry.name}` : entry.name;
               if (f.size > 0) registerFile(f, dirHandle.name || '', path);
             } catch {}

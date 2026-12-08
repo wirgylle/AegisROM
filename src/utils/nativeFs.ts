@@ -578,8 +578,15 @@ function installGlobals(): void {
   // Blob URLs cannot point at a lazily read file: hand out the read URL instead (supports Range for <video>).
   const origCreate = URL.createObjectURL.bind(URL);
   const origRevoke = URL.revokeObjectURL.bind(URL);
-  URL.createObjectURL = ((obj: any) =>
-    isLazyBlob(obj) ? nativeReadUrl(obj.__aegisPath) : origCreate(obj)) as typeof URL.createObjectURL;
+  // Целый файл с диска (getFile) — тоже ссылка на Go: blob:-ссылку редко отзывают, и она держит файл в
+  // хранилище Blob окна до закрытия (так копились сотни ГБ в blob_storage).
+  // A whole file from disk (getFile) also gets a Go URL: blob: URLs are rarely revoked and keep the file
+  // in the window's Blob storage until it closes (that is how blob_storage grew to hundreds of GB).
+  URL.createObjectURL = ((obj: any) => {
+    if (isLazyBlob(obj)) return nativeReadUrl(obj.__aegisPath);
+    const path = nativePathOf(obj);
+    return path ? nativeReadUrl(path) : origCreate(obj);
+  }) as typeof URL.createObjectURL;
   URL.revokeObjectURL = ((url: string) => {
     if (typeof url === 'string' && url.startsWith(`${API}/read`)) return;
     origRevoke(url);

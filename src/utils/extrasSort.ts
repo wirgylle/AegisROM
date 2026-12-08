@@ -75,6 +75,8 @@ export interface ExtrasCategoryStat {
   /** Уже лежат такие же. / Already in place. */
   same: number;
   differ: number;
+  /** Почему остаются (без места назначения), по причинам. / Why files stay (no target), by reason. */
+  missBy: Partial<Record<ExtrasMiss, number>>;
 }
 
 export interface ExtrasPlan {
@@ -399,13 +401,16 @@ export function summarize(items: ExtrasItem[]): ExtrasPlan {
   let bytes = 0;
   for (const it of items) {
     let s = map.get(it.category);
-    if (!s) map.set(it.category, (s = { id: it.category, count: 0, bytes: 0, placeable: 0, placeableBytes: 0, same: 0, differ: 0 }));
+    if (!s) map.set(it.category, (s = { id: it.category, count: 0, bytes: 0, placeable: 0, placeableBytes: 0, same: 0, differ: 0, missBy: {} }));
     s.count++;
     s.bytes += it.size;
     bytes += it.size;
     if (it.target) {
       s.placeable++;
       s.placeableBytes += it.size;
+    } else {
+      const why = it.miss || 'unknown';
+      s.missBy[why] = (s.missBy[why] || 0) + 1;
     }
     if (it.state === 'same') s.same++;
     if (it.state === 'differ') s.differ++;

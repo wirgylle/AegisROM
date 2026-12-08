@@ -12,6 +12,7 @@
 import { normalizeGamelistPath, parseGamelistEntries, unescapeXml } from './gamelistXml.ts';
 import type { MediaSlot } from './scrapePlan';
 import { isNonCoverDir } from './skraperMedia.ts';
+import { openLazyFile } from './diskFile.ts';
 
 // Минимум интерфейса File System Access, который нам нужен (и нативный шим, и браузер).
 // The File System Access subset we need (both the native shim and the browser).
@@ -308,7 +309,7 @@ export async function readLocalMedia(
   let path = entry.path;
   let viaLink = false;
   for (let hop = 0; hop <= 4; hop++) {
-    const buf = await (await handle.getFile()).arrayBuffer();
+    const buf = await (await openLazyFile(handle)).arrayBuffer();
     const target = symlinkTarget(buf);
     if (!target) return { status: 'ok', buf, viaLink };
     const next = joinLinkPath(path, target);

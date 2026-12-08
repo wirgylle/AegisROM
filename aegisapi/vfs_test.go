@@ -1,6 +1,7 @@
 package aegisapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -188,5 +189,42 @@ func TestVFSChunkedWrite(t *testing.T) {
 	}
 	if rec := vfsDo(mux, http.MethodPut, "/api/native/vfs/write?path="+q(file)+"&upload=../x&offset=0", "x"); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad id: %d", rec.Code)
+	}
+}
+
+// Сравнение файлов на диске без чтения в окно. / On-disk file comparison without reading into the window.
+func TestVFSSameComparesBytes(t *testing.T) {
+	mux, root := newVFSTestMux(t)
+	vfsDo(mux, http.MethodPost, "/api/native/vfs/pick", `{}`)
+	write := func(name string, data []byte) string {
+		p := filepath.Join(root, name)
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	big := bytes.Repeat([]byte("A"), copyBufSize+17)
+	other := append([]byte(nil), big...)
+	other[len(other)-1] = 'B'
+	a := write("a.png", big)
+	b := write("b.png", append([]byte(nil), big...))
+	c := write("c.png", other)
+	d := write("d.png", []byte("short"))
+	cases := []struct {
+		x, y string
+		want string
+	}{
+		{a, b, `"same":true`},
+		{a, c, `"same":false`},
+		{a, d, `"same":false`},
+	}
+	for _, tc := range cases {
+		rec := vfsDo(mux, http.MethodGet, "/api/native/vfs/same?a="+q(tc.x)+"&b="+q(tc.y), "")
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Fatalf("%s vs %s: %d %s", tc.x, tc.y, rec.Code, rec.Body)
+		}
+	}
+	if rec := vfsDo(mux, http.MethodGet, "/api/native/vfs/same?a="+q(a)+"&b="+q("/etc/passwd"), ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("outside roots must be refused: %d", rec.Code)
 	}
 }
