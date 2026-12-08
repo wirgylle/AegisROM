@@ -29,6 +29,9 @@ export interface BuildExportOptions {
   writeGamelist: boolean;
   /** Сохранения (.srm, .sav…) туда и обратно, см. utils/saveFiles.ts. / Saves both ways. */
   syncSaves: boolean;
+  /** Компоновка медиа на устройстве, выбранная в окне выгрузки (решение №7); пусто — как у профиля.
+   *  The device media layout picked in the export window; empty: the profile's own. */
+  mediaLayout?: MediaLayout;
 }
 
 export const DEFAULT_BUILD_EXPORT_OPTIONS: BuildExportOptions = {

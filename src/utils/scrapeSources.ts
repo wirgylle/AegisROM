@@ -27,7 +27,9 @@ export interface ScrapeSourceChoice {
 }
 
 export function defaultSourceChoice(): ScrapeSourceChoice {
-  return { order: ['libretro', 'screenscraper', 'local'], enabled: ['libretro', 'screenscraper'], fallback: true };
+  // Папка Skraper/ES-DE первой (решение №20): если она задана, медиа берётся сначала из неё.
+  // The Skraper/ES-DE folder first: when set, media comes from it first.
+  return { order: ['local', 'libretro', 'screenscraper'], enabled: ['local', 'libretro', 'screenscraper'], fallback: true };
 }
 
 export function normalizeSourceChoice(raw: unknown): ScrapeSourceChoice {
@@ -88,7 +90,11 @@ export interface SourcePlan {
 export function planSources(c: ScrapeSourceChoice, status: SourceStatus): SourcePlan {
   const run: ScrapeSourceId[] = [];
   const skipped: SourcePlan['skipped'] = [];
-  for (const id of c.order) {
+  // Заданная папка Skraper всегда идёт первой. / A set Skraper folder always goes first.
+  const order: ScrapeSourceId[] = c.enabled.includes('local') && status.local === 'ready'
+    ? ['local', ...c.order.filter((x) => x !== 'local')]
+    : c.order;
+  for (const id of order) {
     if (!c.enabled.includes(id)) continue;
     if (status[id] !== 'ready') {
       skipped.push({ id, state: status[id] });
