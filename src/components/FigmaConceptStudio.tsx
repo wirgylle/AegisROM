@@ -419,6 +419,8 @@ interface FigmaConceptStudioProps {
     rows: UnifiedGameRow[];
   } | null>;
   lastScanMode?: 'append' | 'replace';
+  /** Скан флешки или чужой папки: своя база вместо базы папки (решение №1). / A separate base for a foreign scan. */
+  scanTargetDb?: { id: string; name: string } | null;
   scanRevision?: number;
   onOrganizeCatalog?: (ids?: string[]) => void;
   onGroupMultiDiscFolders?: () => void;
@@ -830,6 +832,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   onAddFolderToLibrary,
   onScanExternalSourceForDiff,
   lastScanMode = 'append',
+  scanTargetDb = null,
   scanRevision = 0,
   onOrganizeCatalog,
   onGroupMultiDiscFolders,
@@ -1531,9 +1534,13 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       return;
     }
 
+    // Флешка и чужая папка — своя база, база папки (db_scanned_live) и её файл не меняются.
+    // SD card and foreign folders: their own base; the folder base and its file stay untouched.
+    const foreignDb = scanTargetDb;
     setSavedDatabases((prev) => {
-      const targetId =
-        lastScanMode === 'append' && prev.some((d) => d.id === activeDbId && d.id !== 'db_master_full' && d.id !== 'db_portable_retro')
+      const targetId = foreignDb
+        ? foreignDb.id
+        : lastScanMode === 'append' && prev.some((d) => d.id === activeDbId && d.id !== 'db_master_full' && d.id !== 'db_portable_retro' && !d.id.startsWith('db_scan_'))
           ? activeDbId
           : 'db_scanned_live';
 
@@ -1553,8 +1560,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         nextRows = Array.from(mapByKey.values());
       }
 
-      const scanDbName =
-        targetId === 'db_scanned_live'
+      const scanDbName = foreignDb
+        ? foreignDb.name
+        : targetId === 'db_scanned_live'
           ? tf('lib.scannedDbTitle', {
               folder: selectedFolderName || t('app.defaultFolderLabel'),
             })
@@ -1563,7 +1571,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       const nextEntry: NamedDatabaseEntry = {
         id: targetId,
         name: scanDbName,
-        pathHint: existingTarget?.pathHint || `${selectedFolderName || libraryPath}/aegisrom_db.json`,
+        pathHint: foreignDb
+          ? foreignDb.name
+          : existingTarget?.pathHint || `${selectedFolderName || libraryPath}/aegisrom_db.json`,
         updatedAt: nowTime,
         rows: nextRows,
       };
@@ -1574,7 +1584,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       return nextList;
     });
 
-    if (
+    if (foreignDb) {
+      if (activeDbId !== foreignDb.id) setActiveDbId(foreignDb.id);
+    } else if (
       lastScanMode === 'replace' ||
       activeDbId === 'db_master_full' ||
       activeDbId === 'db_portable_retro'
@@ -1582,7 +1594,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       setActiveDbId('db_scanned_live');
     }
     setActiveSidebarFilterKey('ALL');
-  }, [scannedRows, scanRevision, lastScanMode, selectedFolderName, libraryPath]);
+  }, [scannedRows, scanRevision, lastScanMode, selectedFolderName, libraryPath, scanTargetDb]);
 
   // Apply selective sync diff changes (from SyncDiffModal) into active DB cleanly
   const handleApplyLibrarySyncEntries = (

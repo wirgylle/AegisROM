@@ -176,6 +176,44 @@ export function subscribeStorageLayout(fn: () => void): () => void {
   };
 }
 
+// ---------- запрет записи без корня базы / no writes without the library root ----------
+// Решение Valentin (2026-12-08, план 1.1): база «Папки рядом», а корень в сеансе не включён (нет доступа) —
+// файловые операции запрещены с понятным сообщением, а не идут молча как «отдельные папки».
+// A "folders side by side" library whose root is not switched on in this session: file operations are
+// refused with a clear message instead of silently running as separate folders.
+
+let layoutBlockCheck: (() => string | null) | null = null;
+
+/** App сообщает, почему запись запрещена (имя корня) или null. / App registers why writes are refused. */
+export function setLayoutWriteGuard(fn: (() => string | null) | null): void {
+  layoutBlockCheck = fn;
+  mediaDirCache.clear();
+}
+
+/** Имя недоступного корня базы, если запись сейчас запрещена, иначе null. / The unavailable root, or null. */
+export function layoutWriteBlocked(): string | null {
+  if (active) return null;
+  try {
+    return layoutBlockCheck ? layoutBlockCheck() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Компоновка базы для записи в aegisrom_db.json. / The library layout stored in aegisrom_db.json. */
+export interface LibraryLayoutInfo {
+  mode: StorageMode;
+  /** Имя корня (единая папка) или папки библиотеки. / The root (single folder) or library folder name. */
+  root: string;
+  catalogMode?: string;
+}
+
+/** Компоновка текущей базы: единая папка — по активной раскладке. / The current library layout. */
+export function currentLibraryLayout(libraryName: string, catalogMode?: string): LibraryLayoutInfo {
+  if (active) return { mode: 'unified', root: String(active.root?.name || ''), catalogMode: active.marker?.catalogMode || catalogMode };
+  return { mode: 'separate', root: libraryName, ...(catalogMode ? { catalogMode } : {}) };
+}
+
 /** Папка раскладки или null в режиме «Отдельные папки». / A layout folder, or null in separate mode. */
 export function layoutDir(id: LayoutDirId): any | null {
   return active?.dirs[id] || null;
@@ -214,7 +252,7 @@ export function setSeparateMediaResolvers(romsRoot: (() => any | null) | null, c
 }
 
 /** Папка консоли для папки рома и путь рома внутри неё. / The console folder for a ROM folder and the rest of the path. */
-async function separateConsoleOf(romDir: any): Promise<{ consoleDir: any; rest: string[] }> {
+async function separateConsoleOf(romDir: any): Promise<{ consoleDir: any; rest: string[] } | null> {
   const root = separateRomsRoot?.() || null;
   const isConsole = (n: string) => Boolean(consoleNameOf && consoleNameOf(String(n || '').toLowerCase()));
   const segs = root ? await resolveUnder(root, romDir) : null;
@@ -235,12 +273,18 @@ async function separateConsoleOf(romDir: any): Promise<{ consoleDir: any; rest: 
       } catch {}
     }
   }
+  // Консоль не найдена: папка рома сама папка консоли, только если её имя — консоль (или имена консолей
+  // не заданы). Иначе места по компоновке нет — не писать (00-storage-order, 0.3 п.3).
+  // No console found: the ROM folder is the console only when its name is one; otherwise there is no place.
+  if (consoleNameOf && !isConsole(romDir?.name)) return null;
   return { consoleDir: romDir, rest: [] };
 }
 
 /** <консоль>/media/<путь>: с create создаётся, без create — null, если её нет. / <console>/media/<path>. */
 async function separateMediaHome(romDir: any, create: boolean): Promise<any | null> {
-  const { consoleDir, rest } = await separateConsoleOf(romDir);
+  const found = await separateConsoleOf(romDir);
+  if (!found) return null;
+  const { consoleDir, rest } = found;
   const path = [SEPARATE_MEDIA_DIR, ...mirrorMediaSegments(rest)];
   const key = `sep|${create ? 1 : 0}|${typeof consoleDir?.path === 'string' ? consoleDir.path : ''}|${String(consoleDir?.name || '')}|${path.join('/')}`.toLowerCase();
   if (typeof consoleDir?.path === 'string' && consoleDir.path) {
@@ -350,6 +394,8 @@ async function activeRomsSegs(romDir: any): Promise<string[] | null> {
  */
 async function layoutMediaDir(romDir: any, create: boolean): Promise<any | null> {
   if (!romDir) return null;
+  // Корень базы «Папки рядом» не включён: писать некуда. / The single-folder root is off: nowhere to write.
+  if (create && layoutWriteBlocked()) return null;
   const layout = active;
   const segs = await activeRomsSegs(romDir);
   if (layout && segs) {
