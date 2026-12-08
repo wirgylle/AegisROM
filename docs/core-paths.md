@@ -15,9 +15,44 @@
 | `resolvePickedFolder(папка)` | Выбранная папка: корень единой папки (есть `aegisrom-layout.json`) → её `roms/`, раскладка включается |
 | `isInsideActiveLayout(папка)` | Внутри ли папка активной единой папки |
 | `serviceDirFor` / `serviceDirWithLegacy` | Служебные данные приложения: `base/saves-history/<путь>` (история сохранений), `base/media-versions/<путь>` (версии медиа). Старые `.aegis-saves`/`.aegis-media` в `roms/` и `media/` переносятся туда при первом обращении. Вне единой папки — старые имена |
+| `mediaTargetForSource` (`src/core/mediaTarget.ts`) | Куда класть медиа из папки-источника: папка внутри базы → её папка медиа; вне базы → папка консоли базы по схеме (консоль по пути источника). Консоль не понять — пропуск, на месте не раскладывается |
+| `carryMediaWithRom` (`src/core/mediaCarry.ts`) | Медиа едет за ромом при переименовании/переносе: из всех мест (`mediaSearchDirsFor`, включая `media/<вид>` Skraper рядом с ромом) только в `mediaWriteDirFor` назначения. Существующий файл не затирается |
 | `catalogSegments` (`src/utils/catalogLayout.ts`) | Путь папки консоли по схеме (по консолям / битность → консоль) |
 
 То же для Go (десктоп): `aegisapi.LayoutMediaDirForRomDir` (зеркало `media/`), `siblingMediaRoot`.
+
+### Правило для всех инструментов
+
+Файлы **ищутся только там, куда указал пользователь** (папка-источник), а **кладутся по выбранной схеме в месте базы**.
+Пишет только ядро: `mediaWriteDirFor`, `mediaTargetForSource`, `carryMediaWithRom`, `serviceDirFor`, `libraryDbDirFor`.
+
+Где лежит медиа по схеме:
+
+- **Единая папка** (пример `H:\AegisROM`): `H:\AegisROM\media\<путь консоли от roms\>\<вид>\…`, путь консоли по `catalogMode`
+  (`битность → консоль`: `media\4_32_64bit\psx\images\Игра-image.png`). Ром вне `roms\` — медиа не пишется вообще.
+- **Отдельные папки** (пример `D:\Roms`): папка консоли библиотеки, `D:\Roms\psx\images|marquees|videos|manuals\…`
+  (так ждут ArkOS/ES и `gamelist.xml` с путями `./images/…`). `media\<вид>` Skraper внутри папки консоли читается, при
+  переименовании остаётся `media\<вид>`.
+
+| Инструмент | Откуда берёт | Куда пишет |
+| --- | --- | --- |
+| Скан | выбранная папка (корень единой папки → `roms\`) | только файл библиотеки `base\aegisrom_db.json` (`libraryDbDirFor`); BIOS — не в базу |
+| Скраппер (сеть, Libretro/ScreenScraper) | ромы базы | `mediaWriteDirFor(папка рома)`; ром вне `roms\` — пропуск |
+| Скраппер: дозагрузка из папки Skraper/ES-DE | указанная папка источника | `mediaWriteDirFor(папка рома)`; вне базы — пропуск |
+| Разобрать медиа («Упорядочить медиа») | только выбранная папка | `mediaTargetForSource`: внутри базы — её папка медиа, вне базы — папка консоли базы по схеме; консоль не понять — пропуск (список в окне) |
+| Разобрать доп. файлы | только выбранная папка | медиа — `mediaMirrorDirFor` рома базы; сохранения — рядом с ромом; патчи/хаки — `<консоль>\patch`, `<консоль>\hackroms`; BIOS/темы/эмуляторы — `bios\`, `themes\`, `emuls\` |
+| Комбайн (разбор буфера) и мастер (перенос в базу) | папка буфера / папки шага мастера | ромы — `roms\<схема>`, медиа — `mediaWriteDirFor` той папки; ром уже в базе — медиа к нему только если он внутри `roms\`, иначе по схеме |
+| Сортировка по правилам, 1G1R, хаки → hackroms, перенос рома, раскладка каталога | ромы базы | ромы — по схеме; медиа — `carryMediaWithRom` (все места → папка медиа назначения) |
+| Переименование (нумерованные, по XML, онлайн, кнопка у рома) | ромы базы | на месте; медиа — `carryMediaWithRom` (раньше только `images/marquees/videos` с фиксированными суффиксами и одно место) |
+| «Добавить медиа» у рома | файл от пользователя | `mediaWriteDirFor`; ром вне базы — ошибка, рядом с ромом не пишется |
+| Сохранения | эмулятор / флешка / WebDAV | рядом с ромом (так ищут эмуляторы); история — `base\saves-history\<путь>` |
+| Версии медиа | — | `base\media-versions\<путь от media>` |
+| Патчер | ром + патч | `<папка рома>\hackroms`, патч в `<папка рома>\patch` |
+| Сборки, Конвертер | ромы базы | выбранная папка выгрузки / флешка, по схеме прошивки (не схема базы) |
+| Починка флешки, фантомные папки | флешка | флешка, по схеме прошивки |
+
+Не через ядро (известно): классический Win32-интерфейс `cmd/aegis-gui/main.go` (веб-интерфейс его не использует);
+`gamelist.xml` в `roms\` единой папки пишется со старыми путями `./images/…`.
 
 ### Файл библиотеки (`src/core/libraryFile.ts`)
 
@@ -46,7 +81,7 @@
 
 ### Проверка
 
-- `npm test` — `src/core/core.test.ts`, `src/core/storage.test.ts`.
+- `npm test` — `src/core/core.test.ts`, `src/core/storage.test.ts`, `src/core/mediaPaths.test.ts` (правило путей для инструментов).
 - `go test ./aegisapi/` — `TestGameMediaSingleFolderMirror`.
 - `npx vite --port 5179`, затем `node scripts/core-paths-check.cjs` (OPFS): выбор корня, файл в `base/`,
   чистый корень, «Медиа игры» из `media/`, загрузка библиотеки из файла после перезапуска.
@@ -71,5 +106,12 @@ exists; with access the library loads from the folder file and changes to the fo
 written back (4 s delay, never before the file was read). Switching on a single folder tidies old bug
 traces (a stray root `aegisrom_db.json` goes to `base/`, empty `images/ marquees/ videos/` and `roms/roms`
 are removed) and relinks saved folders that point outside it to its `roms/`.
+
+Rule for every tool: files are **read only where the user pointed** and **written by the chosen layout at the library
+location**. Single folder: `<root>/media/<console path under roms/>/<kind>/…`; a ROM outside `roms/` gets no media.
+Separate folders: the library console folder (`D:\Roms\psx\images|marquees|videos|manuals`, as ArkOS/ES expect).
+`mediaTargetForSource` (`src/core/mediaTarget.ts`) maps a source folder to the library (unknown console: skipped, never
+tidied in place); `carryMediaWithRom` (`src/core/mediaCarry.ts`) moves a ROM's media from every place into the
+destination's media folder on rename and move. The per-tool table is in the RU section above.
 
 Checks: `npm test`, `go test ./aegisapi/`, `node scripts/core-paths-check.cjs` (vite on :5179).

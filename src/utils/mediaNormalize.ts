@@ -409,15 +409,27 @@ async function hasRomFiles(d: NormDir): Promise<boolean> {
  * (Skraper, any depth up to maxDepth), and a root media/ or downloaded_media/ with a per-console tree
  * (ES-DE), matched to ROM folders by path. targetFor gives the project layout folder for a ROM folder.
  */
+/**
+ * Цель для папки-источника (ядро путей, src/core/mediaTarget.ts): srcRomDir — папка ромов в источнике
+ * или null (в источнике только media/), path — путь внутри источника. null — писать некуда (вне базы,
+ * консоль не понять): папка пропускается, на месте не раскладывается.
+ * The target for a source folder (path core). null: nowhere to write, the folder is skipped.
+ */
+export type TidyTargetResolver = (
+  srcRomDir: NormDir | null,
+  path: string
+) => Promise<{ targetDir: NormDir; romDir: NormDir } | null>;
+
 export async function findConsoleDirsWithMedia(
   root: NormDir,
   maxDepth = 4,
-  targetFor?: (romDir: NormDir) => Promise<NormDir>
+  targetFor?: ((romDir: NormDir) => Promise<NormDir>) | { resolve: TidyTargetResolver; onSkip?: (path: string) => void }
 ): Promise<TidySource[]> {
   const out: TidySource[] = [];
   const romDirs = new Map<string, NormDir>(); // область → папка ромов / scope → ROM folder
   const rootContainers: Array<{ dir: NormDir; name: string }> = [];
-  const target = async (d: NormDir) => (targetFor ? await targetFor(d).catch(() => d) : d);
+  const resolver = targetFor && typeof targetFor === 'object' ? targetFor : null;
+  const target = async (d: NormDir) => (typeof targetFor === 'function' ? await targetFor(d).catch(() => d) : d);
   const visit = async (d: NormDir, path: string, depth: number) => {
     let hasMedia = false;
     const subs: NormDir[] = [];
@@ -436,8 +448,15 @@ export async function findConsoleDirsWithMedia(
     }
     // Корень с одной лишь media/ (без ромов) — это источник случая 2. / A root with only media/ is case 2.
     if (hasMedia && (depth > 0 || romsHere)) {
-      const t = await target(d);
-      out.push((await sameDirEntry(t, d)) ? { dir: d, path } : { dir: d, path, targetDir: t });
+      if (resolver) {
+        const r = await resolver.resolve(d, path).catch(() => null);
+        if (!r) resolver.onSkip?.(path || d.name);
+        else if (await sameDirEntry(r.targetDir, d)) out.push({ dir: d, path });
+        else out.push({ dir: d, path, targetDir: r.targetDir, ...(r.romDir !== d ? { romDir: r.romDir } : {}) });
+      } else {
+        const t = await target(d);
+        out.push((await sameDirEntry(t, d)) ? { dir: d, path } : { dir: d, path, targetDir: t });
+      }
     }
     if (depth >= maxDepth) return;
     for (const s of subs) await visit(s, path ? `${path}/${s.name}` : s.name, depth + 1);
@@ -458,8 +477,16 @@ export async function findConsoleDirsWithMedia(
     }
     if (kindDirs + layoutDirs > 0 && rel) {
       const key = mediaScopeOf(`${rel}/x`).join('/');
-      const romDir = romDirs.get(key);
-      if (romDir) {
+      const srcRomDir = romDirs.get(key) || null;
+      if (resolver) {
+        const r = await resolver.resolve(srcRomDir, `${prefix}/${rel}`).catch(() => null);
+        if (!r) resolver.onSkip?.(`${prefix}/${rel}`);
+        else {
+          const same = await sameDirEntry(r.targetDir, d);
+          if (kindDirs > 0 || !same) out.push({ dir: d, path: `${prefix}/${rel}`, romDir: r.romDir, targetDir: r.targetDir, direct: true });
+        }
+      } else if (srcRomDir) {
+        const romDir = srcRomDir;
         const t = await target(romDir);
         // Только images/, videos/… в самой цели — уже раскладка проекта. / Only the layout in the target itself: nothing to do.
         const same = await sameDirEntry(t, d);

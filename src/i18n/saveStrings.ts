@@ -16,6 +16,8 @@ const EN: Dict = {
   'sv.logWritten': '{title}: save written to {name}',
   'sv.logWrittenBackup': '{title}: save written to {name}, previous version kept as {backup}',
   // Переименование и 1G1R (шаг 2). / Rename and 1G1R (step 2).
+  'core.mediaLeftLog': '{name}: {count} media file(s) stayed in place: the destination is outside the library layout or a file with that name is already there',
+  'core.mediaOutside': 'The game is outside the library folders (roms/), media is not written next to it',
   'sv.carryLog': 'Saves follow the ROM: {from} → {to} ({count} file(s), a copy is in history)',
   'sv.carryConflictLog': 'Saves follow the ROM: {from} → {to} ({count} file(s)); the new name already had a save, the newer one stays and both are in history',
   'sv.keptLog': 'Saves of the removed duplicate {from} moved to the kept version {to} ({count} file(s), copies in history)',
@@ -62,6 +64,8 @@ const RU: Dict = {
   'sv.noState': 'Сохранённого состояния пока нет ({name})',
   'sv.logWritten': '{title}: сохранение записано в {name}',
   'sv.logWrittenBackup': '{title}: сохранение записано в {name}, прошлая версия сохранена как {backup}',
+  'core.mediaLeftLog': '{name}: медиа осталось на месте ({count}): назначение вне схемы базы или там уже есть файл с таким именем',
+  'core.mediaOutside': 'Игра лежит вне папок базы (roms/), медиа рядом с ней не пишется',
   'sv.carryLog': 'Сохранения переехали за ромом: {from} → {to} (файлов: {count}, копия в истории)',
   'sv.carryConflictLog': 'Сохранения переехали за ромом: {from} → {to} (файлов: {count}); у нового имени уже было сохранение, осталось более новое, оба в истории',
   'sv.keptLog': 'Сохранения убранного дубля {from} перенесены к оставленной версии {to} (файлов: {count}, копии в истории)',

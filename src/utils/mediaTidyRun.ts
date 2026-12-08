@@ -10,6 +10,7 @@ import {
   findConsoleDirsWithMedia,
   planConsoleMedia,
   type ConsoleNormPlan,
+  type TidyTargetResolver,
 } from './mediaNormalize';
 
 export type TidyPhase = 'idle' | 'planning' | 'planned' | 'applying' | 'done' | 'stopped' | 'error';
@@ -23,6 +24,8 @@ export interface TidyRunState {
   /** Текущий файл или консоль. / The current file or console. */
   current: string;
   plans: ConsoleNormPlan[] | null;
+  /** Папки источника, которым некуда писать по схеме базы (пропущены). / Source folders skipped. */
+  skipped: string[];
   result: { moved: number; deleted: number; failed: number } | null;
   error: string;
   /** Плашка скрыта пользователем. / The corner panel was hidden by the user. */
@@ -37,6 +40,7 @@ const INITIAL: TidyRunState = {
   total: 0,
   current: '',
   plans: null,
+  skipped: [],
   result: null,
   error: '',
   panelHidden: false,
@@ -79,14 +83,20 @@ export async function startTidyPlan(
   root: any,
   // Папка раскладки проекта для папки ромов (в «Единой папке» — зеркало в media/).
   // The project layout folder for a ROM folder (the media/ mirror in single-folder mode).
-  opts: { targetFor?: (romDir: any) => Promise<any> } = {}
+  opts: { targetFor?: (romDir: any) => Promise<any>; resolve?: TidyTargetResolver } = {}
 ): Promise<void> {
   if (isTidyBusy()) return;
   controller = new AbortController();
   const signal = controller.signal;
   set({ ...INITIAL, phase: 'planning', rootName: root?.name || '', startedAt: Date.now() });
   try {
-    const consoles = await findConsoleDirsWithMedia(root, 4, opts.targetFor);
+    const skipped: string[] = [];
+    const consoles = await findConsoleDirsWithMedia(
+      root,
+      4,
+      opts.resolve ? { resolve: opts.resolve, onSkip: (p) => skipped.push(p) } : opts.targetFor
+    );
+    set({ skipped });
     let total = 0;
     for (const c of consoles) {
       set({ current: c.path || root.name }, false);
