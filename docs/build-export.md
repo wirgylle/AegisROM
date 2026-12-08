@@ -24,6 +24,8 @@
 6. **Продолжение.** Повторный запуск в ту же папку с галкой «Пропускать файлы, которые уже есть»: копии с тем же размером пропускаются, готовые конвертации берутся из журнала `aegisrom_build_progress.json` (если файл на месте и не пустой).
 7. **Отчёт** `aegisrom_build_report.txt` в корне сборки: таймауты, ошибки, пропуски, что не сделано из-за остановки.
 8. **chdman пишет сразу на диск** (нативное окно): страница передаёт `outDir`, Go переносит результат в папку сборки и отвечает коротким JSON. Путь проверяется по выбранным пользователем папкам.
+9. **Корень флешки R36S** (`src/utils/deviceRoot.ts`). Пути профиля R36S начинаются с `EASYROMS/`, а EASYROMS — это сам раздел флешки. Если выбранная папка называется EASYROMS или в ней уже есть хотя бы две папки раздела (psx, bios, tools…), `EASYROMS/…` ведёт в неё саму: ромы ложатся в `psx/`, а не в `EASYROMS/psx/`. В пустой папке на ПК EASYROMS создаётся внутри, как раньше. BIOS и порты идут в тот же раздел, что и ромы. Вложенная `EASYROMS/` от прошлых выгрузок не трогается, в журнал пишется предупреждение; «Обновить из библиотеки» для сборки, чьи ромы лежат в такой вложенной папке, продолжает работать с ней.
+10. **Проверка результата chdman.** Если после ответа Go файла в папке сборки нет, игра считается ошибкой, а не «сконвертировано».
 
 ### Проверено
 
@@ -53,6 +55,8 @@
 6. **Resume.** Run again into the same folder with "Skip files that are already in the build folder": same-size copies are skipped, finished conversions come from the `aegisrom_build_progress.json` journal (when the file is in place and not empty).
 7. **Report** `aegisrom_build_report.txt` in the build root: timeouts, errors, skips, what was not done because of a stop.
 8. **chdman writes straight to disk** (native window): the page sends `outDir`, Go moves the output into the build folder and answers with short JSON. The path is checked against the folders the user picked.
+9. **R36S card root** (`src/utils/deviceRoot.ts`). R36S profile paths start with `EASYROMS/`, and EASYROMS is the card partition itself. When the picked folder is named EASYROMS or already has at least two partition folders (psx, bios, tools…), `EASYROMS/…` leads into the folder itself: ROMs land in `psx/`, not `EASYROMS/psx/`. In an empty PC folder EASYROMS is created inside as before. BIOS and ports go to the same partition as the ROMs. A nested `EASYROMS/` from earlier exports is left alone and the log warns about it; "Update from library" for a build whose ROMs sit in such a nested folder keeps working with it.
+10. **chdman output check.** If the file is not in the build folder after Go answers, the game counts as an error, not as "converted".
 
 ### Verified
 
