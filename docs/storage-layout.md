@@ -1,60 +1,67 @@
-# Режим хранения «Единая папка» / "Single folder" storage mode
+# Хранение библиотеки / Library storage
 
 ## RU
 
-Два режима, выбор в «Настройки → Хранение» и на втором шаге мастера первоначальной настройки:
+У базы две компоновки, третьей нет. Выбор в «Настройки → Хранение» и в мастере первоначальной настройки.
 
-- **Отдельные папки** (по умолчанию, как было раньше). Папка файла библиотеки, папка ромов, BIOS, выгрузка и прочее выбираются по отдельности. Медиа лежит рядом с ромами (`<консоль>/images`, `videos`, `marquees`, Skraper `media/*`).
-- **Единая папка.** Одна корневая папка, внутри которой AegisROM создаёт:
-
-| Папка | Что лежит | Кто пользуется |
+| Компоновка | Ромы | Медиа |
 |---|---|---|
-| `roms/` | ромы; внутри по консолям или «битность → консоль» (настройка «Схема каталогов», `catalogMode`) | скан, сортировка, комбайн, переименование |
-| `media/` | медиа с той же иерархией, что `roms/`: `roms/16bit/snes/x.sfc` → `media/16bit/snes/images/x-image.png` | скраппер пишет сюда, скан и загрузка базы читают отсюда |
-| `bios/` | BIOS | папка раздела BIOS по умолчанию; скан игр её не трогает |
-| `emuls/` | эмуляторы | пока только создаётся (выбор exe идёт через Go-диалог) |
-| `base/` | `aegisrom_db.json` | сохранение и чтение файла библиотеки |
-| `data/` | DAT No-Intro / Redump | при включении режима DAT из `data/` загружаются в приложение, загруженные и скачанные DAT копируются в `data/` |
-| `export/` | выгрузка сборок | окно выбора папки при выгрузке и синхронизации сборки открывается здесь |
-| `themes/` | архивы скачанных тем (`Название.ключ.zip`) | «Скачать темы» и «Загрузить на флешку» сначала берут тему отсюда, скачанная кладётся сюда |
-| `tools/` | внешние утилиты (`chdman.exe` / `chdman`) | конвертер и «Проверка ромов» ищут chdman здесь первым делом (см. ниже) |
+| **Отдельные папки** («консоль: ромы + медиа») | `<библиотека>/<консоль>/<ром>` | `<библиотека>/<консоль>/media/<вид>/<имя рома>.<расш>` |
+| **Единая папка** («папки рядом») | `<корень>/roms/<путь консоли>/<ром>` | `<корень>/media/<путь консоли>/<вид>/<имя рома>.<расш>` |
 
-### Поиск chdman / chdman lookup
+- `<путь консоли>` зависит от «Схемы каталогов» (`catalogMode`): `<консоль>` или `<битность>/<консоль>`.
+- Вложенные папки ромов (`hackroms/`, папка многодисковой игры) повторяются под медиа: `<консоль>/media/hackroms/<вид>/…` или `media/<путь консоли>/hackroms/<вид>/…`.
+- `<вид>` — папки видов, как у Skraper: `boxes`, `box3d`, `boxback`, `images`, `screenshot`, `titlescreens`, `wheels`, `screenmarquee`, `steamgrid`, `fanart`, `support`, `supporttexture`, `maps`, `bezels`, `videos`, `manuals`, `tipsandtricks`. Имя файла = имя рома, без суффиксов `-image`, `-thumb`.
 
-Порядок: `<корень>/tools` единой папки → папка tools, указанная вручную в «Настройки → Хранение» (режим «Отдельные папки») → файл, выбранный кнопкой в «Сборки и Конвертер» (`chdman_path.txt`) → папка `tools` приложения (AppData\AegisROM\tools, на macOS папка данных) → рядом с exe → известные места (RetroArch, MAME, Homebrew) → PATH. Путь `tools/` фронтенд отправляет в Go (`POST /api/native/tools/dir {"kind":"root"|"manual","path"}`), Go хранит его в `<appTools>/tools_dirs.json`. `/api/native/converter/status` возвращает `chdmanPath`, `chdmanSource` (откуда взят) и `toolsDir` (куда класть, если нет). Код: `aegisapi/tools.go`, `src/utils/toolsDir.ts`, `src/components/ToolsFolderSetting.tsx`.
+### Что не лежит в базе
 
-Order: single-folder `<root>/tools` → the tools folder set by hand in Settings → Storage (separate-folders mode) → the file picked in Builds & Converter → the app's own `tools` folder → next to the exe → known places → PATH. Only chdman is looked up today; other tools (maxcso etc.) are not called by the app yet.
+- Папок медиа рядом с ромами (`<консоль>/images`, `marquees`, `videos`, `boxes`…) приложение не создаёт и туда не пишет. Старые такие файлы читаются и переносятся «Упорядочить медиа» или переименованием.
+- `gamelist.xml` в папках ромов не пишется. Раскладки устройств (`images/<ром>-image.png`, `marquees/`, `covers/`, `Imgs/`, `gamelist.xml`) создаёт только выгрузка сборки; компоновку медиа выбирают в диалоге выгрузки.
+- Исключение — сохранения: они лежат рядом с ромом, так их ищут эмуляторы ([saves.md](saves.md)).
 
-В корне лежит метка `aegisrom-layout.json` (`app`, `layout: 1`, `catalogMode`, `createdAt`). По ней приложение узнаёт корень: если выбрать корень как папку библиотеки или скана, используется его `roms/`.
+### Папки единой папки
 
-### Как устроено в коде
+| Папка | Что лежит |
+|---|---|
+| `roms/` | ромы |
+| `media/` | медиа по схеме выше |
+| `base/` | `aegisrom_db.json`, `aegisrom_undo.json` (журнал «Отменить»), `saves-history/`, `media-versions/` |
+| `bios/` | BIOS; скан игр её не трогает |
+| `emuls/` | эмуляторы |
+| `data/` | DAT No-Intro / Redump |
+| `export/` | выгрузка сборок |
+| `themes/` | архивы скачанных тем |
+| `tools/` | внешние утилиты (`chdman`) |
 
-- `src/utils/storageLayout.ts` — создание структуры (`ensureStorageLayout`), открытие (`openStorageLayout`), активная раскладка (`setActiveStorageLayout` / `getActiveStorageLayout`) и функции, которые без активной раскладки возвращают исходную папку: `mediaHomeFor`, `scanRootFor`, `libraryDbDirFor`, `pickerStartIn`, кеш тем `readThemeCache` / `writeThemeCache`.
-- Корень хранится в IndexedDB под ключом `aegis_root`, режим — в настройках (`storageMode`). При запуске корень включается, только если в настройках выбран «Единая папка».
-- При включении `library_root`, `scan_root`, `sort_target`, `combine_target` указывают на `roms/`, `bios_root` — на `bios/` (если свой ещё не выбран). При восстановлении на старте уже сохранённые папки не перезаписываются.
-- `GET /api/dat/file?name=` (Go) отдаёт DAT из папки приложения, чтобы фронт положил копию в `data/`.
+В корне лежит метка `aegisrom-layout.json` (`app`, `layout: 1`, `catalogMode`, `createdAt`). Выбор корня как папки библиотеки или скана использует его `roms/`.
 
-### Ограничения
+В отдельных папках `aegisrom_db.json` и `aegisrom_undo.json` лежат в папке библиотеки, история сохранений — в `<папка рома>/.aegis-saves/`, версии медиа — в `<папка консоли>/.aegis-media/`.
 
-- `gamelist.xml` в папках `roms/` пишется как раньше, пути `./images/...` в нём указывают рядом с ромом. Сборки для устройств делают свой `gamelist.xml` при выгрузке.
-- Старое медиа рядом с ромами внутри `roms/` по-прежнему находится, пока для папки нет зеркала в `media/`.
-- Мастер настройки переносит из своей папки ромы → `roms/`, их медиа → `media/`, BIOS → `bios/`, папки тем → `themes/`, эмуляторов → `emuls/` ([setup-wizard.md](setup-wizard.md)). `export/` и `data/` он не наполняет: они заполняются при работе (выгрузка сборок, DAT).
+### Правила записи
 
-### Миграция (отдельный шаг, не сделан)
+1. Компоновка — свойство базы: она записана в поле `layout` файла `aegisrom_db.json` (компоновка, корень, `catalogMode`).
+2. Все пути считает ядро `src/core/storage.ts` (`mediaWriteDirFor`, `libraryDbDirFor`, `scanRootFor`) и `src/core/mediaTarget.ts`. Подробно: [core-paths.md](core-paths.md).
+3. Если папку по компоновке определить нельзя (нет доступа к корню единой папки, ром вне `roms/`, консоль не распознана), файл не пишется, причина идёт в журнал и итог операции. Запасного места «рядом с ромом» нет. Пока корень базы не открыт, файловые операции отключены.
+4. Источник (откуда брать файлы) указывает пользователь, поиск идёт только там.
+5. Перед любой файловой операцией показывается план: переместить или скопировать, при совпадении — заменить или оставить оба. Удаление — только в корзину. Последние 20 операций можно отменить по журналу `aegisrom_undo.json`.
+6. Скан флешки или чужой папки создаёт отдельную базу и не меняет основную.
 
-Перенос существующей библиотеки из «Отдельных папок» в единую папку:
+### Поиск chdman
 
-1. Пользователь выбирает корень, создаётся структура.
-2. План до применения (как у починки флешки): ромы из папки хранения → `roms/` с выбранной схемой; медиа из `<консоль>/images|videos|marquees` и Skraper `media/*` → `media/<тот же путь>`; папка BIOS → `bios/`; `aegisrom_db.json` → `base/`; DAT приложения → `data/`; кеш тем → `themes/`.
-3. Перенос с проверкой места и возможностью копирования вместо перемещения, затем пересохранение базы с новыми путями (`relativePath` от `roms/`).
+Порядок: `<корень>/tools` единой папки → папка tools из «Настройки → Хранение» → файл, выбранный в «Сборки и Конвертер» (`chdman_path.txt`) → папка `tools` приложения → рядом с exe → известные места (RetroArch, MAME, Homebrew) → PATH. Код: `aegisapi/tools.go`, `src/utils/toolsDir.ts`, `src/components/ToolsFolderSetting.tsx`.
 
 ## EN
 
-Two modes, chosen in Settings → Storage and on the second step of the setup wizard:
+The library has two layouts, no third one.
 
-- **Separate folders** (default, the old behaviour): every folder is picked on its own, media sits next to the ROMs.
-- **Single folder**: one root with `roms/`, `media/` (mirrors the `roms/` tree), `bios/`, `emuls/`, `base/` (`aegisrom_db.json`), `data/` (DAT files, synced with the app DAT folder), `export/` (default for build export pickers), `themes/` (cache of downloaded themes), `tools/` (external tools such as chdman, looked up first). The root carries `aegisrom-layout.json`; picking the root as the library or scan folder uses its `roms/`.
+| Layout | ROMs | Media |
+|---|---|---|
+| **Separate folders** ("console: ROMs + media") | `<library>/<console>/<rom>` | `<library>/<console>/media/<kind>/<rom name>.<ext>` |
+| **Single folder** ("folders side by side") | `<root>/roms/<console path>/<rom>` | `<root>/media/<console path>/<kind>/<rom name>.<ext>` |
 
-Code: `src/utils/storageLayout.ts`; the root handle is saved under the IndexedDB key `aegis_root`, the mode in settings (`storageMode`). Without an active layout every helper returns the folder it was given, so the separate-folders mode is unchanged.
+- `<console path>` follows the catalog scheme: `<console>` or `<bitness>/<console>`. Nested ROM folders (`hackroms/`, multi-disc folders) repeat under media.
+- `<kind>` folders match Skraper (`boxes`, `screenshot`, `wheels`, `videos`, `manuals`…). The file name is the ROM name with no suffix.
+- No media folders next to ROMs and no `gamelist.xml` in library ROM folders. Device layouts and `gamelist.xml` are produced only by build export, where the media layout is chosen. Saves are the exception: they stay next to the ROM.
+- Single-folder subfolders: `roms/`, `media/`, `base/` (`aegisrom_db.json`, `aegisrom_undo.json`, `saves-history/`, `media-versions/`), `bios/`, `emuls/`, `data/`, `export/`, `themes/`, `tools/`. The root carries `aegisrom-layout.json`.
 
-Migration of an existing library into the single folder is a separate step (plan above, not implemented yet).
+Write rules: the layout is stored in `aegisrom_db.json` (`layout`). All paths come from `src/core/storage.ts` and `src/core/mediaTarget.ts` ([core-paths.md](core-paths.md)). If the layout gives no folder, nothing is written and the reason is logged; there is no fallback next to the ROM. File operations are disabled until the library root is open. Every file operation shows a plan first (move or copy, replace or keep both); deletes go to the Recycle Bin; the last 20 operations can be undone from `aegisrom_undo.json`. Scanning an SD card or a foreign folder creates a separate database.

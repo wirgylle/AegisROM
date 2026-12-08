@@ -1,11 +1,10 @@
-// «Упорядочить медиа»: файлы Skraper из <консоль>/media/<вид>/ переезжают в раскладку проекта
-// (см. src/utils/gameMediaKinds.ts: images/<ром>-image, -thumb, -fanart, -map, -cartridge…,
-// marquees/<ром>-marquee, videos/<ром>-video, manuals/<ром>.pdf), получают имя рома, пути в
-// gamelist.xml обновляются. Одинаковые копии (байт в байт) можно удалить. Сначала строится план,
+// «Упорядочить медиа»: файлы медиа (Skraper, старые images/ и marquees/ рядом с ромами) переезжают
+// в папки видов базы по компоновке (<консоль>/media/<вид>/ или media/<путь консоли>/<вид>/, см.
+// src/utils/gameMediaKinds.ts и docs/storage-layout.md) и получают имя рома без суффиксов. Одинаковые копии (байт в байт) можно удалить. Сначала строится план,
 // применяется он отдельно. Обе стадии сообщают прогресс и останавливаются по AbortSignal.
 //
-// "Tidy media": Skraper files from <console>/media/<kind>/ move into the project layout (see
-// gameMediaKinds.ts), get the ROM's name, gamelist.xml paths are updated. Identical copies (byte
+// "Tidy media": media files (Skraper, old images/ and marquees/ next to ROMs) move into the
+// library's kind folders by layout and get the ROM's name without suffixes. Identical copies (byte
 // for byte) can be deleted. A plan is built first and applied separately. Both stages report
 // progress and stop on an AbortSignal.
 //

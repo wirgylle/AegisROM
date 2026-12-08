@@ -27,6 +27,7 @@
 ├── scripts/
 │   └── release-win.mjs   # Сборка Windows-дистрибутивов (npm run release:win)
 ├── src/                  # Фронтенд: React 19 + Vite + Tailwind 4
+│   ├── core/             # Ядро путей и базы: storage.ts, libraryFile.ts, mediaTarget.ts, mediaCarry.ts, opJournal.ts
 │   ├── components/       # Экраны и модальные окна
 │   ├── i18n/             # Локализации (9 языков)
 │   ├── utils/            # Multi-Disc (.m3u), конструктор имён, детектор заглушек, PortMaster и др.
@@ -45,6 +46,10 @@
 
 Новую логику пишите в `aegiscore` с тестом, а не в `cmd/`. Ядро не трогает UI: журнал передаётся через `aegiscore.SetLogger`, выбранный пользователем gamelist.xml — через `aegiscore.SetCustomXMLPath`.
 
+## Ядро путей фронтенда
+
+Все кнопки и инструменты берут пути только из `src/core`: где база, куда класть медиа, что делать, если места по компоновке нет (не писать и сообщить). Перед файловыми операциями — план (`src/utils/filePlan.ts`, `FileOpsPlanModal`), отмена — по журналу `src/core/opJournal.ts`. Подробно: [core-paths.md](core-paths.md), [storage-layout.md](storage-layout.md).
+
 ## Два режима запуска
 
 - **Браузер / dev**: `npm run dev:api` (Go, `cmd/aegis-server`) + `npm run dev` (Vite, прокси `/api` в Go). Бэкенд один — Go.
@@ -54,5 +59,5 @@
 
 - `src/App.tsx` — монолит на несколько тысяч строк; `cmd/aegis-gui/main.go` после выноса ядра ~3.4k строк Win32-кода.
 - `cmd/aegis-scanner` — консольный сканер для разработки, в релизы не входит (с 0.6.4). / Dev-only CLI scanner, not shipped since 0.6.4.
-- Тесты есть у `aegiscore`, `aegisapi` и `cmd/aegis-server`; у фронтенда тестов нет.
+- Тесты есть у `aegiscore`, `aegisapi`, `cmd/aegis-server` и фронтенда (`npm test`: `src/**/*.test.ts`, файловая система в памяти `src/core/memFs.ts`).
 - Файловые операции (скан, переименование, экспорт сборок) фронтенд делает сам через File System Access API (`showDirectoryPicker`, `createWritable`, `removeEntry`): ~150 мест в `src/App.tsx`, ~45 в `SmartBuildsAndConverterTab.tsx`, `utils/persistentHandles.ts`. Это работает только в Chromium и не работает в Docker/NAS-режиме. Перенос в Go API — шаг 4.
