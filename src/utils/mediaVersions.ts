@@ -30,6 +30,7 @@
 
 import { computeCRC32Hex } from './crc32.ts';
 import { imageSizeFromBytes } from './mediaKinds.ts';
+import { serviceDirWithLegacy } from '../core/storage.ts';
 
 export type VersionSlot = 'image' | 'thumb' | 'marquee';
 export const VERSION_SLOTS: readonly VersionSlot[] = ['image', 'thumb', 'marquee'];
@@ -427,9 +428,13 @@ async function writeBytes(dir: any, name: string, data: ArrayBuffer | Uint8Array
   await w.close();
 }
 
+// В единой папке версии лежат в base/media-versions/<путь от media>/, старая .aegis-media
+// переносится туда при первом обращении (ядро путей). Иначе — <папка консоли>/.aegis-media.
+// In the single folder versions live in base/media-versions/<path under media>/; an old
+// .aegis-media moves there on first use. Otherwise <console folder>/.aegis-media.
 async function versionsDir(consoleDir: any, create: boolean): Promise<any | null> {
   try {
-    return await consoleDir.getDirectoryHandle(VERSIONS_DIR, create ? { create: true } : undefined);
+    return await serviceDirWithLegacy(consoleDir, 'media-versions', VERSIONS_DIR, create);
   } catch {
     return null;
   }

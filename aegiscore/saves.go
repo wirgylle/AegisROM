@@ -73,9 +73,81 @@ func RomBaseName(romPath string) string {
 	return strings.TrimSuffix(base, filepath.Ext(base))
 }
 
-// SaveHistoryFolder returns <dir>/.aegis-saves/<base>.
+// SaveHistoryServiceDir: история сохранений в единой папке — <корень>/base/saves-history/<путь от roms>/.
+// Раньше она лежала скрытой папкой .aegis-saves рядом с ромом (в roms/, а оттуда — в сборки и бэкапы).
+// SaveHistoryServiceDir: save history in the single folder — <root>/base/saves-history/<path under roms>/.
+// It used to be a hidden .aegis-saves folder next to the ROM (inside roms/, then in builds and backups).
+const SaveHistoryServiceDir = "saves-history"
+
+// LayoutRomsRel находит единую папку, внутри roms/ которой лежит dir: корень и путь от roms/.
+// ok=false — dir не в единой папке (нет aegisrom-layout.json у родителя roms/).
+// LayoutRomsRel finds the single folder whose roms/ holds dir: its root and the path under roms/.
+func LayoutRomsRel(dir string) (root string, rel []string, ok bool) {
+	cur := filepath.Clean(strings.TrimSpace(dir))
+	if cur == "" || cur == "." {
+		return "", nil, false
+	}
+	parts := []string{}
+	for {
+		if strings.EqualFold(filepath.Base(cur), "roms") {
+			r := filepath.Dir(cur)
+			if _, err := os.Stat(filepath.Join(r, "aegisrom-layout.json")); err == nil {
+				out := make([]string, len(parts))
+				for i, p := range parts {
+					out[len(parts)-1-i] = p
+				}
+				return r, out, true
+			}
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", nil, false
+		}
+		parts = append(parts, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+// SaveHistoryFolder: папка истории рома. В единой папке — base/saves-history/<путь>/<base>
+// (старая .aegis-saves/<base> рядом с ромом переносится туда при первом обращении),
+// иначе <dir>/.aegis-saves/<base>, как раньше.
+// SaveHistoryFolder: a ROM's history folder. In the single folder base/saves-history/<path>/<base>
+// (an old .aegis-saves/<base> next to the ROM moves there on first use), else <dir>/.aegis-saves/<base>.
 func SaveHistoryFolder(dir, base string) string {
-	return filepath.Join(dir, SaveHistoryDir, base)
+	legacy := filepath.Join(dir, SaveHistoryDir, base)
+	root, rel, ok := LayoutRomsRel(dir)
+	if !ok {
+		return legacy
+	}
+	target := filepath.Join(append([]string{root, "base", SaveHistoryServiceDir}, append(rel, base)...)...)
+	migrateLegacyHistory(legacy, target)
+	_ = os.Remove(filepath.Join(dir, SaveHistoryDir)) // только если пустая / only if empty
+	return target
+}
+
+// migrateLegacyHistory переносит файлы истории из старой папки в новую, не затирая совпадения.
+// migrateLegacyHistory moves history files from the old folder to the new one, never overwriting.
+func migrateLegacyHistory(from, to string) {
+	entries, err := os.ReadDir(from)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(to, 0o755); err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		dst := filepath.Join(to, e.Name())
+		if stamp, sfx, ok := ParseHistoryName(e.Name()); ok {
+			dst = freeHistoryPath(to, stamp, sfx)
+		} else if _, err := os.Stat(dst); err == nil {
+			continue
+		}
+		_ = moveFile(filepath.Join(from, e.Name()), dst)
+	}
+	_ = os.Remove(from)
 }
 
 var historyNameRe = regexp.MustCompile(`^(\d{8}-\d{6})(-\d+)?(.+)$`)

@@ -197,6 +197,8 @@ import { ManualButton } from './ManualViewer';
 import { AchievementsPanel } from './AchievementsPanel';
 import { OstPlayer } from './OstPlayer';
 import { MediaTidyModal, MediaTidyRunPanel } from './MediaTidyModal';
+import { DataLocationInfo } from './DataLocationInfo';
+import { DEMO_DB_IDS, LAST_ACTIVE_DB_KEY, pickStartDb } from '../core/dataLocation';
 import { ExtrasSortPanel, type ExtrasSortHost } from './ExtrasSortPanel';
 import { BiosCleanupBadge } from './BiosCleanupBadge';
 import { isBiosRow } from '../utils/biosFilter';
@@ -1212,10 +1214,28 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     return defaultDbs;
   });
 
-  const [activeDbId, setActiveDbId] = useState<string>('db_master_full');
+  // При запуске открывается последняя открытая база, иначе своя, а демо — только если своих нет.
+  // On start the last opened database opens, else an own one; demo only when there is none.
+  const [activeDbId, setActiveDbId] = useState<string>(() => {
+    let last: string | null = null;
+    try {
+      last = localStorage.getItem(LAST_ACTIVE_DB_KEY);
+    } catch {}
+    return pickStartDb(savedDatabases, last) || 'db_master_full';
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAST_ACTIVE_DB_KEY, activeDbId);
+    } catch {}
+  }, [activeDbId]);
   const openDbFileInputRef = useRef<HTMLInputElement | null>(null);
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const hydratedDbIdsRef = useRef<Set<string>>(new Set());
+  /** «базa::игра», уже искавшиеся в папках в этом сеансе. / "db::game" already looked up in folders this session. */
+  const mediaTriedRef = useRef<Set<string>>(new Set());
+  const forgetMediaTried = (dbId: string) => {
+    for (const k of Array.from(mediaTriedRef.current)) if (k.startsWith(`${dbId}::`)) mediaTriedRef.current.delete(k);
+  };
   const [, startUiTransition] = useTransition();
   const deferredSearchQuery = useDeferredValue(searchQuery);
 
@@ -1232,10 +1252,15 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         const idbMax = sanitized.reduce((m, d) => Math.max(m, d.rows?.length || 0), 0);
         // Only adopt IDB state if current live state hasn't scanned something larger yet
         if (prevMax <= 50 && idbMax >= prevMax) {
-          const firstLarge = sanitized.find((d) => (d.rows?.length || 0) > 40) || sanitized[0];
-          if (firstLarge) {
-            setActiveDbId(firstLarge.id);
-            if (firstLarge.rows?.[0]) setSelectedGameId(firstLarge.rows[0].id);
+          let last: string | null = null;
+          try {
+            last = localStorage.getItem(LAST_ACTIVE_DB_KEY);
+          } catch {}
+          const startId = pickStartDb(sanitized, last);
+          const start = sanitized.find((d) => d.id === startId);
+          if (start) {
+            setActiveDbId(start.id);
+            if (start.rows?.[0]) setSelectedGameId(start.rows[0].id);
           }
           return sanitized;
         }
@@ -1441,18 +1466,26 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     if (!onResolveMediaForDbRows || rows.length === 0) return;
     // Догадка libretro (её ставит база, если локальной обложки не было) не мешает искать свою картинку в папках.
     // A libretro guess (the database sets it when no local cover was known) must not block the folder lookup.
-    const needsHydration = rows.some(
+    // Каждую игру ищем в папках один раз за сеанс (до нового доступа к папкам): раньше обход всей
+    // библиотеки повторялся при каждом переключении базы и после операций — для игр без медиа.
+    // Each game is looked up in the folders once per session (until new folder access): the whole
+    // library walk used to repeat on every database switch and after operations, for games without media.
+    const tried = mediaTriedRef.current;
+    const need = rows.filter(
       (r) =>
-        !r.boxArtUrl ||
-        isDeadOrLocalBlobUrl(r.boxArtUrl) ||
-        isDeadOrLocalBlobUrl(r.videoUrl) ||
-        r.boxArtUrl.startsWith('https://thumbnails.libretro.com/')
+        !tried.has(`${targetDbId}::${r.id}`) &&
+        (!r.boxArtUrl ||
+          isDeadOrLocalBlobUrl(r.boxArtUrl) ||
+          isDeadOrLocalBlobUrl(r.videoUrl) ||
+          r.boxArtUrl.startsWith('https://thumbnails.libretro.com/'))
     );
-    if (!needsHydration) return;
-    const hydrated = await onResolveMediaForDbRows(rows, pathHint);
+    if (need.length === 0) return;
+    for (const r of need) tried.add(`${targetDbId}::${r.id}`);
+    const hydrated = await onResolveMediaForDbRows(need, pathHint);
+    const byId = new Map(hydrated.map((r) => [r.id, r]));
     setSavedDatabases((prev) => {
       const updated = prev.map((db) =>
-        db.id === targetDbId ? { ...db, rows: hydrated } : db
+        db.id === targetDbId ? { ...db, rows: db.rows.map((r) => byId.get(r.id) || r) } : db
       );
       persistDatabasesSafely(updated);
       return updated;
@@ -1687,6 +1720,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     setActiveDbId(id);
     setActiveSidebarFilterKey('ALL');
     if (rows[0]) setSelectedGameId(rows[0].id);
+    forgetMediaTried(id);
     void hydrateDbRowsMedia(id, rows, fd.pathHint);
   }, [folderDatabase]);
 
@@ -1727,6 +1761,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         onAddLog?.(
           tf('lib.dbOpenedLog', { file: file.name, count: sanitizedRows.length })
         );
+        forgetMediaTried(newDbId);
         void hydrateDbRowsMedia(newDbId, sanitizedRows, pathHint);
       } else {
         onAddLog?.(tf('lib.dbEmptyFileLog', { file: file.name }));
@@ -2468,6 +2503,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     if (lastMediaAccessVersionRef.current !== mediaAccessVersion) {
       lastMediaAccessVersionRef.current = mediaAccessVersion;
       hydratedDbIdsRef.current.clear();
+      mediaTriedRef.current.clear();
     }
     if (pendingRestoreHandles.length === 0 && !hydratedDbIdsRef.current.has(activeDbEntry.id)) {
       const hasStaleOrMissing = activeDbEntry.rows.some(
@@ -4029,6 +4065,17 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     <span>{t('lib.saveDb')}</span>
                   </button>
                 </div>
+               </div>
+               {/* Где база: режим данных и путь файла. / Where the database is: data mode and file path. */}
+               <div className="mt-1.5">
+                 <DataLocationInfo
+                   compact
+                   dbPath={
+                     !activeDbEntry || DEMO_DB_IDS.includes(activeDbEntry.id)
+                       ? t('dataloc.demo')
+                       : activeDbEntry.pathHint || undefined
+                   }
+                 />
                </div>
               </div>
 
