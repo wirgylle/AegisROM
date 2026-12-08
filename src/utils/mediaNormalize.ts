@@ -13,6 +13,7 @@
 // No app imports, so tests run with `node --test`.
 
 import { MEDIA_CONTAINER_DIRS } from './skraperMedia.ts';
+import { copyFileHandle, diskSameFile, openLazyFile } from './diskFile.ts';
 import { mediaScopeOf } from './scanMediaIndex.ts';
 import {
   GAME_MEDIA_DIR_KIND,
@@ -257,6 +258,21 @@ export async function sameBytes(a: Blob, b: Blob, signal?: AbortSignal): Promise
   return true;
 }
 
+/**
+ * Одинаковы ли два файла. В своём окне и в Edge сравнивает Go на диске (байты не идут в окно,
+ * blob_storage не растёт, см. PR #141), иначе — кусками через slice.
+ * Are two files equal. In the native window and Edge Go compares them on disk (no bytes reach the
+ * window, blob_storage does not grow), otherwise chunk by chunk via slice.
+ */
+export async function sameFileHandles(a: NormFile, b: NormFile, signal?: AbortSignal): Promise<boolean> {
+  checkAbort(signal);
+  const [fa, fb] = await Promise.all([openLazyFile(a), openLazyFile(b)]);
+  if (fa.size !== fb.size) return false;
+  const disk = await diskSameFile(a, b).catch(() => null);
+  if (disk !== null) return disk;
+  return sameBytes(fa, fb, signal);
+}
+
 /** Имена ромов в папке консоли: файлы ромов и папки многодисковых игр. / ROM names in a console folder. */
 export async function listRomStems(dir: NormDir): Promise<string[]> {
   const out: string[] = [];
@@ -315,7 +331,7 @@ export async function planConsoleMedia(
   const romStems = await listRomStems(romDir);
   const targetIsSource = await sameDirEntry(target, dir);
   const actions: NormAction[] = [];
-  type Cand = { rel: string; ext: string; priority: number; own: NormSlot; file: NormFile; blob?: Blob };
+  type Cand = { rel: string; ext: string; priority: number; own: NormSlot; file: NormFile };
   const groups = new Map<string, Cand[]>(); // `${rom}|${slot}` → candidates
   const push = (key: string, c: Cand) => {
     const list = groups.get(key) || [];
@@ -344,7 +360,6 @@ export async function planConsoleMedia(
     }
   }
 
-  const blobOf = async (c: Cand) => (c.blob ||= await c.file.getFile());
   // Лучший файл слота едет в цель, остальные — дубли, запасные варианты своего вида или лишние.
   // The slot's best file goes to the target; the rest are duplicates, stand-ins of their own kind, or extras.
   const settle = async (key: string, list: Cand[], second: Map<string, Cand[]> | null) => {
@@ -356,7 +371,7 @@ export async function planConsoleMedia(
     if (targetIsSource && first.rel.toLowerCase() === to.toLowerCase()) return;
     const existing = await getPath(target, to);
     if (existing) {
-      const same = await sameBytes(await blobOf(first), await existing.getFile(), signal);
+      const same = await sameFileHandles(first.file, existing, signal);
       actions.push(same ? { type: 'duplicate', from: first.rel, to, slot } : { type: 'conflict', from: first.rel, to, slot });
     } else {
       const renamed = stemOf(first.rel.split('/').pop()!).toLowerCase() !== stemOf(to.split('/').pop()!).toLowerCase();
@@ -364,7 +379,7 @@ export async function planConsoleMedia(
     }
     for (const r of rest) {
       checkAbort(signal);
-      if (await sameBytes(await blobOf(first), await blobOf(r), signal)) {
+      if (await sameFileHandles(first.file, r.file, signal)) {
         actions.push({ type: 'duplicate', from: r.rel, to, slot });
       } else if (second && r.own !== slot) {
         const k2 = `${rom}|${r.own}`;
@@ -586,14 +601,11 @@ export async function applyConsolePlan(
       if (a.type === 'move') {
         const src = await getPath(dir, a.from);
         if (!src) throw new Error('missing');
-        const blob = await src.getFile();
         const parts = a.to.split('/');
         const name = parts.pop()!;
         const target = await ensureDir(targetRoot, parts.join('/'));
-        const fh = await target.getFileHandle(name, { create: true });
-        const w = await fh.createWritable();
-        await w.write(blob);
-        await w.close();
+        // Копия на диске через Go (без Blob в окне), иначе потоком. / On-disk copy via Go, else a stream.
+        await copyFileHandle(src, target, name);
         await removeFile(a.from);
         rewrites.push({ from: a.from, to: a.to });
         res.moved++;
