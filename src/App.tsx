@@ -2249,6 +2249,8 @@ export function App() {
   libraryDirHandleRef.current = libraryDirHandle;
   /** Ромы сеанса — со флешки или чужой папки: своя база, основная не трогается. / Session ROMs from a foreign folder. */
   const foreignScanRef = useRef<{ id: string; name: string } | null>(null);
+  /** Ромы последней сверки с внешней папкой (по id строки). / ROMs of the last external comparison. */
+  const externalRomsRef = useRef<Map<string, ScannedRomFile>>(new Map());
   const [scanTargetDb, setScanTargetDb] = useState<{ id: string; name: string } | null>(null);
   const fallbackInputRef = useRef<HTMLInputElement | null>(null);
   const importLibraryFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -4463,8 +4465,54 @@ export function App() {
 
     const collapsedDiff = collapseMultiDiscScannedRoms(inspected, filenameConfigRef.current);
     const rows = collapsedDiff.map(convertScannedRomToUnifiedRow);
+    // Файлы источника для «добавить» в сверке: копируются в библиотеку (решение №12).
+    // Source files for "add" in the comparison: they are copied into the library.
+    externalRomsRef.current = new Map(rows.map((row, i) => [row.id, collapsedDiff[i]] as const));
     addLog(tf('app.ext.doneLog', { name: sourceName, count: rows.length }));
     return { sourceName, rows };
+  };
+
+  /**
+   * Сверка с флешкой/папкой: «добавить» копирует файлы источника в библиотеку по схеме, через план
+   * (решение №12). Возвращает новые пути скопированных; не скопированные в базу не попадают.
+   * Comparison "add": copies source files into the library by the scheme, via the plan. Returns new paths.
+   */
+  const copyExternalRowsToLibrary = async (
+    ids: string[]
+  ): Promise<Record<string, { relativePath: string; fileName: string }>> => {
+    const out: Record<string, { relativePath: string; fileName: string }> = {};
+    if (refuseIfLayoutBlocked()) return out;
+    const lib = layoutDir('roms') || libraryDirHandleRef.current;
+    if (!lib) {
+      addLog(t('app.mass.pickDest'));
+      return out;
+    }
+    const root = await scanRootFor(lib);
+    const list = ids
+      .map((id) => ({ id, r: externalRomsRef.current.get(id) }))
+      .filter((x): x is { id: string; r: ScannedRomFile } => Boolean(x.r && x.r.fileObj && x.r.parentHandle));
+    if (list.length < ids.length) addLog(tf('plan.syncNoFiles', { count: ids.length - list.length }));
+    if (list.length === 0) return out;
+    const plan = await buildTransferPlan('transfer', root, list.map(({ r }) => ({ r, segs: schemeSegsFor(root, r) })));
+    plan.askTransfer = false;
+    const choice = await askFilePlan(plan);
+    if (!choice) return out;
+    setIsOrganizing(true);
+    try {
+      let k = 0;
+      for (const { id, r } of list) {
+        if (stopRequestedRef.current) break;
+        k++;
+        setCurrentActionText(tf('app.mass.moving', { i: k, total: list.length, file: r.fileName }));
+        const { dirHandle, subPath } = await resolveConsoleTargetDirHandle(root, r);
+        const next = await transferRomTo(r, dirHandle, subPath, { ...choice, transfer: 'copy' });
+        if (next) out[id] = { relativePath: next.relativePath, fileName: next.fileName };
+      }
+      addLog(tf('plan.syncCopiedLog', { count: Object.keys(out).length, folder: root.name }));
+    } finally {
+      setIsOrganizing(false);
+    }
+    return out;
   };
 
   /**
@@ -12141,6 +12189,7 @@ export function App() {
         onSelectAndScanFolder={() => handleSelectAndScanFolder('replace')}
         onAddFolderToLibrary={handleAddFolderToLibrary}
         onScanExternalSourceForDiff={scanExternalSourceForDiff}
+        onCopyExternalRowsToLibrary={copyExternalRowsToLibrary}
         lastScanMode={lastScanMode}
         scanTargetDb={scanTargetDb}
         scanRevision={scanRevision}

@@ -371,6 +371,8 @@ interface FigmaConceptStudioProps {
   libraryPath?: string;
   onSelectLibraryPath?: () => void;
   onImportLibrary?: () => void;
+  /** Сверка: скопировать файлы источника в библиотеку по схеме. / Comparison: copy source files into the library. */
+  onCopyExternalRowsToLibrary?: (ids: string[]) => Promise<Record<string, { relativePath: string; fileName: string }>>;
   onExportLibrary?: () => void;
   romsCount?: number;
   scannedRows?: UnifiedGameRow[];
@@ -810,6 +812,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   libraryPath = 'D:/AegisROM_MasterLibrary',
   onSelectLibraryPath,
   onImportLibrary,
+  onCopyExternalRowsToLibrary,
   onExportLibrary,
   scannedRows = [],
   sessionSource = null,
@@ -1598,13 +1601,24 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   }, [scannedRows, scanRevision, lastScanMode, selectedFolderName, libraryPath, scanTargetDb]);
 
   // Apply selective sync diff changes (from SyncDiffModal) into active DB cleanly
-  const handleApplyLibrarySyncEntries = (
+  // Сверка с флешкой/папкой (решение №12): «добавить» сначала копирует файлы в библиотеку по схеме (план),
+  // меняется только активная база; игра без скопированного файла в базу не попадает.
+  // Comparison: "add" first copies files into the library (plan); only the active base changes.
+  const handleApplyLibrarySyncEntries = async (
     entriesToApply: SyncDiffEntry[],
     sourceName: string
   ) => {
-    setSavedDatabases((prev) =>
-      prev.map((db) => {
-        if (db.id !== activeDbId && db !== prev[0]) return db;
+    const needFiles = entriesToApply.filter((e) => e.externalRow && (e.action === 'add' || e.action === 'keep_both' || e.action === 'replace_library'));
+    const copied = onCopyExternalRowsToLibrary
+      ? await onCopyExternalRowsToLibrary(needFiles.map((e) => e.externalRow!.id))
+      : {};
+    const withPath = (row: UnifiedGameRow): UnifiedGameRow | null => {
+      const c = copied[row.id];
+      return c ? ({ ...row, relativePath: c.relativePath, oldFile: c.fileName } as UnifiedGameRow) : null;
+    };
+    setSavedDatabases((prev) => {
+      const next = prev.map((db) => {
+        if (db.id !== activeDbId) return db;
         const nextRows = [...db.rows];
         let added = 0;
         let replaced = 0;
@@ -1612,16 +1626,18 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
         for (const ent of entriesToApply) {
           if (!ent.externalRow) continue;
+          const row = withPath(ent.externalRow);
+          if (!row) continue;
           if (ent.action === 'add') {
             nextRows.push({
-              ...ent.externalRow,
+              ...row,
               status: tf('lib.addedFromSyncStatus', { source: sourceName }),
             });
             added++;
           } else if (ent.action === 'replace_library' && ent.libraryRow) {
             const idx = nextRows.findIndex((r) => r.id === ent.libraryRow!.id);
             const replacement = {
-              ...ent.externalRow,
+              ...row,
               status: tf('lib.replacedFromSyncStatus', {
                 label: ent.externalEditionLabel || ent.externalRow.region,
               }),
@@ -1631,7 +1647,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             replaced++;
           } else if (ent.action === 'keep_both') {
             nextRows.push({
-              ...ent.externalRow,
+              ...row,
               id: `${ent.externalRow.id}_ed_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
               status: tf('lib.extraEditionStatus', {
                 label: ent.externalEditionLabel || ent.externalRow.region,
@@ -1655,8 +1671,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           updatedAt: new Date().toLocaleTimeString(locale, { hour12: false }),
           rows: nextRows,
         };
-      })
-    );
+      });
+      persistDatabasesSafely(next);
+      return next;
+    });
   };
 
   // Строки базы из содержимого файла (выгрузка «Сохранить базу», файл библиотеки в папке, старые records).
