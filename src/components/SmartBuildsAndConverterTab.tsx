@@ -42,6 +42,7 @@ import {
   ChevronRight,
   ImagePlus,
   Star,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { BuildBiosStrip } from './BuildBiosStrip';
 import { findPreparedCopy } from '../utils/romActions';
@@ -92,6 +93,7 @@ import {
 } from '../utils/syncAndBuildsStorage';
 import { BuildExportOptionsModal } from './BuildExportOptionsModal';
 import { WifiTransferModal } from './WifiTransferModal';
+import { SaveSyncModal } from './SaveSyncModal';
 import { buildRomSubfolder, joinLocalPath, rememberLastBuildFolder } from '../utils/wifiTransfer';
 import {
   DirCache,
@@ -744,6 +746,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
   // Заливка по Wi-Fi: окно и папка последней выгруженной сборки (если путь известен).
   // Wi-Fi upload: the window and the folder of the last exported build (when the path is known).
   const [wifiOpen, setWifiOpen] = useState(false);
+  const [saveSyncOpen, setSaveSyncOpen] = useState(false);
   const [wifiBuildDir, setWifiBuildDir] = useState('');
 
   // Строка плана выгрузки для игры под профиль и форматы (то же для обновления сборки).
@@ -3830,6 +3833,15 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
                   <Wifi className="w-3.5 h-3.5" />
                   <span>{t('wifi.btn')}</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSaveSyncOpen(true)}
+                  className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-emerald-400 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                  <span>{t('ssync.btn')}</span>
+                </button>
               </div>
               {wifiBuildDir && !activeRunning && (
                 <div className="w-full flex flex-wrap items-center gap-2 text-xs text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl px-3 py-2">
@@ -4262,6 +4274,13 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
         isOpen={wifiOpen}
         onClose={() => setWifiOpen(false)}
         initialLocalDir={wifiBuildDir || undefined}
+        onAddLog={onAddLog}
+      />
+
+      <SaveSyncModal
+        isOpen={saveSyncOpen}
+        onClose={() => setSaveSyncOpen(false)}
+        initialRoot={wifiBuildDir || undefined}
         onAddLog={onAddLog}
       />
 

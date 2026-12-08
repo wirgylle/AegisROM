@@ -78,6 +78,9 @@ func RegisterTransferRoutes(mux *http.ServeMux, dataDir string, touch func(), op
 		return true
 	}
 
+	// Сверка сохранений с флешкой без заливки / save sync with a card, no upload.
+	registerSaveSyncRoutes(mux, post)
+
 	mux.HandleFunc("/api/native/transfer/presets", func(w http.ResponseWriter, r *http.Request) {
 		touch()
 		writeJSONOK(w, map[string]any{"presets": aegistransfer.Presets()})
