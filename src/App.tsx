@@ -391,6 +391,7 @@ import { FileOpsPlanModal, type FileOpsPlanChoice } from './components/FileOpsPl
 import {
   DUP_BACKUP_DIR,
   JUNK_BACKUP_DIR,
+  freeName,
   moveKind,
   resolveKeptPath,
   type FilePlan,
@@ -10613,6 +10614,103 @@ export function App() {
     }
   };
 
+  // ---------- Перенос по плану (решения №9, №10, №21) / Transfers by plan ----------
+  const fileExistsIn = async (dir: any, name: string): Promise<boolean> => {
+    try {
+      await dir.getFileHandle(name);
+      return true;
+    } catch {
+      try {
+        await dir.getDirectoryHandle(name);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  };
+  /** Папка по сегментам без создания или null. / A folder by segments, without creating it, or null. */
+  const findDirNoCreate = async (root: any, segs: string[]): Promise<any | null> => {
+    let h = root;
+    try {
+      for (const seg of segs) h = await h.getDirectoryHandle(seg);
+      return h;
+    } catch {
+      return null;
+    }
+  };
+  /** Папка консоли рома по схеме базы (сегменты от корня ромов). / The ROM's console folder by the layout scheme. */
+  const schemeSegsFor = (root: any, r: ScannedRomFile): string[] => {
+    const segs = consoleFolderSegments(r.consoleCode, r.generationFolder);
+    return segs.length === 1 && String(root?.name || '').toLowerCase() === r.consoleCode ? [] : segs;
+  };
+  /** План переноса: куда ляжет каждый ром и есть ли там уже такой файл. / The transfer plan with name clashes. */
+  const buildTransferPlan = async (
+    op: 'transfer' | 'split',
+    root: any,
+    list: Array<{ r: ScannedRomFile; segs: string[] }>
+  ): Promise<FilePlan> => {
+    const items: FilePlanItem[] = [];
+    let inPlace = 0;
+    for (const { r, segs } of list) {
+      const dir = await findDirNoCreate(root, segs);
+      const name = r.isMultiDisc && r.multiDiscFolderName ? r.multiDiscFolderName : r.fileName;
+      if (dir && r.parentHandle && (await isSameDirHandle(r.parentHandle, dir))) {
+        inPlace++;
+        continue;
+      }
+      const to = segs.length ? `${segs.join('/')}/${name}` : name;
+      items.push({
+        kind: r.isMultiDisc && (r.discs?.length || 0) > 1 ? 'multiDisc' : 'move',
+        from: r.relativePath || r.fileName,
+        to,
+        bytes: r.fileSize || 0,
+        conflict: Boolean(dir) && (await fileExistsIn(dir, name)),
+      });
+    }
+    return { op, root: root.name, items, inPlace, followUps: [], keepBackup: true, askTransfer: true };
+  };
+  /**
+   * Один ром по выбору из плана: переместить/скопировать, при совпадении — заменить, оставить оба, пропустить.
+   * null — пропущен. / One ROM by the plan choice; null when skipped.
+   */
+  const transferRomTo = async (
+    r: ScannedRomFile,
+    destDir: any,
+    relFolder: string,
+    choice: FileOpsPlanChoice
+  ): Promise<ScannedRomFile | null> => {
+    const move = choice.transfer !== 'copy';
+    if (r.isMultiDisc && Array.isArray(r.discs) && r.discs.length > 1) {
+      if (r.multiDiscFolderName && (await fileExistsIn(destDir, r.multiDiscFolderName)) && choice.onConflict === 'skip') return null;
+      const md = await writeMultiDiscSetToConsoleDir(r, destDir, relFolder, move, false);
+      return move ? md : { ...md, id: `${r.id}_copy_${Date.now().toString(36)}` };
+    }
+    if (!r.fileObj || !r.parentHandle) return null;
+    let name = r.fileName;
+    if (await fileExistsIn(destDir, name)) {
+      if (choice.onConflict === 'skip') return null;
+      if (choice.onConflict !== 'replace') name = await freeName(name, (n) => fileExistsIn(destDir, n));
+    }
+    const oldStem = stemOf(r.fileName);
+    await writeRomWithCompanionsToDir(r, destDir, name, move);
+    // Медиа и сохранения едут за ромом только при переносе. / Media and saves follow only on a move.
+    if (move) await renameMediaAndSavesForRom(r.parentHandle, destDir, oldStem, stemOf(name));
+    let fileObj = r.fileObj;
+    try {
+      fileObj = await (await destDir.getFileHandle(name)).getFile();
+    } catch {}
+    return {
+      ...r,
+      ...(move ? {} : { id: `${r.id}_copy_${Date.now().toString(36)}` }),
+      fileName: name,
+      fileObj,
+      sourceSubfolder: relFolder,
+      relativePath: relFolder ? `${relFolder}/${name}` : name,
+      parentHandle: destDir,
+      targetDirHandle: destDir,
+    };
+  };
+
   const handleMassMoveRoms = async (targetIds: string[]) => {
     if (refuseIfLayoutBlocked()) return;
     if (targetIds.length === 0 || reportBusy('organize')) return;
@@ -10633,21 +10731,34 @@ export function App() {
       return;
     }
 
+    // Перенос только внутрь базы, по схеме каталога (решение №10). / Only into the library, by the scheme.
+    destRoot = await scanRootFor(destRoot);
+    if (!(await isLibraryScanFolder(destRoot))) {
+      addLog(tf('plan.outsideLibraryLog', { folder: destRoot.name }));
+      return;
+    }
+    const idSet = new Set(targetIds);
+    const list = romsRef.current;
+    const chosen = list.filter((r) => idSet.has(r.id));
+    const plan = await buildTransferPlan('transfer', destRoot, chosen.map((r) => ({ r, segs: schemeSegsFor(destRoot, r) })));
+    const choice = await askFilePlan(plan);
+    if (!choice || plan.items.length === 0) return;
+
     stopRequestedRef.current = false;
     setIsOrganizing(true);
     setProgressPct(5);
-    const idSet = new Set(targetIds);
-    const list = romsRef.current;
     let movedCount = 0;
 
     try {
       const updated = [...list];
+      const extra: ScannedRomFile[] = [];
       for (let i = 0; i < updated.length; i++) {
         if (stopRequestedRef.current) break;
         const r = updated[i];
         if (!idSet.has(r.id)) continue;
 
         const { dirHandle: destConsoleDir, subPath } = await resolveConsoleTargetDirHandle(destRoot, r);
+        if (r.parentHandle && (await isSameDirHandle(r.parentHandle, destConsoleDir))) continue;
         setCurrentActionText(
           tf('app.mass.moving', {
             i: movedCount + 1,
@@ -10655,24 +10766,14 @@ export function App() {
             file: r.fileName,
           })
         );
-
-        if (r.isMultiDisc && Array.isArray(r.discs) && r.discs.length > 1) {
-          updated[i] = await writeMultiDiscSetToConsoleDir(r, destConsoleDir, subPath, true, true);
-        } else if (r.fileObj && r.parentHandle) {
-          const oldStem = r.fileName.replace(/\.[^/.]+$/, '');
-          await writeRomWithCompanionsToDir(r, destConsoleDir, r.fileName, true);
-          await renameMediaAndSavesForRom(r.parentHandle, destConsoleDir, oldStem, oldStem);
-          updated[i] = {
-            ...r,
-            sourceSubfolder: subPath,
-            relativePath: `${subPath}/${r.fileName}`,
-            parentHandle: destConsoleDir,
-            targetDirHandle: destConsoleDir,
-          };
-        }
+        const next = await transferRomTo(r, destConsoleDir, subPath, choice);
+        if (!next) continue;
+        if (choice.transfer === 'copy') extra.push(next);
+        else updated[i] = next;
         movedCount++;
         setProgressPct(Math.max(10, Math.round((movedCount / targetIds.length) * 95)));
       }
+      updated.push(...extra);
 
       romsRef.current = updated;
       setRoms(updated);
@@ -10784,24 +10885,32 @@ export function App() {
     if (typeof win.showDirectoryPicker !== 'function') return { ok: false, code: 'noPicker' };
     let dest: any;
     try {
-      dest = await win.showDirectoryPicker({ mode: 'readwrite' });
+      dest = await win.showDirectoryPicker({ mode: 'readwrite', ...pickerStartIn('roms') });
     } catch {
       return { ok: false, code: 'cancelled' };
+    }
+    // Только внутрь базы (решение №10). / Only into the library.
+    if (!(await isLibraryScanFolder(dest))) {
+      const msg = tf('plan.outsideLibraryLog', { folder: dest.name });
+      addLog(msg);
+      return { ok: false, code: 'error', params: { msg } };
     }
     const found = await resolveRomForRow(row);
     if (!found) return { ok: false, code: 'noFile' };
     const r = found.rom;
+    if (r.parentHandle && !r.isMultiDisc && (await isSameDirHandle(r.parentHandle, dest))) return { ok: false, code: 'moveSame' };
+    const libRoot = await scanRootFor(rootDirHandle || libraryDirHandle || dest);
+    const relSegs = (await libRoot.resolve?.(dest).catch?.(() => null)) || [dest.name];
+    const plan = await buildTransferPlan('transfer', libRoot, [{ r, segs: relSegs }]);
+    const choice = await askFilePlan(plan);
+    if (!choice) return { ok: false, code: 'cancelled' };
     setIsOrganizing(true);
     try {
-      let next: ScannedRomFile;
-      if (r.isMultiDisc && r.discs && r.discs.length > 1) {
-        next = await writeMultiDiscSetToConsoleDir(r, dest, dest.name, true, false);
-      } else {
-        if (!r.fileObj || !r.parentHandle) return { ok: false, code: 'noFile' };
-        if (await isSameDirHandle(r.parentHandle, dest)) return { ok: false, code: 'moveSame' };
+      const relFolder = relSegs.join('/');
+      const next = await transferRomTo(r, dest, relFolder, choice);
+      if (!next) return { ok: false, code: 'cancelled' };
+      if (choice.transfer !== 'copy' && !r.isMultiDisc && r.parentHandle) {
         const stem = stemOf(r.fileName);
-        await writeRomWithCompanionsToDir(r, dest, r.fileName, true);
-        await renameMediaAndSavesForRom(r.parentHandle, dest, stem, stem);
         for (const c of await listPreparedCopies(r.parentHandle, [stem])) {
           try {
             const src = await r.parentHandle.getDirectoryHandle(COPIES_DIR);
@@ -10810,26 +10919,17 @@ export function App() {
             await src.removeEntry(c.name);
           } catch {}
         }
-        let fileObj = r.fileObj;
-        try {
-          fileObj = await (await dest.getFileHandle(r.fileName)).getFile();
-        } catch {}
-        next = {
-          ...r,
-          fileObj,
-          sourceSubfolder: dest.name,
-          relativePath: `${dest.name}/${r.fileName}`,
-          parentHandle: dest,
-          targetDirHandle: dest,
-        };
+        replaceSessionRom(r.id, next);
+      } else if (choice.transfer === 'copy' && romsRef.current.some((x) => x.id === r.id)) {
+        romsRef.current = [...romsRef.current, next];
+        setRoms(romsRef.current);
       }
-      replaceSessionRom(r.id, next);
       addLog(tf('app.mass.moveDone', { folder: dest.name, count: 1 }));
       return {
         ok: true,
         code: 'moved',
         params: { folder: dest.name },
-        rowPatch: { relativePath: next.relativePath, oldFile: next.fileName || r.fileName },
+        ...(choice.transfer !== 'copy' ? { rowPatch: { relativePath: next.relativePath, oldFile: next.fileName || r.fileName } } : {}),
       };
     } catch (e: any) {
       return { ok: false, code: 'error', params: { msg: String(e?.message || e) } };
@@ -11341,8 +11441,12 @@ export function App() {
     forget: handleRomDeleteForget,
   };
 
+  // «Разделить по папкам»: только выбранная группа (решение №11), папки — внутри папки консоли по схеме
+  // базы (решение №10), сначала план с выбором «переместить/скопировать» и совпадений (№9, №21).
+  // "Split into folders": only the chosen group, inside the console folder by the scheme, plan first.
   const handleMassSplitRoms = async (
-    splitMode: 'by_console' | 'alphabetical' | 'disc_vs_cartridge' | 'multidisc_subfolders'
+    splitMode: 'by_console' | 'alphabetical' | 'disc_vs_cartridge' | 'multidisc_subfolders',
+    targetIds?: string[]
   ) => {
     if (refuseIfLayoutBlocked()) return;
     if (reportBusy('organize')) return;
@@ -11350,75 +11454,77 @@ export function App() {
       await handleGroupMultiDiscFolders();
       return;
     }
+    if (splitMode === 'disc_vs_cartridge') {
+      // CD_ISO_Images/ и Cartridges/ — вне схемы базы. / Outside the library scheme.
+      addLog(t('plan.splitOutsideScheme'));
+      return;
+    }
 
-    const activeRoot =
-      combineTargetDirHandle || rootDirHandle || libraryDirHandle || sortTargetDirHandle;
-    if (!activeRoot || romsRef.current.length === 0) {
+    const libRoot = rootDirHandle || libraryDirHandle;
+    if (!libRoot || romsRef.current.length === 0) {
       addLog(t('app.mass.splitNeedFolders'));
       return;
     }
+    const activeRoot = await scanRootFor(libRoot);
+    const idSet = targetIds && targetIds.length ? new Set(targetIds) : null;
+    if (!idSet) {
+      addLog(t('plan.splitNeedGroup'));
+      return;
+    }
+    const bucketOf = (r: ScannedRomFile): string => {
+      const ch = (r.cleanTitle || r.fileName).trim().charAt(0).toUpperCase();
+      return /^[0-9]/.test(ch)
+        ? '0-9'
+        : /^[A-F]/.test(ch)
+        ? 'A-F'
+        : /^[G-M]/.test(ch)
+        ? 'G-M'
+        : /^[N-S]/.test(ch)
+        ? 'N-S'
+        : /^[T-Z]/.test(ch)
+        ? 'T-Z'
+        : 'Other_Intl';
+    };
+    const segsOf = (r: ScannedRomFile): string[] => {
+      const base = schemeSegsFor(activeRoot, r);
+      return splitMode === 'alphabetical' ? [...base, bucketOf(r)] : base;
+    };
+    const chosen = romsRef.current.filter(
+      (r) => idSet.has(r.id) && r.status === 'verified' && r.parentHandle && r.fileObj && !r.isMultiDisc
+    );
+    const plan = await buildTransferPlan('split', activeRoot, chosen.map((r) => ({ r, segs: segsOf(r) })));
+    const choice = await askFilePlan(plan);
+    if (!choice || plan.items.length === 0) return;
 
     stopRequestedRef.current = false;
     setIsOrganizing(true);
     setProgressPct(5);
-    const list = romsRef.current.filter((r) => r.status === 'verified');
     let splitMoved = 0;
 
     try {
       const updated = [...romsRef.current];
+      const extra: ScannedRomFile[] = [];
       for (let i = 0; i < updated.length; i++) {
         if (stopRequestedRef.current) break;
         const r = updated[i];
-        if (r.status !== 'verified' || !r.parentHandle || !r.fileObj || r.isMultiDisc) continue;
-
-        let relFolder = r.consoleCode;
-        if (splitMode === 'alphabetical') {
-          const ch = (r.cleanTitle || r.fileName).trim().charAt(0).toUpperCase();
-          const bucket = /^[0-9]/.test(ch)
-            ? '0-9'
-            : /^[A-F]/.test(ch)
-            ? 'A-F'
-            : /^[G-M]/.test(ch)
-            ? 'G-M'
-            : /^[N-S]/.test(ch)
-            ? 'N-S'
-            : /^[T-Z]/.test(ch)
-            ? 'T-Z'
-            : 'Other_Intl';
-          relFolder = `${r.consoleCode}/${bucket}`;
-        } else if (splitMode === 'disc_vs_cartridge') {
-          const isOptical = ['.chd', '.cue', '.iso', '.pbp', '.cso', '.bin+.cue'].includes(
-            r.extension.toLowerCase()
-          );
-          relFolder = `${isOptical ? 'CD_ISO_Images' : 'Cartridges'}/${r.consoleCode}`;
-        }
-
+        if (!idSet.has(r.id) || r.status !== 'verified' || !r.parentHandle || !r.fileObj || r.isMultiDisc) continue;
+        const segs = segsOf(r);
+        const relFolder = segs.join('/');
         let destDir = activeRoot;
-        for (const seg of relFolder.split('/').filter(Boolean)) {
-          destDir = await destDir.getDirectoryHandle(seg, { create: true });
-        }
-
-        if (!(await isSameDirHandle(r.parentHandle, destDir))) {
-          await writeRomWithCompanionsToDir(r, destDir, r.fileName, true);
-          const stem = r.fileName.replace(/\.[^/.]+$/, '');
-          await renameMediaAndSavesForRom(r.parentHandle, destDir, stem, stem);
-          updated[i] = {
-            ...r,
-            sourceSubfolder: relFolder,
-            relativePath: `${relFolder}/${r.fileName}`,
-            parentHandle: destDir,
-            targetDirHandle: destDir,
-          };
+        for (const seg of segs) destDir = await destDir.getDirectoryHandle(seg, { create: true });
+        if (await isSameDirHandle(r.parentHandle, destDir)) continue;
+        const next = await transferRomTo(r, destDir, relFolder, choice);
+        if (next) {
+          if (choice.transfer === 'copy') extra.push(next);
+          else updated[i] = next;
           splitMoved++;
         }
-
-        if (i % 10 === 0 || i === list.length - 1) {
-          setCurrentActionText(
-            tf('app.mass.splitting', { i: i + 1, total: updated.length, folder: relFolder })
-          );
+        if (i % 10 === 0) {
+          setCurrentActionText(tf('app.mass.splitting', { i: i + 1, total: updated.length, folder: relFolder }));
           setProgressPct(Math.max(10, Math.round(((i + 1) / Math.max(1, updated.length)) * 95)));
         }
       }
+      updated.push(...extra);
 
       romsRef.current = updated;
       setRoms(updated);
@@ -11863,7 +11969,7 @@ export function App() {
         romActions={romActionsApi}
         romDelete={romDeleteApi}
         onEditorScrapeMedia={(ids) => void runWithSessionRoms('handleEditorScrapeMedia', ids)}
-        onMassSplitRoms={(mode) => void runWithSessionRoms('handleMassSplitRoms', mode)}
+        onMassSplitRoms={(mode, ids) => void runWithSessionRoms('handleMassSplitRoms', mode, ids)}
         onUndo={handleUndo}
         canUndo={undoStack.length > 0}
         catalogMode={catalogMode}

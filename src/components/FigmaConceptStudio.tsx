@@ -460,7 +460,8 @@ interface FigmaConceptStudioProps {
   /** Редактор: скраппер только для этих ромов. / Editor: run the scraper for these ROMs only. */
   onEditorScrapeMedia?: (targetIds: string[]) => void;
   onMassSplitRoms?: (
-    splitMode: 'by_console' | 'alphabetical' | 'disc_vs_cartridge' | 'multidisc_subfolders'
+    splitMode: 'by_console' | 'alphabetical' | 'disc_vs_cartridge' | 'multidisc_subfolders',
+    targetIds?: string[]
   ) => void;
   onUndo?: () => void;
   canUndo?: boolean;
@@ -5205,7 +5206,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         >
                           <option value="by_console">{t('tools.comb.split.byConsole')}</option>
                           <option value="alphabetical">{t('tools.comb.split.alpha')}</option>
-                          <option value="disc_vs_cartridge">{t('tools.comb.split.discVsCart')}</option>
                           <option value="multidisc_subfolders">{t('tools.comb.split.multiDisc')}</option>
                         </select>
                       </div>
@@ -5312,7 +5312,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         disabled={activeRunning}
                         onClick={() => {
                           if (canRunOps && onMassSplitRoms) {
-                            onMassSplitRoms(massSplitMode);
+                            onMassSplitRoms(massSplitMode, massMatchedGames.map((g) => g.id));
                           } else {
                             startSimulatedProgressTask(
                               `${t('tools.comb.massSplitBtn')} (${massSplitMode})`,
