@@ -4340,11 +4340,11 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       type="button"
                       onClick={() => setMediaTidyOpen(true)}
                       disabled={activeRunning || mediaRefreshBusy}
-                      title={lang === 'ru' ? 'Перенести все папки media/* Skraper (обложки, фон, карты, картриджи, Steam grid, видео, мануалы…) в images, marquees, videos, manuals под имена ромов. Идёт в фоне.' : 'Move every Skraper media/* folder (covers, fan art, maps, cartridges, Steam grid, videos, manuals…) into images, marquees, videos, manuals named after the ROMs. Runs in the background.'}
+                      title={lang === 'ru' ? 'Перенести медиа из выбранной папки (в т.ч. media/* Skraper: обложки, фон, карты, картриджи, Steam grid, видео, мануалы…) в папку медиа базы по выбранной схеме под имена ромов. Там же — удаление дублей медиа (как 1G1R). Идёт в фоне.' : 'Move media from the chosen folder (incl. Skraper media/*: covers, fan art, maps, cartridges, Steam grid, videos, manuals…) into the library media folder by the chosen layout, named after the ROMs. Also removes media duplicates (1G1R-style). Runs in the background.'}
                       className="w-full bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 px-3 py-2 rounded-lg font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <Wand2 className="w-3.5 h-3.5 shrink-0" />
-                      <span>{lang === 'ru' ? 'Упорядочить медиа…' : 'Tidy media…'}</span>
+                      <span>{lang === 'ru' ? 'Упорядочить медиа и дубли…' : 'Tidy media and duplicates…'}</span>
                     </button>
                     </div>
                     <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{mediaRefreshText('hint')}</p>
@@ -5914,6 +5914,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           onClose={() => setMediaTidyOpen(false)}
           onAddLog={onAddLog}
           onApplied={() => void mediaRefreshRef.current()}
+          rows={activeDbEntry?.rows || []}
         />
       )}
       <MediaTidyRunPanel windowOpen={mediaTidyOpen} onOpen={() => setMediaTidyOpen(true)} />

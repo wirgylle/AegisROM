@@ -44,6 +44,7 @@
 | Скраппер (сеть, Libretro/ScreenScraper) | ромы базы | `mediaWriteDirFor(папка рома)`; ром вне `roms\` — пропуск |
 | Скраппер: дозагрузка из папки Skraper/ES-DE | указанная папка источника | `mediaWriteDirFor(папка рома)`; вне базы — пропуск |
 | Разобрать медиа («Упорядочить медиа») | только выбранная папка | `mediaTargetForSource`: внутри базы — её папка медиа, вне базы — папка консоли базы по схеме; консоль не понять — пропуск (список в окне) |
+| Дубли медиа (окно «Упорядочить медиа и дубли», `src/utils/mediaDedup.ts`) | только выбранная папка (по умолчанию `roms\` и `media\` базы) | ничего не пишет; удаляет в корзину копии, у которых есть файл на своём месте (`mediaMirrorDirFor` папки рома + имя по `gameMediaTargetPath`). Сравнение: размер, затем байты на диске через Go (`/api/native/vfs/same`). Другие версии того же вида и файлы не из базы — только по галочке; последняя копия вида у игры без своего места остаётся |
 | Разобрать доп. файлы | только выбранная папка | медиа — `mediaMirrorDirFor` рома базы; сохранения — рядом с ромом; патчи/хаки — `<консоль>\patch`, `<консоль>\hackroms`; BIOS/темы/эмуляторы — `bios\`, `themes\`, `emuls\` |
 | Комбайн (разбор буфера) и мастер (перенос в базу) | папка буфера / папки шага мастера | ромы — `roms\<схема>`, медиа — `mediaWriteDirFor` той папки; ром уже в базе — медиа к нему только если он внутри `roms\`, иначе по схеме |
 | Сортировка по правилам, 1G1R, хаки → hackroms, перенос рома, раскладка каталога | ромы базы | ромы — по схеме; медиа — `carryMediaWithRom` (все места → папка медиа назначения) |
@@ -118,5 +119,10 @@ layouts (`images/`, `marquees/` next to ROMs, `gamelist.xml`) are produced only 
 `mediaTargetForSource` (`src/core/mediaTarget.ts`) maps a source folder to the library (unknown console: skipped, never
 tidied in place); `carryMediaWithRom` (`src/core/mediaCarry.ts`) moves a ROM's media from every place into the
 destination's media folder on rename and move. The per-tool table is in the RU section above.
+Media duplicates (`src/utils/mediaDedup.ts`, "Tidy media and duplicates" window): 1G1R for media. Only the chosen
+folder is read (default: the library `roms/` and `media/`); a copy goes into the plan when the game already has a file
+of that kind at its place (`mediaMirrorDirFor` + `gameMediaTargetPath` name). Equality is size, then bytes on disk via
+Go (`/api/native/vfs/same`). Other versions of a kind and files not tied to a library game are deleted only when ticked;
+the last copy of a kind for a game without a place stays. Deletion goes to the Recycle Bin.
 
-Checks: `npm test`, `go test ./aegisapi/`, `node scripts/core-paths-check.cjs` (vite on :5179).
+Checks: `npm test`, `go test ./aegisapi/`, `node scripts/core-paths-check.cjs`, `node scripts/media-dedup-check.cjs` (vite on :5179).
