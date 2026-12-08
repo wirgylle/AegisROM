@@ -161,6 +161,7 @@ import {
 } from '../utils/buildUpdate';
 import { BuildUpdateModal, type BuildUpdateScanResult } from './BuildUpdateModal';
 import { isNativeFsEnabled, nativeCopyFile } from '../utils/nativeFs';
+import { devicePartitionDir, openBuildRoot } from '../utils/deviceRoot';
 import { TOOLS_CHANGED_EVENT, fetchToolsStatus, normalizeToolsStatus, type ToolsStatus } from '../utils/toolsDir';
 
 /**
@@ -984,7 +985,8 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
     const layout = profileMediaLayout(prof.mediaFolders);
     const wantMedia = opts.includeMedia && layout !== 'none';
     const wantGamelist = opts.writeGamelist && prof.gamelistFormat === 'emulationstation_xml';
-    const card = new CardFolderReader(root);
+    // Те же правила корня, что и при записи. / The same root rules as when writing.
+    const card = new CardFolderReader((await openBuildRoot(root, prof.id, { keepNested: true })).root);
     const mediaIndex = new MediaSourceIndex();
     const index = indexLibrary(allEnrichedGames);
     const matched = new Set<string>();
@@ -1226,6 +1228,12 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
       return;
     }
 
+    // Выбран сам раздел флешки (E:\ с psx, bios…): пути «EASYROMS/…» ведут в него, без вложенной EASYROMS.
+    // The card partition itself was picked (E:\ with psx, bios…): "EASYROMS/…" paths lead into it, no nested EASYROMS.
+    const pickedRootHandle = targetRootHandle;
+    const buildRoot = await openBuildRoot(pickedRootHandle, selectedProfile.id, { keepNested: Boolean(update) });
+    targetRootHandle = buildRoot.root;
+
     const startedAt = Date.now();
     let realConvertedCount = 0;
     let realCopiedCount = 0;
@@ -1355,6 +1363,8 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
     );
     if (plan.chdmanMissing > 0) onAddLog?.(tf('bq.log.noChdman', { count: plan.chdmanMissing }));
     if (resumeKnown > 0) onAddLog?.(tf('bq.log.resume', { count: resumeKnown }));
+    if (buildRoot.isPartition) onAddLog?.(tf('bx.log.partitionRoot', { folder: pickedRootHandle.name || '' }));
+    if (buildRoot.strayNested) onAddLog?.(tf('bx.log.strayNested', { folder: buildRoot.strayNested }));
     onAddLog?.(
       tf('bx.log.mode', {
         n: concurrency,
@@ -1859,10 +1869,13 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
             if (outMode === 'disk') {
               await resp.json().catch(() => null);
               let outBytes = 0;
+              const mainName = item.targetExt === '.bin+.cue' ? `${stemWithRegion}.bin` : singleOutName;
               try {
-                const mainName = item.targetExt === '.bin+.cue' ? `${stemWithRegion}.bin` : singleOutName;
                 outBytes = (await (await destDirHandle.getFileHandle(mainName)).getFile()).size || 0;
               } catch {}
+              // Готовый файл должен быть в папке сборки, иначе это ошибка, а не «сконвертировано».
+              // The finished file must be in the build folder, otherwise it is an error, not "converted".
+              if (outBytes <= 0) throw new Error(tf('bx.err.convertedMissing', { file: `${destFolderRelPath}/${mainName}` }));
               realConvertedCount++;
               onAddLog?.(
                 tf('builds.conv.chdmanDone', {
@@ -2169,8 +2182,9 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
       biosDone = true;
       if (!copyBiosToBuild || update || conversionPlanRows.length === 0) return;
       try {
+        // BIOS в тот же раздел, что и ромы (для R36S — внутрь EASYROMS). / BIOS go to the same partition as the ROMs (EASYROMS for R36S).
         const bios = await copyBiosIntoBuild(
-          targetRootHandle,
+          await devicePartitionDir(buildRoot),
           selectedProfile.id,
           conversionPlanRows.map((r) => r.game.consoleShort)
         );
@@ -2289,7 +2303,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
           selectedProfile.id
         );
         const portsRootSegs = portsRoot.split('/').filter(Boolean);
-        let portsRootHandle = targetRootHandle;
+        let portsRootHandle = await devicePartitionDir(buildRoot);
         for (const seg of portsRootSegs) {
           portsRootHandle = await portsRootHandle.getDirectoryHandle(seg, { create: true });
         }
@@ -2583,7 +2597,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
       // Only Go-backed folders have a disk path: then offer the Wi-Fi upload right away.
       const rootPath = typeof targetRootHandle?.path === 'string' && targetRootHandle.__aegisNativeFs ? targetRootHandle.path : '';
       if (rootPath) {
-        const dir = joinLocalPath(rootPath, buildRomSubfolder(selectedProfile.id));
+        const dir = buildRoot.isPartition ? rootPath : joinLocalPath(rootPath, buildRomSubfolder(selectedProfile.id));
         rememberLastBuildFolder(dir);
         setWifiBuildDir(dir);
       }

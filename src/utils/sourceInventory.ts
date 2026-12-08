@@ -180,7 +180,8 @@ export async function fileSizeOf(handle: any): Promise<number> {
   const known = handle?.known;
   if (known && typeof known.size === 'number') return known.size;
   try {
-    const f = await handle.getFile();
+    // Только размер: без чтения байтов в окно. / Size only: no bytes read into the window.
+    const f = typeof handle?.getLazyFile === 'function' ? await handle.getLazyFile() : await handle.getFile();
     return Number(f?.size) || 0;
   } catch {
     return 0;

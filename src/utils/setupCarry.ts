@@ -13,6 +13,7 @@ import type { MediaSlot } from './scrapePlan';
 import { uniqueSiblingName } from './bufferConflicts.ts';
 import { classifyGameMediaFile, gameMediaNameKey, gameMediaTargetPath, type GameMediaKind } from './gameMediaKinds.ts';
 import { fileSizeOf } from './sourceInventory.ts';
+import { copyFileHandle, diskSameFile, openLazyFile } from './diskFile.ts';
 
 // Папки, где служебное не ищем: медиа и карантин. / Folders not searched: media and quarantine.
 const SKIP_DIRS = /^(images|videos|marquees|media|downloaded_media|_duplicates_1g1r|_baddumps_junk)$/i;
@@ -41,8 +42,7 @@ export function mediaTargetFor(slot: MediaSlot, stem: string, srcName: string): 
 export async function fileAlreadyPlaced(dir: any, name: string, size: number): Promise<boolean> {
   if (!dir || !name || !(size > 0)) return false;
   try {
-    const f = await (await dir.getFileHandle(name)).getFile();
-    return f.size === size;
+    return (await fileSizeOf(await dir.getFileHandle(name))) === size;
   } catch {
     return false;
   }
@@ -86,9 +86,9 @@ export async function carryRomMedia(
     try {
       const target = mediaTargetFor(slot, newStem, entry.handle.name);
       const dir = await destHome.getDirectoryHandle(target.folder, { create: true });
-      const src = await entry.handle.getFile();
+      const srcSize = await fileSizeOf(entry.handle);
       // Уже скопировано в прошлый запуск. / Already copied by an earlier run.
-      if (typeof src.size === 'number' && (await fileAlreadyPlaced(dir, target.name, src.size))) {
+      if (srcSize > 0 && (await fileAlreadyPlaced(dir, target.name, srcSize))) {
         out.skipped++;
         continue;
       }
@@ -147,7 +147,6 @@ export interface ServicePlanItem {
 }
 
 const MAX_SERVICE_DEPTH = 8;
-const MAX_COMPARE_BYTES = 32 * 1024 * 1024;
 
 async function subDir(root: any, segs: string[], create: boolean): Promise<any | null> {
   let d = root;
@@ -159,11 +158,28 @@ async function subDir(root: any, segs: string[], create: boolean): Promise<any |
   }
 }
 
+/**
+ * Одинаковые файлы: на диске через Go (без чтения в окно), иначе по байтам кусками.
+ * Same files: on disk through Go (nothing read into the window), else byte chunks.
+ */
+async function sameHandles(a: any, b: any): Promise<boolean> {
+  const disk = await diskSameFile(a, b);
+  if (disk !== null) return disk;
+  return sameBytes(await openLazyFile(a), await openLazyFile(b));
+}
+
 async function sameBytes(a: Blob, b: Blob): Promise<boolean> {
   if (a.size !== b.size) return false;
-  if (a.size > MAX_COMPARE_BYTES) return true;
-  const [x, y] = [new Uint8Array(await a.arrayBuffer()), new Uint8Array(await b.arrayBuffer())];
-  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+  // Кусками по 8 МБ: целый файл в памяти не нужен. / 8 MB pieces: no whole file in memory.
+  const step = 8 * 1024 * 1024;
+  for (let off = 0; off < a.size; off += step) {
+    const end = Math.min(a.size, off + step);
+    const [x, y] = await Promise.all([a.slice(off, end).arrayBuffer(), b.slice(off, end).arrayBuffer()]);
+    const u = new Uint8Array(x);
+    const v = new Uint8Array(y);
+    if (u.length !== v.length) return false;
+    for (let i = 0; i < u.length; i++) if (u[i] !== v[i]) return false;
+  }
   return true;
 }
 
@@ -186,16 +202,16 @@ export async function planServiceCarry(
     const dest = dests[kind];
     if (!dest) return;
     try {
-      const f = await fileHandle.getFile();
+      const size = await fileSizeOf(fileHandle);
       let state: ServicePlanItem['state'] = 'new';
       const dir = await subDir(dest, segs, false);
       if (dir) {
         try {
-          const existing = await (await dir.getFileHandle(fileHandle.name)).getFile();
-          state = (await sameBytes(f, existing)) ? 'same' : 'differ';
+          const existing = await dir.getFileHandle(fileHandle.name);
+          state = (await sameHandles(fileHandle, existing)) ? 'same' : 'differ';
         } catch {}
       }
-      plan.push({ kind, file: fileHandle, segs, name: fileHandle.name, size: f.size, state });
+      plan.push({ kind, file: fileHandle, segs, name: fileHandle.name, size, state });
     } catch {}
   };
 
@@ -270,7 +286,7 @@ export async function applyServiceCarry(
         for await (const e of dir.values()) taken.add(String(e.name).toLowerCase());
         name = uniqueSiblingName(name, (n) => taken.has(n));
       }
-      await writeBytes(dir, name, await it.file.getFile());
+      await copyFileHandle(it.file, dir, name);
       if (it.state === 'new') r.copied++;
       else if (policy === 'replace') r.replaced++;
       else r.keptBoth++;
@@ -385,7 +401,7 @@ export async function carryExtraMedia(
         out.skipped++;
         continue;
       }
-      await writeBytes(dir, name, await e.handle.getFile());
+      await copyFileHandle(e.handle, dir, name);
       out.copied++;
     } catch {
       // Один битый файл не останавливает перенос. / One broken file does not stop the transfer.
@@ -419,13 +435,16 @@ export async function carryOneFile(
   policy: ExistingFilePolicy,
   res: LooseCarryResult
 ): Promise<void> {
-  const src = await srcHandle.getFile();
-  let existing: Blob | null = null;
+  // Ни исходник, ни файл на месте не читаются в окно: размер из списка папки, сравнение и копия
+  // на диске (Go) или кусками. Иначе на десятках тысяч файлов окно падает (Out of Memory).
+  // Neither file is read into the window: size from the listing, compare and copy on disk (Go) or
+  // in pieces. Otherwise tens of thousands of files crash the window (Out of Memory).
+  let existing: any = null;
   try {
-    existing = await (await dir.getFileHandle(name)).getFile();
+    existing = await dir.getFileHandle(name);
   } catch {}
   if (existing) {
-    if (await sameBytes(src, existing)) {
+    if (await sameHandles(srcHandle, existing)) {
       res.same++;
       return;
     }
@@ -436,14 +455,14 @@ export async function carryOneFile(
     if (policy === 'keep_both') {
       const taken = new Set<string>();
       for await (const e of dir.values()) taken.add(String(e.name).toLowerCase());
-      await writeBytes(dir, uniqueSiblingName(name, (n) => taken.has(n)), src);
+      await copyFileHandle(srcHandle, dir, uniqueSiblingName(name, (n) => taken.has(n)));
       res.keptBoth++;
       return;
     }
-    await writeBytes(dir, name, src);
+    await copyFileHandle(srcHandle, dir, name);
     res.replaced++;
     return;
   }
-  await writeBytes(dir, name, src);
+  await copyFileHandle(srcHandle, dir, name);
   res.copied++;
 }

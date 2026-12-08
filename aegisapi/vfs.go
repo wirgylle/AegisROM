@@ -508,6 +508,74 @@ func RegisterVFSRoutes(mux *http.ServeMux, dataDir string, touch func(), opts VF
 		}
 		writeJSONOK(w, nil)
 	})
+
+	// Сравнение двух файлов байт в байт на диске: окну не нужно читать их в Blob.
+	// Compares two files byte for byte on disk, so the window never reads them into Blobs.
+	mux.HandleFunc("/api/native/vfs/same", func(w http.ResponseWriter, r *http.Request) {
+		touch()
+		a, ok := resolveQuery(w, r, "a")
+		if !ok {
+			return
+		}
+		b, ok := resolveQuery(w, r, "b")
+		if !ok {
+			return
+		}
+		same, err := sameFileBytes(a, b)
+		if err != nil {
+			vfsFSError(w, err)
+			return
+		}
+		writeJSONOK(w, map[string]any{"same": same})
+	})
+}
+
+// sameFileBytes: одинаковый размер и одинаковые байты. / Same size and same bytes.
+func sameFileBytes(a, b string) (bool, error) {
+	fa, err := os.Open(a)
+	if err != nil {
+		return false, err
+	}
+	defer fa.Close()
+	fb, err := os.Open(b)
+	if err != nil {
+		return false, err
+	}
+	defer fb.Close()
+	sa, err := fa.Stat()
+	if err != nil {
+		return false, err
+	}
+	sb, err := fb.Stat()
+	if err != nil {
+		return false, err
+	}
+	if sa.IsDir() || sb.IsDir() {
+		return false, errors.New("not a file")
+	}
+	if sa.Size() != sb.Size() {
+		return false, nil
+	}
+	bufA := make([]byte, copyBufSize)
+	bufB := make([]byte, copyBufSize)
+	for {
+		na, ea := io.ReadFull(fa, bufA)
+		nb, eb := io.ReadFull(fb, bufB)
+		if na != nb || !bytes.Equal(bufA[:na], bufB[:nb]) {
+			return false, nil
+		}
+		doneA := ea == io.EOF || ea == io.ErrUnexpectedEOF
+		doneB := eb == io.EOF || eb == io.ErrUnexpectedEOF
+		if ea != nil && !doneA {
+			return false, ea
+		}
+		if eb != nil && !doneB {
+			return false, eb
+		}
+		if doneA || doneB {
+			return doneA && doneB, nil
+		}
+	}
 }
 
 // copyBufSize: на Windows io.Copy между файлами идёт буфером 32 КБ, крупный буфер быстрее.

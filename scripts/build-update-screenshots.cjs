@@ -72,7 +72,9 @@ const lang = process.argv[3] || 'ru';
   // Сборка: в очередь все игры NES, выгрузка в EASYROMS.
   await click(lang === 'ru' ? /^Сборки/ : /^Builds/);
   await click(lang === 'ru' ? /^2\. Собрать свою/ : /^2\./);
-  await click(lang === 'ru' ? /^Очистить$/ : /^Clear$/);
+  // Кнопки «Очистить» в новых версиях может не быть (очередь пуста в новом профиле). / "Clear" may be absent (the queue is empty in a fresh profile).
+  const clearBtn = p.getByRole('button', { name: lang === 'ru' ? /^Очистить$/ : /^Clear$/ }).first();
+  if (await clearBtn.count()) await clearBtn.click();
   const addGame = async (title) => {
     const row = p.locator('div,tr,li').filter({ hasText: title }).filter({ has: p.getByRole('button', { name: /Добавить|Add/ }) }).last();
     await row.getByRole('button', { name: /Добавить|Add/ }).first().click();
@@ -92,7 +94,8 @@ const lang = process.argv[3] || 'ru';
   // --- Библиотека изменилась после записи / The library changed after writing ---
   await p.evaluate(async () => {
     const r = await navigator.storage.getDirectory();
-    const nes = await (await r.getDirectoryHandle('EASYROMS')).getDirectoryHandle('EASYROMS').then((d) => d.getDirectoryHandle('nes'));
+    // Папка EASYROMS — сам раздел флешки: консоли прямо в ней. / EASYROMS is the card partition: consoles sit right in it.
+    const nes = await (await r.getDirectoryHandle('EASYROMS')).getDirectoryHandle('nes');
     await nes.removeEntry('Gradius.nes');
   });
   await writeFiles({
@@ -123,15 +126,16 @@ const lang = process.argv[3] || 'ru';
   await p.waitForTimeout(6000);
   const after = await listTree('EASYROMS');
   console.log('CARD after update:\n' + after.join('\n'));
-  const gl = await readText('EASYROMS/EASYROMS/nes/gamelist.xml');
+  const gl = await readText('EASYROMS/nes/gamelist.xml');
   const check = (ok, what) => { console.log(ok ? 'OK  ' : 'FAIL', what); if (!ok) process.exitCode = 1; };
-  const has = (name) => after.some((l) => l.startsWith(`EASYROMS/nes/${name} `));
+  const has = (name) => after.some((l) => l.startsWith(`nes/${name} `));
+  check(!after.some((l) => l.startsWith('EASYROMS/')), 'нет вложенной EASYROMS / no nested EASYROMS');
   check(has('Battletoads.nes'), 'новый ром добавлен / new ROM added');
   check(has('Jackal Edition.nes') && !has('Jackal.nes'), 'другая версия записана, старая удалена / new edition written, old removed');
   check(has('Gradius.nes'), 'пропавший файл записан / missing file written');
   check(gl.includes('New description from the scraper') && gl.includes('Run and gun'), 'описание обновлено / description updated');
   check(!gl.includes('<path>./Jackal.nes</path>'), 'старая запись gamelist убрана / old gamelist entry dropped');
-  check(after.some((l) => l === 'EASYROMS/nes/images/Contra-image.png 22'), 'картинка обновлена / image updated');
+  check(after.some((l) => l === 'nes/images/Contra-image.png 22'), 'картинка обновлена / image updated');
   const man = JSON.parse(await readText('EASYROMS/aegisrom_build_manifest.json'));
   check(man.items.length === 4 && man.totalGames === 4, 'манифест: 4 игры / manifest: 4 games');
   const saved = await p.evaluate(() => JSON.parse(localStorage.getItem('aegisrom_v5_saved_builds') || '[]'));

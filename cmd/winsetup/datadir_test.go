@@ -43,3 +43,26 @@ func TestProfilePortStable(t *testing.T) {
 		t.Fatalf("port %d / %d", a, b)
 	}
 }
+
+func TestPortableDataDirFor(t *testing.T) {
+	dir := filepath.Join("C:", "Games", "Aegis")
+	none := func(string) bool { return false }
+	if got := PortableDataDirFor(filepath.Join(dir, "AegisROM.exe"), none); got != "" {
+		t.Fatalf("installed exe must not be portable, got %q", got)
+	}
+	want := filepath.Join(dir, PortableDataDirName)
+	if got := PortableDataDirFor(filepath.Join(dir, "AegisROM-Portable-Win11-x64.exe"), none); got != want {
+		t.Fatalf("portable name: got %q want %q", got, want)
+	}
+	marker := func(p string) bool { return filepath.Base(p) == PortableMarkerName }
+	if got := PortableDataDirFor(filepath.Join(dir, "AegisROM.exe"), marker); got != want {
+		t.Fatalf("marker: got %q want %q", got, want)
+	}
+	data := func(p string) bool { return filepath.Base(p) == PortableDataDirName }
+	if got := PortableDataDirFor(filepath.Join(dir, "AegisROM.exe"), data); got != want {
+		t.Fatalf("existing data dir: got %q want %q", got, want)
+	}
+	if got := PortableDataDirFor("", none); got != "" {
+		t.Fatalf("empty exe: got %q", got)
+	}
+}

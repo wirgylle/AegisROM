@@ -6,8 +6,19 @@
 // Та же логика на Go: aegiscore/saves.go (MoveRomSaves). Меняешь здесь — поменяй и там.
 // Same logic in Go: aegiscore/saves.go (MoveRomSaves). Keep both in sync.
 
-/** Папка истории рядом с ромом. / History folder next to the ROM. */
+import { serviceDirWithLegacy } from '../core/storage.ts';
+
+/**
+ * Старая папка истории рядом с ромом. В единой папке история лежит в base/saves-history/<путь от roms>/
+ * (ядро путей, serviceDirFor), старая переносится туда при первом обращении.
+ * Old history folder next to the ROM. In the single folder history lives in base/saves-history/.
+ */
 export const SAVE_HISTORY_DIR = '.aegis-saves';
+
+/** Корень истории сохранений для папки рома. / Save history root for a ROM folder. */
+export async function saveHistoryRootFor(dir: SaveDirLike, create: boolean): Promise<SaveDirLike | null> {
+  return serviceDirWithLegacy(dir, 'saves-history', SAVE_HISTORY_DIR, create);
+}
 /** Сколько прошлых версий каждого суффикса хранить. / Versions kept per suffix. */
 export const SAVE_HISTORY_KEEP = 10;
 
@@ -152,7 +163,7 @@ async function pruneHistory(hist: SaveDirLike, suffix: string, keep = SAVE_HISTO
 }
 
 async function historyDir(dir: SaveDirLike, base: string): Promise<SaveDirLike> {
-  const root = await dir.getDirectoryHandle(SAVE_HISTORY_DIR, { create: true });
+  const root = (await saveHistoryRootFor(dir, true))!;
   return root.getDirectoryHandle(base, { create: true });
 }
 
@@ -231,7 +242,7 @@ export async function carryRomSaves(
   const srcNames = await listNames(srcDir);
   const lowerOld = oldBase.toLowerCase();
   const ownSaves = srcNames.filter((n) => saveSuffixOf(n, oldBase));
-  const histRoot = await tryGetDir(srcDir, SAVE_HISTORY_DIR);
+  const histRoot = await saveHistoryRootFor(srcDir, false);
   const oldHist = histRoot ? await tryGetDir(histRoot, oldBase) : null;
   if (ownSaves.length === 0 && !oldHist) return res;
 
@@ -258,7 +269,13 @@ export async function carryRomSaves(
     if (mode === 'move' && histRoot) {
       try {
         if ((await listNames(oldHist)).length === 0) await histRoot.removeEntry(oldBase);
-        if ((await listNames(histRoot, 'directory')).length === 0 && (await listNames(histRoot)).length === 0) {
+        // Пустую старую папку рядом с ромом убираем; base/saves-history/ остаётся.
+        // An empty old folder next to the ROM goes; base/saves-history/ stays.
+        if (
+          (await tryGetDir(srcDir, SAVE_HISTORY_DIR)) === histRoot &&
+          (await listNames(histRoot, 'directory')).length === 0 &&
+          (await listNames(histRoot)).length === 0
+        ) {
           await srcDir.removeEntry(SAVE_HISTORY_DIR);
         }
       } catch {}

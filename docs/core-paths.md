@@ -14,6 +14,7 @@
 | `mediaWriteDirFor(папка рома)` | Куда писать медиа. `null`, если ром вне `roms/` единой папки: в старое место не пишем |
 | `resolvePickedFolder(папка)` | Выбранная папка: корень единой папки (есть `aegisrom-layout.json`) → её `roms/`, раскладка включается |
 | `isInsideActiveLayout(папка)` | Внутри ли папка активной единой папки |
+| `serviceDirFor` / `serviceDirWithLegacy` | Служебные данные приложения: `base/saves-history/<путь>` (история сохранений), `base/media-versions/<путь>` (версии медиа). Старые `.aegis-saves`/`.aegis-media` в `roms/` и `media/` переносятся туда при первом обращении. Вне единой папки — старые имена |
 | `catalogSegments` (`src/utils/catalogLayout.ts`) | Путь папки консоли по схеме (по консолям / битность → консоль) |
 
 То же для Go (десктоп): `aegisapi.LayoutMediaDirForRomDir` (зеркало `media/`), `siblingMediaRoot`.
@@ -32,6 +33,16 @@
   `images/ marquees/ videos/` в корне и в `roms/`, пустая `roms/roms` удаляются. Непустые не трогаются.
 - Сохранённые папки (`library_root`, `scan_root`, `sort_target`, `combine_target`), которые указывают
   вне единой папки, при запуске переводятся на её `roms/`.
+
+### Где данные приложения и какая база открывается (`src/core/dataLocation.ts`)
+
+- Установленная версия: `%APPDATA%\AegisROM`. Портабельная (в имени exe есть `portable`, или рядом
+  лежит `portable.txt`, или уже есть папка `AegisROM-data`): `AegisROM-data` рядом с exe, свой порт и
+  профиль окна, установленную версию не закрывает и не трогает. `--data-dir` сильнее. Go: `winsetup.DataDirOverride`,
+  `DataDirMode`; `/api/native/status` отдаёт `dataMode` и `appDir`.
+- Индикатор: под выбором базы в Библиотеке (режим + путь файла) и в «Настройки → Хранение».
+- При запуске открывается последняя открытая база (`aegisrom_last_active_db`), иначе база папки, иначе
+  первая своя; демо-базы — только когда своих нет.
 
 ### Проверка
 

@@ -22,7 +22,9 @@ package main
 // `--native-window` forces the native window over all of the above.
 
 import (
+	"aegisgui/aegisapi"
 	"encoding/json"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -246,6 +248,10 @@ func runNativeWindow(handler http.Handler, appDir string, quit <-chan struct{}) 
 	// Sharp window at 125–200%: the window thread is PerMonitorV2 before Wails creates windows, then back.
 	useNativeWindowThreadDPI()
 	defer useClassicThreadDPI()
+	// Остатки Blob прошлых запусков (после падения окна их никто не чистит). / Blob leftovers of earlier runs.
+	if freed := aegisapi.ClearWebViewBlobStorage(filepath.Join(appDir, "WebView2")); freed > 0 {
+		log.Printf("AegisROM: cleared WebView2 blob_storage, %d bytes", freed)
+	}
 	app := application.New(application.Options{
 		Name:        "AegisROM",
 		Description: "AegisROM",
