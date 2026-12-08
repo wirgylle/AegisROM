@@ -285,6 +285,36 @@ export async function mediaWriteDirFor(romDir: any): Promise<any | null> {
 }
 
 /**
+ * Папка медиа рома для записи и проверки «уже на месте» без подмены на папку рома.
+ * В единой папке — media/<путь от roms/>: с create создаётся, без create null, если её ещё нет;
+ * ром вне roms/ — null. Без единой папки — папка рома, как раньше.
+ * The ROM media folder for writing and the "already there" check, never swapped for the ROM folder.
+ * Single folder: media/<path under roms/> (created with create, else null when missing); a ROM
+ * outside roms/ gives null. Without a single folder: the ROM folder, as before.
+ */
+export async function mediaMirrorDirFor(romDir: any, create: boolean): Promise<any | null> {
+  if (!romDir) return null;
+  const layout = active;
+  if (!layout || !layout.dirs.roms || !layout.dirs.media) return romDir;
+  const segs = await resolveUnder(layout.dirs.roms, romDir);
+  if (!segs) return null;
+  let cur = layout.dirs.media;
+  try {
+    for (const seg of mirrorMediaSegments(segs)) cur = await cur.getDirectoryHandle(seg, create ? { create: true } : undefined);
+    return cur;
+  } catch {
+    return null;
+  }
+}
+
+/** Ром вне roms/ активной единой папки (в «Отдельных папках» — никогда). / A ROM outside the active roms/. */
+export async function isOutsideLayoutRoms(romDir: any): Promise<boolean> {
+  const layout = active;
+  if (!layout || !layout.dirs.roms || !layout.dirs.media || !romDir) return false;
+  return (await resolveUnder(layout.dirs.roms, romDir)) === null;
+}
+
+/**
  * Папка, которую выбрал пользователь. Если в ней метка единой папки (или это корень активной),
  * работаем с её roms/ и возвращаем раскладку, чтобы её включить. Иначе — сама папка.
  * A folder the user picked. With the single-folder marker (or the active root) we work in its

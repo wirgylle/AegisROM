@@ -25,10 +25,12 @@ import {
   type ActiveStorageLayout,
   getActiveStorageLayout,
   isInsideActiveLayout,
+  isOutsideLayoutRoms,
   isLayoutServiceDirName,
   layoutDir,
   libraryDbDirFor,
   mediaHomeFor,
+  mediaMirrorDirFor,
   mediaSearchDirsFor,
   mediaWriteDirFor,
   openStorageLayout,
@@ -172,6 +174,7 @@ import {
 } from './utils/scrapeOptions';
 import { fetchSsQuota, LOCAL_MEDIA_HANDLE_KEY, ssStateOf } from './components/ScrapeSourcesPanel';
 import type { ExtrasSortHost } from './components/ExtrasSortPanel';
+import { dirLabel } from './utils/extrasSort';
 import { planSources, type ScrapeSourceId, type SourceStatus } from './utils/scrapeSources';
 import {
   buildLocalConsoleIndex,
@@ -1964,6 +1967,8 @@ export function App() {
   const [rootDirHandle, setRootDirHandle] = useState<any>(null);
   const [roms, setRoms] = useState<ScannedRomFile[]>([]);
   const romsRef = useRef<ScannedRomFile[]>([]);
+  // «Разбор доп. файлов»: ромы сеанса по id. / Extras sort: session ROMs by id.
+  const extrasRomMapRef = useRef<{ src: ScannedRomFile[] | null; map: Map<string, ScannedRomFile> }>({ src: null, map: new Map() });
   // Открытая база и ромы сеанса, взятые из неё без скана (см. ensureSessionRoms).
   // The open database and session ROMs taken from it without a scan (see ensureSessionRoms).
   const activeDbRef = useRef<{ id: string; rows: UnifiedGameRow[]; builtin: boolean } | null>(null);
@@ -9257,9 +9262,18 @@ export function App() {
       return dot >= 0 && Boolean(EXT_TO_DEFAULT_CONSOLE[name.slice(dot).toLowerCase()]);
     },
     hasService: (kind) => Boolean(layoutDir(kind)),
+    mediaRoot: () => {
+      const m = layoutDir('media');
+      return m ? dirLabel(m) : '';
+    },
     dest: {
       romDirFor: async (rom) => {
-        const r = romsRef.current.find((x) => x.id === rom.id);
+        // Поиск по id через карту: на всей библиотеке find на каждый ром — миллионы сравнений.
+        // Lookup by id through a map: find per ROM over a whole library is millions of comparisons.
+        if (extrasRomMapRef.current.src !== romsRef.current) {
+          extrasRomMapRef.current = { src: romsRef.current, map: new Map(romsRef.current.map((x) => [x.id, x] as const)) };
+        }
+        const r = extrasRomMapRef.current.map.get(rom.id);
         if (!r) return null;
         if (r.targetDirHandle || r.parentHandle) return r.targetDirHandle || r.parentHandle;
         const hit = await resolveRomForLaunch({ relativePath: r.relativePath, parentHandle: r.parentHandle, altNames: [r.fileName] });
@@ -9279,7 +9293,10 @@ export function App() {
           return null;
         }
       },
-      mediaHomeFor: (romDir, create) => mediaHomeFor(romDir, { create }),
+      // Медиа — только в media/<путь от roms/> библиотеки, не рядом с ромом и не в старой базе.
+      // Media goes only to the library media/<path under roms/>, never next to the ROM or into an old library.
+      mediaHomeFor: (romDir, create) => mediaMirrorDirFor(romDir, create),
+      isOutside: (romDir) => isOutsideLayoutRoms(romDir),
       serviceDir: (kind) => layoutDir(kind),
     },
   };
