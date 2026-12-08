@@ -33,7 +33,7 @@ snes/
 
 ### Переименование, 1G1R и замена версии (шаг 2)
 - Сохранения считаются по имени рома: `<имя><суффикс>`, где суффикс — `.srm`, `.sav`, `.rtc`, `.dsv`, `.eep`, `.fla`, `.sra`, `.mpk`, `.mcr`, `.mcd`, `_1.mcd`, `_2.mcd`, `.state`, `.state1`–`.state9`, `.state.auto`.
-- При любом переименовании или переносе рома (переименование по номеру и онлайн, сортировка, «Сортировать по правилам», XML-маппинг, перенос в `hackroms/`, массовый перенос, буфер) сохранения и папка истории `.aegis-saves/<имя>/` едут вместе с ним. Перед переносом каждое сохранение копируется в историю.
+- При любом переименовании или переносе рома (онлайн-переименование, сортировка, «Сортировать по правилам», XML-маппинг, перенос в `hackroms/`, массовый перенос, буфер) сохранения и папка истории `.aegis-saves/<имя>/` едут вместе с ним. Перед переносом каждое сохранение копируется в историю.
 - 1G1R и замена версии (JP → RU): сохранения убранного дубля переезжают к оставленной версии. Если у неё уже есть своё сохранение, текущим остаётся более новое по времени, второе лежит в истории. Если оставленную версию не найти, сохранения уезжают вместе с дублем в `_Duplicates_1G1R/`.
 - Скан считает сохранения рядом с ромами и пишет итог в журнал.
 - То же самое делает Go-часть (`aegiscore/saves.go`, `MoveRomSaves`) для старого окна и сканера.
@@ -88,7 +88,7 @@ Names match RetroArch when it keeps saves in the content folder. For `.cue` imag
 
 ### Rename, 1G1R and version replacement (step 2)
 - Saves are matched by ROM name: `<base><suffix>` with `.srm`, `.sav`, `.rtc`, `.dsv`, `.eep`, `.fla`, `.sra`, `.mpk`, `.mcr`, `.mcd`, `_1.mcd`, `_2.mcd`, `.state`, `.state1`–`.state9`, `.state.auto`.
-- Every rename or move of a ROM (numbered and online rename, sorting, sort rules, XML mapping, `hackroms/`, mass move, buffer) carries its saves and the `.aegis-saves/<base>/` history along. Each save is copied into history first.
+- Every rename or move of a ROM (online rename, sorting, sort rules, XML mapping, `hackroms/`, mass move, buffer) carries its saves and the `.aegis-saves/<base>/` history along. Each save is copied into history first.
 - 1G1R and version replacement (JP → RU): a removed duplicate's saves move to the kept version. If it already has its own save, the newer one by time stays current and the other goes to history. If the kept version is unknown, saves go with the duplicate into `_Duplicates_1G1R/`.
 - The scan counts saves next to ROMs and logs a summary.
 - The Go side does the same (`aegiscore/saves.go`, `MoveRomSaves`) for the classic window and the scanner.

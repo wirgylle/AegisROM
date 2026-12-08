@@ -3,11 +3,11 @@
 // Раньше скраппер писал одну картинку на слот и больше её не трогал: если первой нашлась
 // неподходящая (например, боксарт PSX-игры в оформлении Genesis), она оставалась навсегда.
 // Теперь каждая найденная картинка сохраняется как версия, получает оценку соответствия,
-// а основной файл (boxes/<имя>.png, screenshot/, wheels/; старые images/<имя>-image.png) — это копия выбранной версии.
+// а основной файл в папке вида медиа базы (boxes/<имя>.png, screenshot/, wheels/) — копия выбранной версии.
 //
-// Хранение, рядом с ромами консоли:
-//   <папка консоли>/.aegis-media/versions.json            — манифест
-//   <папка консоли>/.aegis-media/<имя рома>/image-v2.png   — файлы версий
+// Хранение:
+//   единая папка:     base/media-versions/<путь от media>/versions.json и <имя рома>/image-v2.png
+//   отдельные папки:  <папка консоли>/.aegis-media/versions.json и <имя рома>/image-v2.png
 // Папка с точкой: EmulationStation, сборки и поиск медиа её не видят.
 //
 // Правила:
@@ -21,8 +21,8 @@
 //
 // Media versions of a ROM (V1, V2…) and a score of how well an image fits.
 // Every found image is kept as a version with a fit score; the main file is a copy of the
-// chosen version. Storage: <console>/.aegis-media/versions.json and
-// <console>/.aegis-media/<rom stem>/<slot>-vN.<ext>. A user's choice (pinned) is never changed
+// chosen version. Storage: base/media-versions/<path under media>/ in the single folder,
+// <console>/.aegis-media/ with separate folders (versions.json + <rom stem>/<slot>-vN.<ext>). A user's choice (pinned) is never changed
 // by automation. Auto-replace needs a margin of AUTO_REPLACE_MARGIN points; an image that was
 // there before versions gets EXISTING_PRIOR, so it is replaced only when it has a clear defect.
 //
