@@ -20,6 +20,10 @@ import {
   classifyGameMediaFile,
   extOfName,
   gameMediaTargetPath,
+  KIND_DIR,
+  LAYOUT_MEDIA_DIRS,
+  mapIndexOf,
+  stripScraperHash,
   type GameMediaKind,
 } from './gameMediaKinds.ts';
 
@@ -92,8 +96,9 @@ async function kindDirsOf(
   if (direct) {
     for await (const sub of dir.values()) {
       if (sub.kind !== 'directory' || sub.name.startsWith('.')) continue;
-      // Цель та же папка: images/, videos/… уже раскладка проекта. / Same target: images/, videos/… already in place.
-      if (skipLayout && LAYOUT_DIRS.has(sub.name.toLowerCase())) continue;
+      // Папки видов цели тоже смотрим: файл на месте пропускается в плане, слитый с суффиксом — возвращается.
+      // The target's kind folders are read too: files in place are skipped, suffixed merged ones go back.
+      void skipLayout;
       // Не папка вида (hackroms/ и т. п. внутри media/) — не источник. / Not a kind folder: not a source.
       if (!PROJECT_MEDIA_DIRS.has(sub.name.toLowerCase()) && !GAME_MEDIA_DIR_KIND[sub.name.toLowerCase()]) continue;
       out.push({ sub, prefix: sub.name });
@@ -145,24 +150,6 @@ const LAYOUT_DIRS = new Set(['images', 'marquees', 'videos', 'manuals', 'patch',
 const extOf = extOfName;
 const stemOf = (name: string) => name.replace(/\.[^/.]+$/, '');
 
-/**
- * Основной слот вида и приоритет в нём (меньше — лучше). Микс, 3D-коробка, титульный экран и
- * маркиза — запасные варианты обложки, скриншота и логотипа: если основной вид есть, они
- * переносятся под своим именем (-mix, -box3d, -title, -screenmarquee).
- * The primary slot of a kind and its priority (lower wins). Mix, 3D box, title screen and
- * marquee stand in for the cover, screenshot and logo; when the main kind exists they move
- * under their own name.
- */
-const PRIMARY_SLOT: Partial<Record<GameMediaKind, [GameMediaKind, number]>> = {
-  boxart: ['boxart', 0],
-  image: ['boxart', 3],
-  box3d: ['boxart', 5],
-  snap: ['snap', 0],
-  title: ['snap', 2],
-  marquee: ['marquee', 0],
-  screenmarquee: ['marquee', 3],
-};
-
 /** Внутри вида: какая папка лучше. / Within a kind: which folder is better. */
 const DIR_PRIORITY: Record<string, number> = {
   covers: 1,
@@ -181,22 +168,34 @@ const DIR_PRIORITY: Record<string, number> = {
   'wheel-steel': 2,
 };
 
-/** Слот файла из media/<папка>/; null — не переносим. / Slot of a media/<folder>/ file; null: not moved. */
+/**
+ * Вид файла источника; null — не переносим. Папки Skraper (boxes, maps…) решают вид по папке.
+ * В старых папках раскладки проекта (images/, marquees/, videos/, manuals/) решает суффикс
+ * (-map, -fanart, -image…): так слитые раньше файлы возвращаются в папки своих видов.
+ * Вид не сливается с другими: микс, титульный экран, маркиза едут в свои папки.
+ * The kind of a source file; null: not moved. Skraper folders decide by folder; in the old project
+ * layout folders the suffix decides, so files merged before go back to their kind folders.
+ */
 export function normSlotOf(
   fileName: string,
   dirName: string
 ): { slot: NormSlot; own: NormSlot; priority: number; stem: string } | null {
-  // Файлы плана всегда из media/<папка>/. / Plan files always come from media/<folder>/.
-  const c = classifyGameMediaFile(fileName, `media/${dirName}`);
+  const low = dirName.toLowerCase();
+  let c = null as ReturnType<typeof classifyGameMediaFile>;
+  if (LAYOUT_MEDIA_DIRS.has(low)) {
+    const legacy = classifyGameMediaFile(fileName, dirName);
+    const base = stripScraperHash(stemOf(fileName).trim());
+    if (legacy && legacy.stem !== base) c = legacy;
+  }
+  if (!c) c = classifyGameMediaFile(fileName, `media/${dirName}`);
   if (!c) return null;
-  const [slot, base] = PRIMARY_SLOT[c.kind] || [c.kind, 0];
-  const priority = base + (DIR_PRIORITY[dirName.toLowerCase()] || 0) / 10;
-  return { slot, own: c.kind, priority, stem: c.stem };
+  const priority = (DIR_PRIORITY[low] || 0) / 10;
+  return { slot: c.kind, own: c.kind, priority, stem: c.stem };
 }
 
-/** Целевой путь от папки консоли. / Target path from the console folder. */
-export function normTargetPath(slot: NormSlot, romStem: string, ext: string): string {
-  return gameMediaTargetPath(slot, romStem, ext);
+/** Целевой путь от папки медиа: <папка вида>/<ром>. / Target path from the media folder. */
+export function normTargetPath(slot: NormSlot, romStem: string, ext: string, mapIndex = 0): string {
+  return gameMediaTargetPath(slot, romStem, ext, mapIndex);
 }
 
 export function normKey(name: string): string {
@@ -328,18 +327,24 @@ export async function planConsoleMedia(
   const romDir = opts.romDir || dir;
   const target = opts.targetDir || dir;
   const direct = Boolean(opts.direct);
-  const romStems = await listRomStems(romDir);
   const targetIsSource = await sameDirEntry(target, dir);
   const actions: NormAction[] = [];
-  type Cand = { rel: string; ext: string; priority: number; own: NormSlot; file: NormFile };
-  const groups = new Map<string, Cand[]>(); // `${rom}|${slot}` → candidates
-  const push = (key: string, c: Cand) => {
-    const list = groups.get(key) || [];
-    list.push(c);
-    groups.set(key, list);
-  };
+  // Папки видов, что уже есть в цели: слитый раньше файл возвращается в свою (maps, wheels…).
+  // Kind folders already in the target: a file merged before goes back to its own (maps, wheels…).
+  const targetKindDirs = new Map<GameMediaKind, string>();
+  try {
+    for await (const e of target.values()) {
+      if (e.kind !== 'directory') continue;
+      const k = GAME_MEDIA_DIR_KIND[e.name.toLowerCase()];
+      if (k && !LAYOUT_MEDIA_DIRS.has(e.name.toLowerCase()) && !targetKindDirs.has(k)) targetKindDirs.set(k, e.name);
+    }
+  } catch {}
+  let romStems: string[] | null = null;
+  type Cand = { rel: string; to: string; slot: NormSlot; file: NormFile; renamed: boolean };
+  const groups = new Map<string, Cand[]>(); // путь цели → кандидаты / target path → candidates
   let seen = 0;
-  for (const { sub, prefix } of await kindDirsOf(dir, direct, direct && targetIsSource)) {
+  for (const { sub, prefix } of await kindDirsOf(dir, direct, false)) {
+    const subLow = sub.name.toLowerCase();
     for await (const f of sub.values()) {
       if (f.kind !== 'file') continue;
       checkAbort(signal);
@@ -351,49 +356,46 @@ export async function planConsoleMedia(
         actions.push({ type: 'skip', from: rel, reason: 'unknown' });
         continue;
       }
-      const rom = matchRomStem(s.stem, romStems);
-      if (!rom) {
-        actions.push({ type: 'skip', from: rel, reason: 'no-rom' });
-        continue;
+      // Как у Skraper: папка вида и имя файла не меняются. Только слитые раньше файлы с суффиксом
+      // (images/<ром>-map.png) возвращаются в папку своего вида под именем рома.
+      // Like Skraper: the kind folder and file name stay. Only files merged before with a suffix
+      // (images/<rom>-map.png) go back to their kind folder under the ROM name.
+      const base = stripScraperHash(stemOf(f.name).trim());
+      const merged = LAYOUT_MEDIA_DIRS.has(subLow) && s.stem !== base;
+      // media/ внутри папки, которая сама цель: файлы остаются в своей media/. / A media/ inside the target itself stays.
+      const keep = targetIsSource && prefix.includes('/') ? `${prefix.slice(0, prefix.lastIndexOf('/'))}/` : '';
+      let to = `${keep}${sub.name}/${f.name}`;
+      if (merged) {
+        romStems ||= await listRomStems(romDir);
+        const rom = matchRomStem(s.stem, romStems) || s.stem;
+        const n = s.slot === 'map' ? mapIndexOf(f.name) : 0;
+        const folder = targetKindDirs.get(s.slot) || KIND_DIR[s.slot];
+        to = `${keep}${folder}/${rom}${n > 1 ? `-map${n}` : ''}${extOf(f.name)}`;
       }
-      push(`${rom}|${s.slot}`, { rel, ext: extOf(f.name), priority: s.priority, own: s.own, file: f });
+      // Файл уже на месте. / Already in place.
+      if (targetIsSource && rel.toLowerCase() === to.toLowerCase()) continue;
+      const key = to.toLowerCase();
+      const list = groups.get(key) || [];
+      list.push({ rel, to, slot: s.slot, file: f, renamed: merged });
+      groups.set(key, list);
     }
   }
-
-  // Лучший файл слота едет в цель, остальные — дубли, запасные варианты своего вида или лишние.
-  // The slot's best file goes to the target; the rest are duplicates, stand-ins of their own kind, or extras.
-  const settle = async (key: string, list: Cand[], second: Map<string, Cand[]> | null) => {
-    const [rom, slot] = key.split('|') as [string, NormSlot];
-    list.sort((a, b) => a.priority - b.priority || a.rel.localeCompare(b.rel));
+  for (const list of groups.values()) {
+    checkAbort(signal);
     const [first, ...rest] = list;
-    const to = normTargetPath(slot, rom, first.ext);
-    // Файл уже на своём месте (источник и цель — одна папка). / The file is already in place.
-    if (targetIsSource && first.rel.toLowerCase() === to.toLowerCase()) return;
-    const existing = await getPath(target, to);
+    const existing = await getPath(target, first.to);
     if (existing) {
       const same = await sameFileHandles(first.file, existing, signal);
-      actions.push(same ? { type: 'duplicate', from: first.rel, to, slot } : { type: 'conflict', from: first.rel, to, slot });
+      actions.push(same ? { type: 'duplicate', from: first.rel, to: first.to, slot: first.slot } : { type: 'conflict', from: first.rel, to: first.to, slot: first.slot });
     } else {
-      const renamed = stemOf(first.rel.split('/').pop()!).toLowerCase() !== stemOf(to.split('/').pop()!).toLowerCase();
-      actions.push({ type: 'move', from: first.rel, to, slot, renamed });
+      actions.push({ type: 'move', from: first.rel, to: first.to, slot: first.slot, renamed: first.renamed });
     }
     for (const r of rest) {
       checkAbort(signal);
-      if (await sameFileHandles(first.file, r.file, signal)) {
-        actions.push({ type: 'duplicate', from: r.rel, to, slot });
-      } else if (second && r.own !== slot) {
-        const k2 = `${rom}|${r.own}`;
-        const l2 = second.get(k2) || [];
-        l2.push(r);
-        second.set(k2, l2);
-      } else {
-        actions.push({ type: 'skip', from: r.rel, reason: 'extra' });
-      }
+      if (await sameFileHandles(first.file, r.file, signal)) actions.push({ type: 'duplicate', from: r.rel, to: r.to, slot: r.slot });
+      else actions.push({ type: 'conflict', from: r.rel, to: r.to, slot: r.slot });
     }
-  };
-  const second = new Map<string, Cand[]>();
-  for (const [key, list] of groups) await settle(key, list, second);
-  for (const [key, list] of second) await settle(key, list, null);
+  }
   const plan: ConsoleNormPlan = { path, dir, actions };
   if (!targetIsSource) plan.targetDir = target;
   if (romDir !== dir) plan.romDir = romDir;
@@ -515,15 +517,15 @@ export async function findConsoleDirsWithMedia(
         const r = await resolver.resolve(srcRomDir, `${prefix}/${rel}`).catch(() => null);
         if (!r) resolver.onSkip?.(`${prefix}/${rel}`);
         else {
-          const same = await sameDirEntry(r.targetDir, d);
-          if (kindDirs > 0 || !same) out.push({ dir: d, path: `${prefix}/${rel}`, romDir: r.romDir, targetDir: r.targetDir, direct: true });
+          // И в самой цели: слитые раньше файлы (images/<ром>-map…) возвращаются в папки видов.
+          // In the target itself too: files merged before (images/<rom>-map…) go back to kind folders.
+          out.push({ dir: d, path: `${prefix}/${rel}`, romDir: r.romDir, targetDir: r.targetDir, direct: true });
         }
       } else if (srcRomDir) {
         const romDir = srcRomDir;
         const t = await target(romDir);
-        // Только images/, videos/… в самой цели — уже раскладка проекта. / Only the layout in the target itself: nothing to do.
-        const same = await sameDirEntry(t, d);
-        if (kindDirs > 0 || !same) out.push({ dir: d, path: `${prefix}/${rel}`, romDir, targetDir: t, direct: true });
+        // И в самой цели: слитые раньше файлы возвращаются в папки видов. / In the target too: merged files go back.
+        out.push({ dir: d, path: `${prefix}/${rel}`, romDir, targetDir: t, direct: true });
       }
     }
     if (depth >= maxDepth) return;
@@ -604,8 +606,26 @@ export async function applyConsolePlan(
         const parts = a.to.split('/');
         const name = parts.pop()!;
         const target = await ensureDir(targetRoot, parts.join('/'));
+        // Цель могла появиться после плана (другая папка-источник той же консоли): не затираем.
+        // Одинаковая — источник лишний (только с галочкой), другая — оба остаются.
+        // The target may have appeared after planning (another source of the same console): never overwrite.
+        let busy: NormFile | null = null;
+        try {
+          busy = (await target.getFileHandle(name)) as NormFile;
+        } catch {}
+        if (busy) {
+          if (opts.deleteDuplicates && (await sameFileHandles(src, busy))) {
+            await removeFile(a.from);
+            res.deleted++;
+          } else res.failed++;
+          continue;
+        }
         // Копия на диске через Go (без Blob в окне), иначе потоком. / On-disk copy via Go, else a stream.
         await copyFileHandle(src, target, name);
+        // Источник удаляется только когда копия на месте и того же размера. / The source goes only once the copy is there.
+        const copied = (await target.getFileHandle(name)) as NormFile;
+        const [cs, ss] = await Promise.all([openLazyFile(copied as any), openLazyFile(src as any)]);
+        if (cs.size !== ss.size) throw new Error('copy size mismatch');
         await removeFile(a.from);
         rewrites.push({ from: a.from, to: a.to });
         res.moved++;

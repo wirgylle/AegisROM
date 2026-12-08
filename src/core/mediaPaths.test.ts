@@ -200,7 +200,7 @@ test('tidy media: a source outside the library is planned into the library layou
   }
 });
 
-test('tidy media, separate folders: Skraper media/ is tidied into <console>/media, its images/ stays put', async () => {
+test('tidy media, separate folders: Skraper folders stay as they are, a merged images/<rom>-thumb goes back to screenshot/', async () => {
   const { findConsoleDirsWithMedia, planConsoleMedia } = await import('../utils/mediaNormalize.ts');
   setActiveStorageLayout(null);
   const lib = new MemDir('Roms');
@@ -225,7 +225,8 @@ test('tidy media, separate folders: Skraper media/ is tidied into <console>/medi
       direct: found[0].direct,
     });
     const moves = plan.actions.filter((a: any) => a.type === 'move').map((a: any) => `${a.from} -> ${a.to}`);
-    assert.deepEqual(moves, ['box2dfront/Game.png -> images/Game-image.png']);
+    // Папки Skraper не трогаются, слитый файл возвращается в папку вида. / Skraper folders stay, the merged file goes back.
+    assert.deepEqual(moves, ['images/Game-thumb.png -> screenshot/Game.png']);
   } finally {
     setLibraryResolvers(null);
     setSeparateMediaResolvers(null, null);
@@ -255,7 +256,7 @@ test('tidy media, separate folders: old images/ next to the ROMs moves into <con
       direct: found[0].direct,
     });
     const moves = plan.actions.filter((a: any) => a.type === 'move').map((a: any) => `${a.from} -> ${a.to}`).sort();
-    assert.deepEqual(moves, ['images/Game-image.png -> images/Game-image.png', 'videos/Game-video.mp4 -> videos/Game-video.mp4']);
+    assert.deepEqual(moves, ['images/Game-image.png -> boxes/Game.png', 'videos/Game-video.mp4 -> videos/Game.mp4']);
     assert.equal(plan.targetDir, await dirAt(lib, 'psx/media'));
   } finally {
     setLibraryResolvers(null);

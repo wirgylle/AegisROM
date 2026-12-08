@@ -26,16 +26,11 @@ const extOf = (name: string) => {
 /** Куда кладётся файл слота: папка и имя, как пишет скраппер. / Where a slot file goes, as the scraper names it. */
 export function mediaTargetFor(slot: MediaSlot, stem: string, srcName: string): { folder: string; name: string } {
   const ext = extOf(srcName) || (slot === 'video' ? '.mp4' : '.png');
-  switch (slot) {
-    case 'image':
-      return { folder: 'images', name: `${stem}-image${ext}` };
-    case 'thumb':
-      return { folder: 'images', name: `${stem}-thumb${ext}` };
-    case 'marquee':
-      return { folder: 'marquees', name: `${stem}-marquee${ext}` };
-    default:
-      return { folder: 'videos', name: `${stem}-video${ext}` };
-  }
+  // Папка = вид, имя = имя рома (как у Skraper). / Folder = kind, name = ROM name (like Skraper).
+  const kind = slot === 'image' ? 'boxart' : slot === 'thumb' ? 'snap' : slot === 'marquee' ? 'marquee' : 'video';
+  const rel = gameMediaTargetPath(kind, stem, ext);
+  const i = rel.lastIndexOf('/');
+  return { folder: rel.slice(0, i), name: rel.slice(i + 1) };
 }
 
 /** Файл с таким именем и размером уже есть. / A file with this name and size is already there. */

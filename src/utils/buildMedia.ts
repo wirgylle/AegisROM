@@ -173,6 +173,9 @@ const MEDIA_DIRS: Record<string, BuildMediaKind> = {
   boxarts: 'thumbnail',
   box2dfront: 'thumbnail',
   boxfront: 'thumbnail',
+  // Папка обложек Skraper у Valentin и раскладка базы (папка = вид). / Skraper covers folder, library layout.
+  boxes: 'thumbnail',
+  titlescreens: 'image',
   covers: 'thumbnail',
   cover: 'thumbnail',
   thumbnails: 'thumbnail',
@@ -227,7 +230,8 @@ export function classifyMediaFileName(
   const ext = extOf(fileName);
   const isVideo = VIDEO_EXTS.has(ext);
   if (!isVideo && !IMAGE_EXTS.has(ext)) return null;
-  let stem = stemOf(fileName);
+  // Хеш Skraper « <md5>» в конце имени не часть имени рома. / The Skraper « <md5>» hash is not part of the name.
+  let stem = stemOf(fileName).replace(/\s+[0-9a-f]{32}$/i, '').trim();
   let kind: BuildMediaKind | null = null;
   for (const [sfx, k] of SUFFIX_KIND) {
     if (stem.endsWith(sfx)) {

@@ -36,11 +36,11 @@ async function unified() {
   await put(root, 'roms/32bit/psx/Tekken 3 (Europe).chd', 'rom');
   await put(root, 'roms/16bit/snes/Chrono Trigger (USA).sfc', 'rom');
   // На своём месте. / At its place.
-  await put(root, 'media/32bit/psx/images/Tekken 3 (USA)-image.png', 'BOX-T3');
-  await put(root, 'media/16bit/snes/images/Chrono Trigger (USA)-image.png', 'BOX-CT');
+  await put(root, 'media/32bit/psx/boxes/Tekken 3 (USA).png', 'BOX-T3');
+  await put(root, 'media/16bit/snes/boxes/Chrono Trigger (USA).png', 'BOX-CT');
   // Та же картинка в старой плоской media/psx и рядом с ромами. / Same picture in an old flat media/psx and next to ROMs.
   await put(root, 'media/psx/images/Tekken 3 (USA)-image.png', 'BOX-T3');
-  await put(root, 'roms/32bit/psx/images/Tekken 3 (USA).png', 'BOX-T3');
+  await put(root, 'roms/32bit/psx/boxes/Tekken 3 (USA).png', 'BOX-T3');
   // Skraper media/ рядом с ромами: копия и другая версия. / Skraper media/: a copy and another version.
   await put(root, 'roms/32bit/psx/media/box2dfront/Tekken 3 (USA).png', 'BOX-T3');
   await put(root, 'roms/32bit/psx/media/box2dfront/Tekken 3 (USA) 0123456789abcdef0123456789abcdef.jpg', 'BOX-T3-OTHER');
@@ -49,8 +49,8 @@ async function unified() {
   // Файл не из базы — только по галочке. / Not in the library: only with the tick.
   await put(root, 'media/psx/images/Unknown Game-image.png', 'BOX-CT');
   // Карта 2 на своём месте — не версия карты 1. / Map 2 at its place is not a version of map 1.
-  await put(root, 'media/16bit/snes/images/Chrono Trigger (USA)-map.png', 'MAP1');
-  await put(root, 'media/16bit/snes/images/Chrono Trigger (USA)-map2.png', 'MAP2');
+  await put(root, 'media/16bit/snes/maps/Chrono Trigger (USA).png', 'MAP1');
+  await put(root, 'media/16bit/snes/maps/Chrono Trigger (USA)-map2.png', 'MAP2');
   const rows = [
     { id: 't3u', relativePath: '32bit/psx/Tekken 3 (USA).chd', consoleShort: 'PSX' },
     { id: 't3e', relativePath: '32bit/psx/Tekken 3 (Europe).chd', consoleShort: 'PSX' },
@@ -68,9 +68,10 @@ async function unified() {
 }
 
 test('homeNameFor: вид → имя на месте, карта с номером', () => {
-  assert.deepEqual(homeNameFor('boxart', 'Game', 'x.png'), { sub: 'images', name: 'Game-image.png' });
-  assert.deepEqual(homeNameFor('map', 'Game', 'Game-map3.png'), { sub: 'images', name: 'Game-map3.png' });
-  assert.deepEqual(homeNameFor('video', 'Game', 'a.mp4'), { sub: 'videos', name: 'Game-video.mp4' });
+  assert.deepEqual(homeNameFor('boxart', 'Game', 'x.png'), { sub: 'boxes', name: 'Game.png' });
+  assert.deepEqual(homeNameFor('map', 'Game', 'Game-map3.png'), { sub: 'maps', name: 'Game-map3.png' });
+  assert.deepEqual(homeNameFor('map', 'Game', 'Game_map001 0123456789abcdef0123456789abcdef.png'), { sub: 'maps', name: 'Game.png' });
+  assert.deepEqual(homeNameFor('video', 'Game', 'a.mp4'), { sub: 'videos', name: 'Game.mp4' });
 });
 
 test('planMediaDedup: оставляет копию на своём месте, остальное в план', async () => {
@@ -87,16 +88,16 @@ test('planMediaDedup: оставляет копию на своём месте, 
   const by = new Map(plan.items.map((i) => [i.file.display, i]));
   // Одинаковые копии игры, у которой файл на месте. / Identical copies of a game whose file is in place.
   assert.equal(by.get('media/psx/images/Tekken 3 (USA)-image.png')?.reason, 'same');
-  assert.equal(by.get('roms/32bit/psx/images/Tekken 3 (USA).png')?.reason, 'same');
+  assert.equal(by.get('roms/32bit/psx/boxes/Tekken 3 (USA).png')?.reason, 'same');
   assert.equal(by.get('roms/32bit/psx/media/box2dfront/Tekken 3 (USA).png')?.reason, 'same');
-  assert.equal(by.get('media/psx/images/Tekken 3 (USA)-image.png')?.keep.display, 'media/32bit/psx/images/Tekken 3 (USA)-image.png');
+  assert.equal(by.get('media/psx/images/Tekken 3 (USA)-image.png')?.keep.display, 'media/32bit/psx/boxes/Tekken 3 (USA).png');
   // Другая версия того же вида. / Another version of the same kind.
   const other = Array.from(by.values()).find((i) => i.file.name.endsWith('.jpg'));
   assert.equal(other?.reason, 'version');
   // Своё место и единственная копия Europe не трогаются. / The home file and Europe's only copy stay.
-  assert.ok(!by.has('media/32bit/psx/images/Tekken 3 (USA)-image.png'));
+  assert.ok(!by.has('media/32bit/psx/boxes/Tekken 3 (USA).png'));
   assert.ok(!by.has('media/psx/images/Tekken 3 (Europe)-image.png'));
-  assert.ok(!Array.from(by.keys()).some((k) => k.includes('-map')));
+  assert.ok(!Array.from(by.keys()).some((k) => k.includes('/maps/')));
   // Чужой файл — known=false. / A non-library file is known=false.
   assert.equal(by.get('media/psx/images/Unknown Game-image.png')?.known, false);
 
@@ -105,7 +106,7 @@ test('planMediaDedup: оставляет копию на своём месте, 
   const res = await applyMediaDedup(sel);
   assert.equal(res.removed, 3);
   assert.equal(res.mode, 'permanent');
-  assert.ok(await has(u.root, 'media/32bit/psx/images/Tekken 3 (USA)-image.png'));
+  assert.ok(await has(u.root, 'media/32bit/psx/boxes/Tekken 3 (USA).png'));
   assert.ok(!(await has(u.root, 'media/psx/images/Tekken 3 (USA)-image.png')));
   assert.ok(await has(u.root, 'media/psx/images/Unknown Game-image.png'));
   assert.ok(await has(u.root, 'media/psx/images/Tekken 3 (Europe)-image.png'));
@@ -114,7 +115,7 @@ test('planMediaDedup: оставляет копию на своём месте, 
 test('planMediaDedup: без своего места остаётся одна копия на слот', async () => {
   const root = new MemDir('Roms');
   await put(root, 'gba/Metroid Fusion (USA).gba', 'rom');
-  await put(root, 'gba/images/Metroid Fusion (USA).png', 'BOX');
+  await put(root, 'gba/boxes/Metroid Fusion (USA).png', 'BOX');
   await put(root, 'gba/media/box2dfront/Metroid Fusion (USA).png', 'BOX');
   const games = dedupGamesFromRows([{ id: 'mf', relativePath: 'gba/Metroid Fusion (USA).gba' }], consoleOf);
   const plan = await planMediaDedup({

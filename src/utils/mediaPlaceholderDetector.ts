@@ -215,9 +215,29 @@ export async function auditRomMediaOnDisk(
   const { dh: imgDir, stats: imgStats } = await getDirAndStats('images');
   const { dh: mDir, stats: mStats } = await getDirAndStats('marquees');
   const { dh: vDir, stats: vStats } = wantVideo ? await getDirAndStats('videos') : { dh: null, stats: undefined };
+  // Папки видов (boxes/<ром>.png, wheels/<ром>.png) — раскладка базы; images/, marquees/ — старая.
+  // Kind folders (boxes/, wheels/) are the library layout; images/, marquees/ the old one.
+  const { dh: boxDir, stats: boxStats } = await getDirAndStats('boxes');
+  const { dh: wDir, stats: wStats } = await getDirAndStats('wheels');
+  const plain = (list: string[]) => list.filter((n) => !/-(image|thumb|marquee|video)\.[^.]+$/i.test(n));
+  const firstValid = async (tries: Array<() => Promise<MediaSlotAudit>>): Promise<MediaSlotAudit> => {
+    let last: MediaSlotAudit | null = null;
+    for (const t of tries) {
+      const r = await t();
+      if (r.status === 'valid') return r;
+      if (!last || (last.status === 'missing' && r.status !== 'missing')) last = r;
+    }
+    return last!;
+  };
 
-  const image = await inspectExistingMediaFileSlot(imgDir, imgCandidates, 'image', imgStats);
-  const marquee = await inspectExistingMediaFileSlot(mDir, marqueeCandidates, 'marquee', mStats);
+  const image = await firstValid([
+    () => inspectExistingMediaFileSlot(boxDir, plain(imgCandidates), 'image', boxStats),
+    () => inspectExistingMediaFileSlot(imgDir, imgCandidates, 'image', imgStats),
+  ]);
+  const marquee = await firstValid([
+    () => inspectExistingMediaFileSlot(wDir, plain(marqueeCandidates), 'marquee', wStats),
+    () => inspectExistingMediaFileSlot(mDir, marqueeCandidates, 'marquee', mStats),
+  ]);
   const video: MediaSlotAudit = wantVideo
     ? await inspectExistingMediaFileSlot(vDir, videoCandidates, 'video', vStats)
     : { status: 'valid', reason: tStatic('media.videoDisabled') };

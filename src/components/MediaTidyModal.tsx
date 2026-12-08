@@ -19,12 +19,12 @@ import {
   type TidyRunState,
 } from '../utils/mediaTidyRun';
 
-// Окно «Упорядочить медиа»: план переноса media/* Skraper в раскладку проекта
-// (utils/gameMediaKinds.ts) с переименованием под ром, предпросмотр и применение.
+// Окно «Упорядочить медиа»: план переноса папок видов Skraper в папку медиа базы (папка = вид,
+// имена не меняются) и возврата слитых раньше файлов с суффиксами в папки видов, предпросмотр и применение.
 // Дубли удаляются только по галочке. План и применение идут в фоне (utils/mediaTidyRun.ts):
 // окно можно закрыть, прогресс и «Остановить» остаются в плашке в углу (MediaTidyRunPanel).
-// "Tidy media" window: a plan to move Skraper media/* into the project layout, renamed after the
-// ROM, a preview and apply. Duplicates are deleted only when ticked. Both stages run in the
+// "Tidy media" window: a plan to move Skraper kind folders into the library media folder (folder = kind,
+// names kept) and to return files merged earlier with suffixes to kind folders, a preview and apply. Duplicates are deleted only when ticked. Both stages run in the
 // background: the window can be closed, progress and Stop stay in a corner panel.
 
 // Строки здесь, а не в общих словарях, чтобы не конфликтовать с параллельными ветками.
@@ -33,7 +33,7 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
   en: {
     title: 'Tidy media and duplicates',
     intro:
-      'Takes media only from the chosen folder and puts it into the library media folder by the chosen layout (single folder: media/<console path>/<kind>, separate folders: <console>/media/<kind>). Moves every Skraper folder from <console>/media/ into that layout, renames files after the ROM and updates gamelist.xml: box art → images/<ROM>-image, screenshot → -thumb, mix → -mix, fan art → -fanart, maps → -map, cartridge → -cartridge, its scan → -supporttexture, Steam grid → -steamgrid, wheel → marquees/<ROM>-marquee, marquee → -screenmarquee, video → videos/, manual and tips → manuals/. Nothing changes until you press Apply. It runs in the background: you can close this window and keep working.',
+      'Takes media only from the chosen folder and puts it into the library media folder by the chosen layout (single folder: media/<console path>/<kind>, separate folders: <console>/media/<kind>). The hierarchy is kept as Skraper made it: one folder per kind (boxes, images, screenshot, maps, manuals, videos, wheels, fanart and the rest), file names stay. Files merged earlier into images/, marquees/ or videos/ with a suffix (-image, -thumb, -map, -marquee, -video…) go back to their kind folder under the ROM name: images/<ROM>-map.png → maps/<ROM>.png. If the kind folder already has a different file, it is a conflict and both stay. Nothing is deleted without the tick, nothing changes until you press Apply. It runs in the background: you can close this window and keep working.',
     folder: 'Folder: {name}',
     noFolder: 'No library folder saved yet.',
     pick: 'Choose folder…',
@@ -54,7 +54,7 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     open: 'Open',
     hide: 'Hide',
     none: 'No media/ folders with files to move were found.',
-    sum: 'Move {move} (renamed {renamed}), identical copies {dup}, conflicts {conflict}, left in place {skip}.',
+    sum: 'Move {move} (back to kind folders {renamed}), identical copies {dup}, conflicts {conflict}, left in place {skip}.',
     dupDelete: 'Delete identical copies ({count})',
     dupHint: 'Byte-for-byte equal to the file that stays. Off by default.',
     apply: 'Apply',
@@ -75,7 +75,7 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
   ru: {
     title: 'Упорядочить медиа и дубли',
     intro:
-      'Берёт медиа только из выбранной папки и кладёт в папку медиа базы по выбранной схеме (единая папка: media/<путь консоли>/<вид>, отдельные папки: <консоль>/media/<вид>). Переносит все папки Skraper из <консоль>/media/ в эту раскладку, переименовывает под имя рома и обновляет gamelist.xml: обложка → images/<ром>-image, скриншот → -thumb, микс → -mix, фон → -fanart, карты → -map, картридж → -cartridge, его скан → -supporttexture, Steam grid → -steamgrid, wheel → marquees/<ром>-marquee, маркиза → -screenmarquee, видео → videos/, мануал и советы → manuals/. Пока не нажата «Применить», ничего не меняется. Работает в фоне: окно можно закрыть и продолжать работу.',
+      'Берёт медиа только из выбранной папки и кладёт в папку медиа базы по выбранной схеме (единая папка: media/<путь консоли>/<вид>, отдельные папки: <консоль>/media/<вид>). Иерархия как у Skraper: папка на каждый вид (boxes, images, screenshot, maps, manuals, videos, wheels, fanart и остальные), имена файлов не меняются. Файлы, слитые раньше в images/, marquees/ или videos/ с суффиксом (-image, -thumb, -map, -marquee, -video…), возвращаются в папку своего вида под именем рома: images/<ром>-map.png → maps/<ром>.png. Если в папке вида уже другой файл — это конфликт, остаются оба. Без галочки ничего не удаляется, пока не нажата «Применить», ничего не меняется. Работает в фоне: окно можно закрыть и продолжать работу.',
     folder: 'Папка: {name}',
     noFolder: 'Папка библиотеки ещё не выбрана.',
     pick: 'Выбрать папку…',
@@ -96,7 +96,7 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     open: 'Открыть',
     hide: 'Скрыть',
     none: 'Папок media/ с файлами для переноса не найдено.',
-    sum: 'Переместить {move} (с переименованием {renamed}), одинаковых копий {dup}, конфликтов {conflict}, остаётся на месте {skip}.',
+    sum: 'Переместить {move} (возврат в папки видов {renamed}), одинаковых копий {dup}, конфликтов {conflict}, остаётся на месте {skip}.',
     dupDelete: 'Удалить одинаковые копии ({count})',
     dupHint: 'Совпадают байт в байт с файлом, который остаётся. По умолчанию выключено.',
     apply: 'Применить',

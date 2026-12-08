@@ -2748,7 +2748,9 @@ export function App() {
               boxArtUrl: (m.media ? preferredCoverUrl(media || {}) : undefined) || m.boxArtUrl || row.boxArtUrl,
               videoUrl: m.videoUrl || row.videoUrl,
               // Виды медиа для фильтра «Медиа» (фон, карты, носитель…). / Media kinds for the "Media" filter.
-              mediaKinds: m.kinds && m.kinds.length ? m.kinds : row.mediaKinds,
+              // Объединяем с уже найденными: если Go не дошёл до части папок, фильтр не теряет виды.
+              // Merged with kinds found before: if Go missed some folders, the filter keeps its kinds.
+              mediaKinds: m.kinds && m.kinds.length ? Array.from(new Set([...(row.mediaKinds || []), ...m.kinds])) : row.mediaKinds,
             };
           }
         }
@@ -10028,10 +10030,12 @@ export function App() {
             }
           };
           const jobs: Array<[MediaSlot, string | undefined, string, string, 'image' | 'video']> = [
-            ['image', m.boxArtUrl, 'images', `${romBaseNoExt}-image.png`, 'image'],
-            ['thumb', m.snapUrl, 'images', `${romBaseNoExt}-thumb.png`, 'image'],
-            ['marquee', m.marqueeUrl, 'marquees', `${romBaseNoExt}-marquee.png`, 'image'],
-            ['video', m.videoUrl, 'videos', `${romBaseNoExt}-video.mp4`, 'video'],
+            // Папка = вид, имя = имя рома (как Skraper). Картинки идут через версии (mediaVersions.ts).
+            // Folder = kind, name = ROM name (like Skraper). Images go through versions (mediaVersions.ts).
+            ['image', m.boxArtUrl, 'boxes', `${romBaseNoExt}.png`, 'image'],
+            ['thumb', m.snapUrl, 'screenshot', `${romBaseNoExt}.png`, 'image'],
+            ['marquee', m.marqueeUrl, 'wheels', `${romBaseNoExt}.png`, 'image'],
+            ['video', m.videoUrl, 'videos', `${romBaseNoExt}.mp4`, 'video'],
           ];
           const localFiles: LocalSlots | undefined = m.localFiles;
           const romCtx: MediaRomContext = {
