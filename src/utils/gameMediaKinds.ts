@@ -251,7 +251,7 @@ const SUFFIX_KIND: Array<[RegExp, GameMediaKind]> = [
   [/[-_](cartridge|support)$/i, 'support'],
   [/[-_](boxback|box2dback)$/i, 'boxback'],
   [/[-_](box3d)$/i, 'box3d'],
-  [/[-_](map|maps)$/i, 'map'],
+  [/[-_](map|maps)\d*$/i, 'map'],
   [/[-_](bezel)$/i, 'bezel'],
   [/[-_](tips|tipsandtricks)$/i, 'tips'],
   [/[-_ ](manual)$/i, 'manual'],
@@ -268,6 +268,24 @@ export const extOfName = (name: string): string => {
   return i < 0 ? '' : name.slice(i).toLowerCase();
 };
 const stemOfName = (name: string) => name.replace(/\.[^/.]+$/, '');
+
+const HACK_SUBDIR_RE = /^(hackroms|hacks?)$/;
+
+/**
+ * Снимает хвост, который Skraper дописывает к имени: « <md5>» (32 или 40 hex) — так он различает
+ * файлы разных дампов одной игры («Adventure Island (USA) EA6ABF29….pdf»).
+ * Strips the tail Skraper appends to names: " <md5>" (32 or 40 hex), used to tell apart files of
+ * different dumps of one game.
+ */
+export function stripScraperHash(stem: string): string {
+  return stem.replace(/\s+(?:[0-9a-f]{40}|[0-9a-f]{32})$/i, '').trim();
+}
+
+/** Номер карты из имени Skraper («Игра_map002») или 0. / Map number from a Skraper name or 0. */
+export function mapIndexOf(fileName: string): number {
+  const m = stripScraperHash(stemOfName(fileName).trim()).match(/[-_]maps?(\d+)$/i);
+  return m ? Number(m[1]) || 0 : 0;
+}
 
 /** Расширение подходит виду. / The extension fits the kind. */
 export function extFitsKind(kind: GameMediaKind, ext: string): boolean {
@@ -310,11 +328,14 @@ export interface ClassifiedGameMedia {
 export function classifyGameMediaFile(fileName: string, dirPath?: string): ClassifiedGameMedia | null {
   const ext = extOfName(fileName);
   if (!ext) return null;
-  const base = stemOfName(fileName).trim();
+  const base = stripScraperHash(stemOfName(fileName).trim());
   const parts = String(dirPath || '')
     .split(/[\\/]/)
     .filter(Boolean)
     .map((p) => p.toLowerCase());
+  // Skraper кладёт медиа хаков в media/<вид>/hackroms/: вид решает папка выше.
+  // Skraper puts hack media into media/<kind>/hackroms/: the folder above decides the kind.
+  while (parts.length > 1 && HACK_SUBDIR_RE.test(parts[parts.length - 1])) parts.pop();
   const dir = parts[parts.length - 1] || '';
   // media/images — папка Skraper (микс), а images/ рядом с ромами — раскладка проекта.
   // media/images is a Skraper folder (mix), images/ next to the ROMs is the project layout.
