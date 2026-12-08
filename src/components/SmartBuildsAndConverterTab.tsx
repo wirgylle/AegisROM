@@ -351,7 +351,8 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
   // Own library only: Builds counters match the Library (B4/Q5).
   // Built-in examples are shown only while the library is empty.
   const allEnrichedGames: EnrichedBuildGame[] = useMemo(() => {
-    const baseList = scannedRows.length > 0 ? scannedRows : BUILTIN_EXTENDED_GAMES;
+    // Без библиотеки — пусто, без выдуманных игр (решение №16). / No library: empty, no made-up games.
+    const baseList = scannedRows;
     return baseList.map(enrichGameForBuild);
   }, [scannedRows]);
 

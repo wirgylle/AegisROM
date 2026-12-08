@@ -80,12 +80,12 @@ test('reset и originals gamelist', () => {
   assert.equal(getManualEdit(key), undefined);
 });
 
-test('importManualEdits не затирает текущие правки', () => {
+test('importManualEdits: правки из файла базы главнее локальных (решение №13)', () => {
   __resetManualEditsForTests();
   applyManualEdits([{ key: 'A::11111111', patch: { title: 'Mine' } }], 'a');
   const n = importManualEdits({ edits: { 'A::11111111': { title: 'File' }, 'B::22222222': { genre: 'RPG', junk: 1 } } });
-  assert.equal(n, 1);
-  assert.equal(getManualEdit('A::11111111')?.title, 'Mine');
+  assert.equal(n, 2);
+  assert.equal(getManualEdit('A::11111111')?.title, 'File');
   assert.deepEqual(getManualEdit('B::22222222'), { genre: 'RPG' });
 });
 

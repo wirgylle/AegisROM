@@ -1631,6 +1631,8 @@ function titleFromDatMatch(m: DatMatch, isRussian: boolean) {
 }
 
 function formatSize(bytes: number): string {
+  // 0 — размер неизвестен (нет файла), а не «0 Б». / 0: the size is unknown (no file).
+  if (!bytes || bytes <= 0) return tStatic('size.unknown');
   if (bytes < 1024) return `${bytes} ${tStatic('size.b')}`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} ${tStatic('size.kb')}`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} ${tStatic('size.mb')}`;
@@ -3155,12 +3157,8 @@ export function App() {
       }
       const prev = existingByKey.get(key);
 
-      const boxArtUrl =
-        w.scrapedBoxArtUrl ||
-        prev?.boxArtUrl ||
-        `https://thumbnails.libretro.com/${encodeURIComponent(
-          extMeta.libretroSystem
-        )}/Named_Boxarts/${encodeURIComponent(w.cleanTitle)}.png`;
+      // Без догадок по ссылке Libretro: только найденное медиа (решение №16). / No guessed Libretro links.
+      const boxArtUrl = w.scrapedBoxArtUrl || prev?.boxArtUrl || '';
 
       existingByKey.set(key, {
         id: prev?.id || scanId,
@@ -3712,11 +3710,10 @@ export function App() {
     const titleForArt = extractedInternalTitle
       ? extractCleanTitle(titleDiscInfo.baseNameWithoutDisc || extractedInternalTitle)
       : cleanTitle;
-    const defaultBoxArtUrl = hasValidAlphabeticTitle
-      ? `https://thumbnails.libretro.com/${encodeURIComponent(
-          meta.libretroSystem
-        )}/Named_Boxarts/${encodeURIComponent(titleForArt)} (USA).png`
-      : undefined;
+    // Ссылка-догадка на обложку Libretro убрана (решение №16). / The guessed Libretro cover link is removed.
+    const defaultBoxArtUrl: string | undefined = undefined;
+    void titleForArt;
+    void hasValidAlphabeticTitle;
 
     const cueMissingBinNote =
       (rawExt === '.cue' || rawExt === '.ccd' || rawExt === '.mds') && !hasCompanions
@@ -4216,19 +4213,17 @@ export function App() {
                 meta.generationShort === 'Handheld'
                   ? t('cat.portableGen')
                   : meta.generationShort,
-              fileSize: 400 * 1024 * 1024,
+              // Размер и регион неизвестны (файла нет), не выдумываем. / Size and region are unknown.
+              fileSize: 0,
               crc32: 'XMLMATCH',
               headerlessCrc32: 'XMLMATCH',
-              region: 'USA',
+              region: '',
               isRussian: false,
               isFromTopFolder: false,
               revision: '',
               status: 'verified',
               is1G1RWinner: true,
               reason: t('app.lib.importedXmlReason'),
-              scrapedBoxArtUrl: `https://thumbnails.libretro.com/${encodeURIComponent(
-                meta.libretroSystem
-              )}/Named_Boxarts/${encodeURIComponent(clean)} (USA).png`,
               mediaStatus: tf('app.lib.importedXmlStatus', { title: gameTitle }),
             });
             importedCount++;
@@ -4247,7 +4242,7 @@ export function App() {
       setRoms(collapsedImp);
       syncScannedRomsIntoDb(collapsedImp, dbState.masterLibraryPath);
       addLog(tf('app.lib.importDoneLog', { count: importedCount }));
-      await autoEnrichMediaFromBatchScraper(collapsedImp, dbState.masterLibraryPath);
+      // Медиа из сети после скана/импорта не тянется само: только скраппер по кнопке (решение №16).
     }
     e.target.value = '';
   };
@@ -4884,7 +4879,7 @@ export function App() {
       }`;
       setCurrentActionText(scanDoneMsg);
       addLog(scanDoneMsg);
-      await autoEnrichMediaFromBatchScraper(nextRoms, rootHandle.name);
+      // Медиа из сети после скана/импорта не тянется само: только скраппер по кнопке (решение №16).
     } catch (err) {
       addLog(tf('app.scan.errLog', { err: String(err) }));
     } finally {
@@ -5049,217 +5044,13 @@ export function App() {
           : tf('app.scan.subVerifiedDone', { total: nextRoms.length })
       }`
     );
-    await autoEnrichMediaFromBatchScraper(nextRoms, rootName);
+    // Медиа из сети само не тянется: только скраппер по кнопке (решение №16).
     e.target.value = '';
   };
 
-  const handleRenameNumberedRoms = async () => {
-    if (refuseIfLayoutBlocked()) return;
-    if (roms.length === 0 || reportBusy('rename')) return;
-
-    stopRequestedRef.current = false;
-    setIsRenamingNumbered(true);
-    setProgressPct(10);
-    const startRenMsg = t('app.rename.numStartStatus');
-    setCurrentActionText(startRenMsg);
-    addLog(startRenMsg);
-
-    let renamedCount = 0;
-    let skippedUnresolvedCount = 0;
-    let skipped007Count = 0;
-    const updatedRoms = [...roms];
-    // Подробно пишем в журнал первые пропуски, остальные — одной строкой (причина есть в карточке игры).
-    const SKIP_LOG_LIMIT = 30;
-    const markUnresolved = (idx: number, note: string) => {
-      skippedUnresolvedCount++;
-      updatedRoms[idx] = { ...updatedRoms[idx], titleNote: note };
-      if (skippedUnresolvedCount <= SKIP_LOG_LIMIT) {
-        addLog(tf('app.rename.skipLog', { file: updatedRoms[idx].fileName, reason: note }));
-      }
-    };
-
-    // КРИТИЧЕСКИЙ ФИКС v4.3.1: Отслеживаем занятые имена файлов в каждой папке, чтобы НИКОГДА не переименовать 2 файла в одно и то же имя!
-    const usedNamesInDir = new Map<string, Set<string>>();
-    for (const item of updatedRoms) {
-      const dKey = item.sourceSubfolder.toLowerCase();
-      const set = usedNamesInDir.get(dKey) || new Set<string>();
-      set.add(item.fileName.toLowerCase());
-      usedNamesInDir.set(dKey, set);
-    }
-
-    try {
-      for (let i = 0; i < updatedRoms.length; i++) {
-        if (stopRequestedRef.current) {
-          addLog(tf('app.rename.numStoppedLog', { i, total: updatedRoms.length }));
-          break;
-        }
-
-        const r = updatedRoms[i];
-        const baseNoExt = r.fileName.replace(/\.[^/.]+$/, '').trim();
-        const lowerBaseNoExt = baseNoExt.toLowerCase();
-
-        // Защита от зацикливания для уже переименованных игр про Агента 007
-        if (
-          isJamesBond007Game(baseNoExt) &&
-          baseNoExt.length > 5 &&
-          !PURE_NUMBERED_ROM_REGEX.test(baseNoExt)
-        ) {
-          const m = baseNoExt.match(PREFIXED_SEQ_ROM_REGEX);
-          if (!m || m[1] === '7' || baseNoExt.startsWith('007')) {
-            skipped007Count++;
-            continue;
-          }
-        }
-
-        const isTarget = r.isNumberedName || Boolean(r.extractedInternalTitle);
-        if (!isTarget) continue;
-
-        let realTitle = r.extractedInternalTitle;
-        let realSource: TitleSource | undefined = realTitle ? r.titleSource : undefined;
-        if (!realTitle && FACTORY_NUMBER_TO_TITLE_MAP[lowerBaseNoExt]) {
-          realTitle = FACTORY_NUMBER_TO_TITLE_MAP[lowerBaseNoExt];
-          realSource = 'factory';
-        }
-        let headerTried = false;
-        if (!realTitle && (r.companionFiles?.[0] || r.fileObj)) {
-          headerTried = true;
-          const payload = r.companionFiles?.[0] || r.fileObj!;
-          const payloadExt = r.companionFiles?.length ? '.bin' : r.extension;
-          realTitle = await extractInternalBinaryRomTitle(payload, payloadExt, r.consoleCode);
-          if (realTitle) realSource = 'header';
-        }
-        if (!realTitle) {
-          const stripped = stripLeadingIndexExcept007(baseNoExt).trim();
-          const strippedNoTags = stripped.replace(/\[.*?\]|\(.*?\)/g, '').trim();
-          const letters = (strippedNoTags.match(/[a-zA-Zа-яА-ЯёЁ]/g) || []).length;
-          if (letters >= 2 && stripped.toLowerCase() !== lowerBaseNoExt) {
-            realTitle = stripped;
-            realSource = 'index-strip';
-          }
-        }
-
-        // Если для файла не найдено настоящее буквенное название игры — ПРОПУСКАЕМ его, НИКОГДА не переименовывая в пустое имя без номера!
-        if (!realTitle) {
-          markUnresolved(
-            i,
-            headerTried
-              ? t('title.note.numberedNotFound')
-              : t('title.note.noFileAccess')
-          );
-          continue;
-        }
-        if (
-          PURE_NUMBERED_ROM_REGEX.test(realTitle) ||
-          realTitle.toLowerCase().includes('notgame') ||
-          realTitle.toLowerCase().includes('pas un jeu')
-        ) {
-          markUnresolved(i, tf('title.note.badTitle', { title: realTitle }));
-          continue;
-        }
-
-        const cleanReal = extractCleanTitle(realTitle);
-        const letterCheck = (cleanReal.match(/[a-zA-Zа-яА-ЯёЁ]/g) || []).length;
-        if (letterCheck < 2 || PURE_NUMBERED_ROM_REGEX.test(cleanReal)) {
-          markUnresolved(i, tf('title.note.badTitle', { title: realTitle }));
-          continue;
-        }
-
-        const metaForRom = inferGenreAndYear(cleanReal, r.consoleCode);
-        let safeBase = formatRomStemByConfig(
-          {
-            cleanTitle: cleanReal,
-            consoleCode: r.consoleCode,
-            bitness: CONSOLE_CATALOG[r.consoleCode]?.generationShort,
-            region: r.region,
-            isRussian: r.isRussian,
-            year: metaForRom.releaseYear,
-            modTag: modTag(r.mod),
-          },
-          filenameConfig
-        );
-
-        const dKey = r.sourceSubfolder.toLowerCase();
-        const dirSet = usedNamesInDir.get(dKey) || new Set<string>();
-        const outExt = normalizeDiskOutputExt(r.extension);
-        let newFileName = `${safeBase}${outExt}`;
-
-        if (newFileName.toLowerCase() === r.fileName.toLowerCase()) continue;
-
-        // Если такое имя уже занято другим файлом (например, два диска или два региона одной игры), добавляем [000593], чтобы не было конфликта!
-        if (dirSet.has(newFileName.toLowerCase())) {
-          safeBase = `${safeBase} [${baseNoExt}]`;
-          newFileName = `${safeBase}${outExt}`;
-        }
-        dirSet.delete(r.fileName.toLowerCase());
-        dirSet.add(newFileName.toLowerCase());
-        usedNamesInDir.set(dKey, dirSet);
-
-        const oldBaseNoExt = r.fileName.replace(/\.[^/.]+$/, '');
-
-        if (rootDirHandle && r.parentHandle && r.fileObj) {
-          try {
-            const rawBuf = await r.fileObj.arrayBuffer();
-            const newFh = await r.parentHandle.getFileHandle(newFileName, { create: true });
-            const writable = await newFh.createWritable();
-            await writable.write(rawBuf);
-            await writable.close();
-            await r.parentHandle.removeEntry(r.fileName);
-
-            // Сохранения (.srm, .sav, .state…) и их история едут за ромом (utils/saveFiles.ts).
-            // Saves (.srm, .sav, .state…) and their history follow the ROM (utils/saveFiles.ts).
-            await carryRomSaves(r.parentHandle, r.parentHandle, oldBaseNoExt, safeBase);
-            // Единая папка: медиа лежит в media/<путь папки рома>. / Single folder: media lives in media/<ROM folder path>.
-            const romMediaHome = await mediaMirrorDirFor(r.parentHandle, false);
-            // Версии медиа (.aegis-media) тоже. / Media versions (.aegis-media) too.
-            await carryMediaVersions(romMediaHome, romMediaHome, oldBaseNoExt, safeBase).catch(() => false);
-
-            // Медиа едет за ромом из всех мест в папку по схеме (ядро путей). / Media follows the ROM (path core).
-            await carryMediaWithRom(r.parentHandle, r.parentHandle, oldBaseNoExt, safeBase);
-          } catch {}
-        }
-
-        updatedRoms[i] = {
-          ...r,
-          fileName: newFileName,
-          cleanTitle: cleanReal,
-          extractedInternalTitle: realTitle,
-          isNumberedName: false,
-          comparisonKey: buildComparisonKey(cleanReal),
-          canonicalName: newFileName,
-          mediaStatus: tf('app.rename.itemStatus', { name: safeBase }),
-          titleSource: realSource || r.titleSource,
-          titleNote: '',
-        };
-        renamedCount++;
-        addLog(`${t('app.rename.logPrefix')} ${r.fileName} -> ${newFileName}`);
-        setProgressPct(Math.round(((i + 1) / updatedRoms.length) * 100));
-      }
-
-      const reDeduplicated = deduplicateAcrossSubfolders(
-        updatedRoms,
-        getPriorityArray(priorityPreset)
-      );
-      setRoms(reDeduplicated);
-
-      // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
-
-      if (skippedUnresolvedCount > SKIP_LOG_LIMIT) {
-        addLog(tf('app.rename.skipMore', { count: skippedUnresolvedCount - SKIP_LOG_LIMIT }));
-      }
-      addLog(
-        tf('app.rename.numDoneMsg', {
-          renamed: renamedCount,
-          skipped: skippedUnresolvedCount,
-          kept007: skipped007Count,
-        })
-      );
-    } catch (err) {
-      addLog(tf('app.rename.numErrLog', { err: String(err) }));
-    } finally {
-      setIsRenamingNumbered(false);
-      setProgressPct(100);
-    }
-  };
+  // Переименование ромов вида «000001» без плана и без кнопки убрано (решение №18): такие ромы опознаёт
+  // онлайн-переименование по DAT, с планом и «Отменить».
+  // The unused "000001" rename (no plan, no button) is removed; online rename handles such ROMs via DAT.
 
   // Применение выбранных галочками сопоставлений из единого окна переименования (XML + Заголовки)
   const handleApplyXmlMappings = async (
@@ -12087,6 +11878,7 @@ export function App() {
       titleSource: r.titleSource,
       titleNote: r.titleNote,
       modKind: r.mod?.kind,
+      dupStatus: r.status === 'duplicate_clone' ? 'dup' : r.status === 'junk_bad_dump' ? 'junk' : undefined,
       modTag: modTag(r.mod) || undefined,
       modLang: r.mod?.language,
       modNote: describeRomMod(r.mod, tf) || undefined,

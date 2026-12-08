@@ -200,6 +200,7 @@ import { OstPlayer } from './OstPlayer';
 import { MediaTidyModal, MediaTidyRunPanel } from './MediaTidyModal';
 import { DataLocationInfo } from './DataLocationInfo';
 import { DEMO_DB_IDS, LAST_ACTIVE_DB_KEY, pickStartDb } from '../core/dataLocation';
+import { buildLibraryFile, readLibraryFile, writeLibraryFile } from '../core/libraryFile';
 import { ExtrasSortPanel, type ExtrasSortHost } from './ExtrasSortPanel';
 import { BiosCleanupBadge } from './BiosCleanupBadge';
 import { isBiosRow } from '../utils/biosFilter';
@@ -281,6 +282,8 @@ export interface UnifiedGameRow {
   // Хак / перевод / патч: вид, тег, язык перевода и описание отличий (utils/romHacks.ts).
   // Hack / translation / patch: kind, tag, translation language and what differs (utils/romHacks.ts).
   modKind?: string;
+  /** Дубль 1G1R или плохой дамп: в базе с пометкой (решение №15). / A 1G1R duplicate or bad dump, kept marked. */
+  dupStatus?: 'dup' | 'junk';
   modTag?: string;
   modLang?: string;
   modNote?: string;
@@ -523,281 +526,7 @@ interface FigmaConceptStudioProps {
   ) => void;
 }
 
-function buildSampleDefaultGames(): UnifiedGameRow[] {
-  const mb = (v: string) => `${v} ${tStatic('size.mb')}`;
-  const gb = (v: string) => `${v} ${tStatic('size.gb')}`;
-  return [
-    {
-      id: 'g1',
-      title: 'Tekken 3',
-      oldFile: '000634 (World).chd',
-      cleanFile: 'Tekken 3.chd',
-      console: 'PlayStation 1',
-      consoleShort: 'PSX',
-      bitness: '32-bit',
-      region: 'RUS',
-      genre: 'Fighting',
-      year: 1998,
-      size: mb('418'),
-      crc32: '8F4E2C19',
-      serial: 'SLUS-00402',
-      emulator: 'DuckStation ★',
-      status: tStatic('xml.status.matched'),
-      boxArtUrl: 'https://thumbnails.libretro.com/Sony%20-%20PlayStation/Named_Boxarts/Tekken%203%20(USA).png',
-      videoUrl: 'https://archive.org/download/SonyPlaystationVideoSnaps/Tekken%203%20%28USA%29.mp4',
-    },
-    {
-      id: 'g2',
-      title: 'Legacy of Kain: Soul Reaver',
-      oldFile: '000001 (World).chd',
-      cleanFile: 'Legacy of Kain - Soul Reaver.chd',
-      console: 'PlayStation 1',
-      consoleShort: 'PSX',
-      bitness: '32-bit',
-      region: 'RUS',
-      genre: 'Adventure',
-      year: 1999,
-      size: mb('382'),
-      crc32: '3A91C04B',
-      serial: 'SLUS-00708',
-      emulator: 'DuckStation ★',
-      status: tStatic('xml.status.matched'),
-      boxArtUrl:
-        'https://thumbnails.libretro.com/Sony%20-%20PlayStation/Named_Boxarts/Legacy%20of%20Kain%20-%20Soul%20Reaver%20(USA).png',
-      videoUrl:
-        'https://archive.org/download/SonyPlaystationVideoSnaps/Legacy%20of%20Kain%20-%20Soul%20Reaver%20%28USA%29.mp4',
-    },
-    {
-      id: 'g3',
-      title: 'Castlevania: Symphony of the Night',
-      oldFile: '000089 (World).chd',
-      cleanFile: 'Castlevania - Symphony of the Night.chd',
-      console: 'PlayStation 1',
-      consoleShort: 'PSX',
-      bitness: '32-bit',
-      region: 'RUS',
-      genre: 'RPG / Adventure',
-      year: 1997,
-      size: mb('356'),
-      crc32: '7D12E801',
-      serial: 'SLUS-00067',
-      emulator: 'RetroArch (SwanStation)',
-      status: tStatic('app.scan.mediaCovered'),
-      boxArtUrl:
-        'https://thumbnails.libretro.com/Sony%20-%20PlayStation/Named_Boxarts/Castlevania%20-%20Symphony%20of%20the%20Night%20(USA).png',
-      videoUrl:
-        'https://archive.org/download/SonyPlaystationVideoSnaps/Castlevania%20-%20Symphony%20of%20the%20Night%20%28USA%29.mp4',
-    },
-    {
-      id: 'g4',
-      title: 'Comix Zone',
-      oldFile: 'Comix_Zone_RU.md',
-      cleanFile: 'Comix Zone (RUS).md',
-      console: 'Sega Mega Drive',
-      consoleShort: 'GENESIS',
-      bitness: '16-bit',
-      region: 'RUS',
-      genre: 'Action',
-      year: 1995,
-      size: mb('2.0'),
-      crc32: '9C02F11A',
-      serial: 'MK-1563',
-      emulator: 'RetroArch (Genesis Plus GX) ★',
-      status: tStatic('app.scan.keep1g1rReason'),
-      boxArtUrl:
-        'https://thumbnails.libretro.com/Sega%20-%20Mega%20Drive%20-%20Genesis/Named_Boxarts/Comix%20Zone%20(USA).png',
-      videoUrl:
-        'https://archive.org/download/genesissnaps/Comix%20Zone%20%28USA%29.mp4',
-    },
-    {
-      id: 'g5',
-      title: 'Metroid Fusion',
-      oldFile: '0042_Metroid_Fusion.gba',
-      cleanFile: 'Metroid Fusion.gba',
-      console: 'Game Boy Advance',
-      consoleShort: 'GBA',
-      bitness: '32-bit',
-      region: 'USA',
-      genre: 'Platformer',
-      year: 2002,
-      size: mb('8.0'),
-      crc32: '6B14E092',
-      serial: 'AGB-AMTE',
-      emulator: 'mGBA ★',
-      status: tStatic('app.scan.mediaCovered'),
-      boxArtUrl:
-        'https://thumbnails.libretro.com/Nintendo%20-%20Game%20Boy%20Advance/Named_Boxarts/Metroid%20Fusion%20(USA).png',
-      videoUrl:
-        'https://archive.org/download/gbasnaps/Metroid%20Fusion%20%28USA%29.mp4',
-    },
-    {
-      id: 'g6',
-      title: 'Gran Turismo 2',
-      oldFile: '000215 (World).chd',
-      cleanFile: 'Gran Turismo 2.chd',
-      console: 'PlayStation 1',
-      consoleShort: 'PSX',
-      bitness: '32-bit',
-      region: 'RUS',
-      genre: 'Racing',
-      year: 1999,
-      size: mb('512'),
-      crc32: '4E81A20C',
-      serial: 'SCUS-94455',
-      emulator: 'DuckStation ★',
-      status: tStatic('xml.status.matched'),
-      boxArtUrl:
-        'https://thumbnails.libretro.com/Sony%20-%20PlayStation/Named_Boxarts/Gran%20Turismo%202%20(USA)%20(Arcade%20Mode).png',
-      videoUrl:
-        'https://archive.org/download/SonyPlaystationVideoSnaps/Gran%20Turismo%202%20%28USA%29%20%28Simulation%20Mode%29.mp4',
-    },
-    {
-      id: 'g7',
-      title: 'Chrono Trigger',
-      oldFile: 'Chrono_Trigger_JP.sfc',
-      cleanFile: 'Chrono Trigger (RUS).sfc',
-      console: 'Super Nintendo',
-      consoleShort: 'SNES',
-      bitness: '16-bit',
-      region: 'RUS',
-      genre: 'RPG / Adventure',
-      year: 1995,
-      size: mb('4.0'),
-      crc32: '2D91F80A',
-      serial: 'SNS-ACTP',
-      emulator: 'RetroArch (Snes9x) ★',
-      status: tStatic('app.scan.keep1g1rReason'),
-      boxArtUrl:
-        'https://thumbnails.libretro.com/Nintendo%20-%20Super%20Nintendo%20Entertainment%20System/Named_Boxarts/Chrono%20Trigger%20(USA).png',
-      videoUrl:
-        'https://archive.org/download/snapssnaps/Chrono%20Trigger%20%28USA%29.mp4',
-    },
-    {
-      id: 'g8',
-      title: 'Metal Gear Solid',
-      oldFile: `000112 (World).chd (${tfStatic('lib.discsRangeLabel', { count: 2 })})`,
-      cleanFile: `Metal Gear Solid (RUS)/Metal Gear Solid (RUS).m3u (${tfStatic('lib.multiDiscCount', { count: 2 })})`,
-      console: 'PlayStation 1',
-      consoleShort: 'PSX',
-      bitness: '32-bit',
-      region: 'RUS',
-      genre: 'Action',
-      year: 1998,
-      size: gb('1.18'),
-      totalBytes: Math.round(1.18 * 1024 * 1024 * 1024),
-      crc32: '5F19C30E',
-      serial: 'SLUS-00594',
-      emulator: 'DuckStation ★',
-      status: tfStatic('app.multi.inlineBadge', {
-        discs: tfStatic('lib.multiDiscCount', { count: 2 }),
-        path: 'Metal Gear Solid (RUS).m3u',
-      }),
-      isMultiDisc: true,
-      discCount: 2,
-      multiDiscFolderName: 'Metal Gear Solid (RUS)',
-      m3uFileName: 'Metal Gear Solid (RUS).m3u',
-      relativePath: 'psx/Metal Gear Solid (RUS)/Metal Gear Solid (RUS).m3u',
-      discs: [
-        {
-          id: 'g8_d1',
-          discNumber: 1,
-          title: 'Metal Gear Solid (Disc 1)',
-          oldFile: '000112 (Disc 1).chd',
-          cleanFile: 'Metal Gear Solid (RUS) (Disc 1).chd',
-          relativePath: 'psx/Metal Gear Solid (RUS)/Metal Gear Solid (RUS) (Disc 1).chd',
-          size: mb('640'),
-          totalBytes: 640 * 1024 * 1024,
-          crc32: '5F19C30E',
-          sourceExt: '.chd',
-        },
-        {
-          id: 'g8_d2',
-          discNumber: 2,
-          title: 'Metal Gear Solid (Disc 2)',
-          oldFile: '000113 (Disc 2).chd',
-          cleanFile: 'Metal Gear Solid (RUS) (Disc 2).chd',
-          relativePath: 'psx/Metal Gear Solid (RUS)/Metal Gear Solid (RUS) (Disc 2).chd',
-          size: mb('568'),
-          totalBytes: 568 * 1024 * 1024,
-          crc32: '5F19C30F',
-          sourceExt: '.chd',
-        },
-      ],
-      boxArtUrl:
-        'https://thumbnails.libretro.com/Sony%20-%20PlayStation/Named_Boxarts/Metal%20Gear%20Solid%20(USA)%20(Disc%201).png',
-      videoUrl:
-        'https://archive.org/download/SonyPlaystationVideoSnaps/Metal%20Gear%20Solid%20%28USA%29%20%28Disc%201%29.mp4',
-    },
-    {
-      id: 'g9',
-      title: 'Final Fantasy VII',
-      oldFile: `Final Fantasy VII (RUS) (Disc 1).chd (${tfStatic('lib.discsRangeLabel', { count: 3 })})`,
-      cleanFile: `Final Fantasy VII (RUS)/Final Fantasy VII (RUS).m3u (${tfStatic('lib.multiDiscCount', { count: 3 })})`,
-      console: 'PlayStation 1',
-      consoleShort: 'PSX',
-      bitness: '32-bit',
-      region: 'RUS',
-      genre: 'RPG / Adventure',
-      year: 1997,
-      size: gb('1.42'),
-      totalBytes: Math.round(1.42 * 1024 * 1024 * 1024),
-      crc32: 'FF7D0001',
-      serial: 'SCUS-94163',
-      emulator: 'DuckStation ★',
-      status: tfStatic('app.multi.inlineBadge', {
-        discs: tfStatic('lib.multiDiscCount', { count: 3 }),
-        path: 'Final Fantasy VII (RUS).m3u',
-      }),
-      isMultiDisc: true,
-      discCount: 3,
-      multiDiscFolderName: 'Final Fantasy VII (RUS)',
-      m3uFileName: 'Final Fantasy VII (RUS).m3u',
-      relativePath: 'psx/Final Fantasy VII (RUS)/Final Fantasy VII (RUS).m3u',
-      discs: [
-        {
-          id: 'g9_d1',
-          discNumber: 1,
-          title: 'Final Fantasy VII (Disc 1)',
-          oldFile: 'Final Fantasy VII (RUS) (Disc 1).chd',
-          cleanFile: 'Final Fantasy VII (RUS) (Disc 1).chd',
-          relativePath: 'psx/Final Fantasy VII (RUS)/Final Fantasy VII (RUS) (Disc 1).chd',
-          size: mb('485'),
-          totalBytes: 485 * 1024 * 1024,
-          crc32: 'FF7D0001',
-          sourceExt: '.chd',
-        },
-        {
-          id: 'g9_d2',
-          discNumber: 2,
-          title: 'Final Fantasy VII (Disc 2)',
-          oldFile: 'Final Fantasy VII (RUS) (Disc 2).chd',
-          cleanFile: 'Final Fantasy VII (RUS) (Disc 2).chd',
-          relativePath: 'psx/Final Fantasy VII (RUS)/Final Fantasy VII (RUS) (Disc 2).chd',
-          size: mb('492'),
-          totalBytes: 492 * 1024 * 1024,
-          crc32: 'FF7D0002',
-          sourceExt: '.chd',
-        },
-        {
-          id: 'g9_d3',
-          discNumber: 3,
-          title: 'Final Fantasy VII (Disc 3)',
-          oldFile: 'Final Fantasy VII (RUS) (Disc 3).chd',
-          cleanFile: 'Final Fantasy VII (RUS) (Disc 3).chd',
-          relativePath: 'psx/Final Fantasy VII (RUS)/Final Fantasy VII (RUS) (Disc 3).chd',
-          size: mb('478'),
-          totalBytes: 478 * 1024 * 1024,
-          crc32: 'FF7D0003',
-          sourceExt: '.chd',
-        },
-      ],
-      boxArtUrl:
-        'https://thumbnails.libretro.com/Sony%20-%20PlayStation/Named_Boxarts/Final%20Fantasy%20VII%20(USA)%20(Disc%201).png',
-      videoUrl:
-        'https://archive.org/download/SonyPlaystationVideoSnaps/Final%20Fantasy%20VII%20%28USA%29%20%28Disc%201%29.mp4',
-    },
-  ];
-}
+const EMPTY_ROWS: UnifiedGameRow[] = [];
 
 export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   navigateRequest,
@@ -1122,7 +851,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     []
   );
   // Фильтр по статусу: оригиналы, переводы, хаки, прочие патчи. / Status filter: originals, translations, hacks, other patches.
-  const [libraryModFilter, setLibraryModFilter] = useState<'all' | 'modded' | RomModGroup>('all');
+  const [libraryModFilter, setLibraryModFilter] = useState<'all' | 'modded' | 'dup' | 'junk' | RomModGroup>('all');
   // Фильтр «Медиа»: игры с видом медиа (фон, карты, картридж…) или без обложки.
   // "Media" filter: games with a media kind (fan art, maps, cartridge…) or without a cover.
   const [libraryMediaFilter, setLibraryMediaFilter] = useState<'all' | 'noCover' | GameMediaKind>('all');
@@ -1184,30 +913,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     rows: UnifiedGameRow[];
   }
 
+  // Демо-базы с выдуманными играми убраны (решение №16): без своей библиотеки список баз пуст.
+  // Demo bases with made-up games are removed: without an own library the list is empty.
   const [savedDatabases, setSavedDatabases] = useState<NamedDatabaseEntry[]>(() => {
-    const sampleDefaultGames = buildSampleDefaultGames();
-    const portableSubset = BUILTIN_EXTENDED_GAMES.filter((g) =>
-      ['GBA', 'NES', 'GENESIS', 'SNES'].includes(g.consoleShort.toUpperCase())
-    );
-    const defaultDbs: NamedDatabaseEntry[] = [
-      {
-        id: 'db_master_full',
-        name: tStatic('lib.defaultDbFullName'),
-        pathHint: 'D:/AegisROM_MasterLibrary/aegisrom_db.json',
-        updatedAt: '2026-11-13',
-        rows: [
-          ...sampleDefaultGames,
-          ...BUILTIN_EXTENDED_GAMES.filter((b) => !sampleDefaultGames.some((d) => d.title === b.title)),
-        ],
-      },
-      {
-        id: 'db_portable_retro',
-        name: tStatic('lib.defaultDbPortableName'),
-        pathHint: 'E:/Portable_Collection/aegisrom_portable_db.json',
-        updatedAt: '2026-11-13',
-        rows: portableSubset,
-      },
-    ];
     try {
       const raw =
         localStorage.getItem('aegisrom_v0_5_multi_dbs') ||
@@ -1215,11 +923,11 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return sanitizeDatabasesForStorage(parsed);
+          return sanitizeDatabasesForStorage(parsed.filter((d: any) => d && !DEMO_DB_IDS.includes(d.id)));
         }
       }
     } catch {}
-    return defaultDbs;
+    return [];
   });
 
   // При запуске открывается последняя открытая база, иначе своя, а демо — только если своих нет.
@@ -1229,7 +937,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     try {
       last = localStorage.getItem(LAST_ACTIVE_DB_KEY);
     } catch {}
-    return pickStartDb(savedDatabases, last) || 'db_master_full';
+    return pickStartDb(savedDatabases, last) || 'db_scanned_live';
   });
   useEffect(() => {
     try {
@@ -1805,6 +1513,43 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   };
 
   // Save current active database to a portable .json file (so new app versions can open it immediately without scanning)
+  // «Сохранить как» (решение №14): база, открытая из .json или скана флешки, пишется в aegisrom_db.json
+  // выбранной папки. Если там уже есть файл, рядом остаётся его копия aegisrom_db.json.bak.
+  // "Save as": a base opened from .json or an SD scan goes into aegisrom_db.json of a chosen folder.
+  const handleSaveDatabaseAs = async () => {
+    const win = window as any;
+    const currentDb = savedDatabases.find((d) => d.id === activeDbId);
+    if (!currentDb || typeof win.showDirectoryPicker !== 'function') return;
+    let dir: any;
+    try {
+      dir = await win.showDirectoryPicker({ mode: 'readwrite' });
+    } catch {
+      return;
+    }
+    try {
+      const old = await readLibraryFile(dir).catch(() => null);
+      if (old) {
+        const fh = await dir.getFileHandle('aegisrom_db.json.bak', { create: true });
+        const w = await fh.createWritable();
+        await w.write(JSON.stringify(old.raw, null, 2));
+        await w.close();
+      }
+      await writeLibraryFile(
+        dir,
+        buildLibraryFile({
+          name: currentDb.name,
+          libraryPath: dir.name,
+          rows: currentDb.rows,
+          manualEdits: exportManualEdits(),
+          manualGroups: exportManualGroups(),
+        })
+      );
+      onAddLog?.(tf('lib.saveAsDoneLog', { folder: dir.name, count: currentDb.rows.length, backup: old ? 'aegisrom_db.json.bak' : '—' }));
+    } catch (err) {
+      onAddLog?.(tf('lib.saveAsErrLog', { err: String((err as any)?.message || err) }));
+    }
+  };
+
   const handleSaveDatabaseToFile = () => {
     const currentDb = savedDatabases.find((d) => d.id === activeDbId) || savedDatabases[0];
     const payload = {
@@ -1931,25 +1676,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     setScopeRequest({ op, run });
   };
 
-  const defaultSampleGames = useMemo(
-    () => buildSampleDefaultGames(),
-    [lang]
-  );
-
-  const rawGamesSource =
-    activeDbEntry && activeDbEntry.rows.length > 0
-      ? activeDbEntry.rows
-      : scannedRows.length > 0
-      ? scannedRows
-      : defaultSampleGames;
-
-  const gamesSource = React.useMemo(() => {
-    if (activeDbEntry?.id === 'db_master_full') {
-      const sampleMap = new Map(defaultSampleGames.map((g) => [g.id, g]));
-      return rawGamesSource.map((r) => sampleMap.get(r.id) || r);
-    }
-    return rawGamesSource;
-  }, [rawGamesSource, activeDbEntry?.id, defaultSampleGames]);
+  // Без базы и скана — пусто, а не примеры игр (решение №16). / No base and no scan: empty, not sample games.
+  const gamesSource =
+    activeDbEntry && activeDbEntry.rows.length > 0 ? activeDbEntry.rows : scannedRows.length > 0 ? scannedRows : EMPTY_ROWS;
 
   // Ручные правки редактора поверх строк базы. / Editor manual edits laid over the database rows.
   const manualEditsVersion = useManualEditsVersion();
@@ -2095,7 +1824,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           continue;
         }
       }
-      if (libraryModFilter !== 'all') {
+      if (libraryModFilter === 'dup' || libraryModFilter === 'junk') {
+        if (g.dupStatus !== libraryModFilter) continue;
+      } else if (libraryModFilter !== 'all') {
         const grp = modGroup((g.modKind as RomModKind) || 'original');
         if (libraryModFilter === 'modded' ? grp === 'original' : grp !== libraryModFilter) continue;
       }
@@ -2266,7 +1997,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   const selectedGame = React.useMemo(
     () =>
       enrichedGamesSource.find((g) => g.id === selectedGameId) ||
-      BUILTIN_EXTENDED_GAMES.find((g) => g.id === selectedGameId) ||
       filteredGames[0] ||
       enrichedGamesSource[0],
     [enrichedGamesSource, selectedGameId, filteredGames]
@@ -4040,6 +3770,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <option value="translation">{t('lib.modFilter.translation')}</option>
                       <option value="hack">{t('lib.modFilter.hack')}</option>
                       <option value="patched">{t('lib.modFilter.patched')}</option>
+                      <option value="dup">{t('lib.dupFilter.dup')}</option>
+                      <option value="junk">{t('lib.dupFilter.junk')}</option>
                     </select>
                   </div>
 
@@ -4194,6 +3926,17 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     <Download className="w-3.5 h-3.5 shrink-0" />
                     <span>{t('lib.saveDb')}</span>
                   </button>
+                  {activeDbEntry && activeDbEntry.id !== 'db_scanned_live' && (
+                    <button
+                      onClick={() => void handleSaveDatabaseAs()}
+                      disabled={activeRunning}
+                      data-db="save-as"
+                      className="h-8 px-2.5 rounded-lg bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition disabled:opacity-50"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                      <span>{t('lib.saveAs')}</span>
+                    </button>
+                  )}
                 </div>
                </div>
                {/* Где база: режим данных и путь файла. / Where the database is: data mode and file path. */}
