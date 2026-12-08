@@ -9,9 +9,9 @@
 | --- | --- |
 | `romsRootFor(папка)` | Корень ромов: `roms/` единой папки, иначе данная папка |
 | `libraryDbDirFor(папка)` | Папка файла библиотеки: `base/` единой папки, иначе папка библиотеки |
-| `mediaHomeFor(папка рома)` | Папка медиа рома: `media/<путь от roms/>` (единая папка) или `<консоль>/media/<путь>` (отдельные папки) |
+| `mediaHomeFor(папка рома)` | Папка медиа рома: `media/<путь от roms/>` (единая папка) или `<консоль>/media/<путь>` (отдельные папки). Для чтения без папки медиа — папка рома; с `create` — только папка по компоновке или `null`, никогда папка рома |
 | `mediaSearchDirsFor(папка рома)` | Где искать медиа: зеркало в `media/`, затем рядом с ромом (старые базы) |
-| `mediaWriteDirFor(папка рома)` | Куда писать медиа (та же папка, создаётся). `null`, если ром вне `roms/` единой папки: в старое место не пишем |
+| `mediaWriteDirFor(папка рома)` | Куда писать медиа (та же папка, создаётся). `null`, если места по компоновке нет (ром вне `roms/`, консоль не понять): не пишем. Запасного места «рядом с ромом» нет. Если ром лежит в `<корень>/roms/…`, а у корня метка `aegisrom-layout.json`, медиа идёт в `<корень>/media/…`, даже когда единая папка в сеансе не включилась (`layoutRootOfDir`) |
 | `resolvePickedFolder(папка)` | Выбранная папка: корень единой папки (есть `aegisrom-layout.json`) → её `roms/`, раскладка включается |
 | `isInsideActiveLayout(папка)` | Внутри ли папка активной единой папки |
 | `serviceDirFor` / `serviceDirWithLegacy` | Служебные данные приложения: `base/saves-history/<путь>` (история сохранений), `base/media-versions/<путь>` (версии медиа). Старые `.aegis-saves`/`.aegis-media` в `roms/` и `media/` переносятся туда при первом обращении. Вне единой папки — старые имена |
@@ -25,6 +25,9 @@
 
 Файлы **ищутся только там, куда указал пользователь** (папка-источник), а **кладутся по выбранной схеме в месте базы**.
 Пишет только ядро: `mediaWriteDirFor`, `mediaTargetForSource`, `carryMediaWithRom`, `serviceDirFor`, `libraryDbDirFor`.
+Папки `images/`, `marquees/`, `videos/` и любые папки медиа рядом с ромами библиотеки не создаются (раскладки устройств — только в выгрузке сборки). Страж: `src/core/noMediaNextToRoms.test.ts`.
+
+Only the core writes. No `images/`, `marquees/`, `videos/` or any media folder is ever created next to library ROMs; `src/core/noMediaNextToRoms.test.ts` fails if a tool does.
 
 Где лежит медиа по схеме:
 

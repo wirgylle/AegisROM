@@ -41,6 +41,7 @@ import { MEDIA_CONTAINER_DIRS } from './skraperMedia.ts';
 import { sameFileHandles, type NormDir, type NormFile } from './mediaNormalize.ts';
 import { openLazyFile } from './diskFile.ts';
 import { consoleFromPathParts } from '../core/mediaTarget.ts';
+import { parentDirOf } from '../core/storage.ts';
 
 /** Игра базы: консоль, папка рома от корня ромов, имена рома. / A library game. */
 export interface DedupGame {
@@ -152,6 +153,20 @@ async function sameDir(a: any, b: any): Promise<boolean> {
   }
   try {
     return typeof a.isSameEntry === 'function' ? Boolean(await a.isSameEntry(b)) : false;
+  } catch {
+    return false;
+  }
+}
+
+/** dir внутри parent (или он сам). / dir is parent or inside it. */
+async function insideDir(parent: any, dir: any): Promise<boolean> {
+  if (await sameDir(parent, dir)) return true;
+  if (typeof parent?.path === 'string' && typeof dir?.path === 'string' && parent.path && dir.path) {
+    const a = parent.path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() + '/';
+    return dir.path.replace(/\\/g, '/').toLowerCase().startsWith(a);
+  }
+  try {
+    return typeof parent?.resolve === 'function' ? (await parent.resolve(dir)) !== null : false;
   } catch {
     return false;
   }
@@ -294,6 +309,14 @@ export async function planMediaDedup(opts: DedupOptions): Promise<DedupPlan> {
       if (f.home) break;
     }
     if (f.home) pushHome(`${f.gameId}|${f.kind}`, f);
+    // Не на месте, но внутри папки медиа игры по компоновке (media/…/images/<ром>-image.png): эта копия
+    // лучше, чем такая же рядом с ромом (roms/<консоль>/images) — та уходит в план.
+    // Off its place but inside the game's layout media folder: better than the same copy next to the ROM.
+    else if (f.gameId) {
+      const g = gameById.get(f.gameId);
+      const home = g ? await homeOf(g) : null;
+      if (home && (await insideDir(home, f.dir))) (f as any)._inLayout = true;
+    }
   }
 
   // 3. Своё место вне выбранной папки: файл там есть — он и остаётся. / The right place outside the walk.
@@ -382,7 +405,8 @@ export async function planMediaDedup(opts: DedupOptions): Promise<DedupPlan> {
   const items: DedupItem[] = [];
   const planned = new Set<DedupFile>();
   let keptOutOfPlace = 0;
-  const rank = (f: DedupFile) => [f.home ? 0 : 1, f.gameId ? 0 : 1, f.display.split('/').length, f.display.toLowerCase()] as const;
+  const rank = (f: DedupFile) =>
+    [f.home ? 0 : 1, (f as any)._inLayout ? 0 : 1, f.gameId ? 0 : 1, f.display.split('/').length, f.display.toLowerCase()] as const;
   const better = (a: DedupFile, b: DedupFile) => {
     const ra = rank(a);
     const rb = rank(b);
@@ -450,6 +474,38 @@ export interface DedupApplyResult {
   failed: number;
   bytes: number;
   mode: 'trash' | 'permanent';
+  /** Убрано опустевших папок медиа (roms/<консоль>/images и т. п.). / Emptied media folders removed. */
+  prunedDirs?: number;
+}
+
+/**
+ * Убирает опустевшие папки медиа, из которых ушли копии (images/, marquees/, videos/ рядом с ромами).
+ * Только пустые и только с именем папки медиа; файлы не трогает.
+ * Removes media folders left empty by the removal. Only empty ones named like a media folder.
+ */
+export async function pruneEmptyMediaDirs(dirs: NormDir[]): Promise<number> {
+  let n = 0;
+  const seen = new Set<string>();
+  for (const d of dirs) {
+    const key = typeof (d as any)?.path === 'string' ? (d as any).path.toLowerCase() : '';
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    const name = String(d?.name || '');
+    if (!isMediaDirName(name.toLowerCase())) continue;
+    try {
+      let empty = true;
+      for await (const _ of d.values()) {
+        empty = false;
+        break;
+      }
+      if (!empty) continue;
+      const parent = await parentDirOf(d);
+      if (!parent) continue;
+      await parent.removeEntry(name);
+      n++;
+    } catch {}
+  }
+  return n;
 }
 
 /**
@@ -486,6 +542,7 @@ export async function applyMediaDedup(
       } else res.failed += part.length;
       opts.onProgress?.(Math.min(ok.length, k + CHUNK), ok.length);
     }
+    res.prunedDirs = await pruneEmptyMediaDirs(items.map((i) => i.file.dir));
     return res;
   }
   let n = 0;
@@ -505,6 +562,7 @@ export async function applyMediaDedup(
     }
   }
   opts.onProgress?.(items.length, items.length);
+  res.prunedDirs = await pruneEmptyMediaDirs(items.map((i) => i.file.dir));
   return res;
 }
 
