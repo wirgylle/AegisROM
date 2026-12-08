@@ -103,6 +103,8 @@ export interface SavedBuildRecord {
    * tell new ROMs from old ones that were left out (utils/buildUpdate.ts).
    */
   knownLibraryIds?: string[];
+  /** Своя заставка сборки (JPEG data URL 300×400). / Own build picture (JPEG data URL 300×400). */
+  coverDataUrl?: string;
 }
 
 export type FilenameTokenId = 'name' | 'year' | 'region' | 'bitness' | 'console' | 'status';

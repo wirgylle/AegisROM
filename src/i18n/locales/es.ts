@@ -98,7 +98,7 @@ export const ES: TranslationDict = {
   'tools.subtitle': 'Mantenimiento de biblioteca, tarjeta SD/carpeta, añadir ROMs nuevas y acciones por lotes, todo aquí',
   'tools.tab.library': 'Biblioteca',
   'tools.tab.sdFolder': 'Memoria USB / Carpeta',
-  'tools.tab.combine': 'Añadir ROMs nuevas',
+  'tools.tab.combine': 'Trabajo con archivos',
 
   // Tools -> Library Tab
   'tools.lib.locationTitle': 'Ubicación de la biblioteca principal de ROMs',

@@ -98,7 +98,7 @@ export const ZH: TranslationDict = {
   'tools.subtitle': '游戏库维护、存储卡/文件夹整理、添加新 ROM 与批量操作均集中在此',
   'tools.tab.library': '游戏库',
   'tools.tab.sdFolder': '存储卡 / 文件夹',
-  'tools.tab.combine': '添加新 ROM',
+  'tools.tab.combine': '文件处理',
 
   // Tools -> Library Tab
   'tools.lib.locationTitle': '主 ROM 库路径',

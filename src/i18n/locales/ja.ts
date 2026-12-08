@@ -98,7 +98,7 @@ export const JA: TranslationDict = {
   'tools.subtitle': 'ライブラリの管理、SDカード/フォルダ操作、新しいROMの追加と一括操作をここに集約しています',
   'tools.tab.library': 'ライブラリ',
   'tools.tab.sdFolder': 'USB / SD / フォルダ',
-  'tools.tab.combine': '新しいROMを追加',
+  'tools.tab.combine': 'ファイル作業',
 
   // Tools -> Library Tab
   'tools.lib.locationTitle': 'メインROMライブラリの場所',

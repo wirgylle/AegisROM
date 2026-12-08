@@ -98,7 +98,7 @@ export const IT: TranslationDict = {
   'tools.subtitle': 'Manutenzione libreria, scheda SD/cartella, aggiunta di nuove ROM e azioni in blocco in un unico posto',
   'tools.tab.library': 'Libreria',
   'tools.tab.sdFolder': 'Chiavetta / Cartella',
-  'tools.tab.combine': 'Aggiungi nuove ROM',
+  'tools.tab.combine': 'Gestione dei file',
 
   // Tools -> Library Tab
   'tools.lib.locationTitle': 'Percorso libreria ROM principale',

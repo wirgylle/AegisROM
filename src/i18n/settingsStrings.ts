@@ -37,7 +37,7 @@ const EN: Dict = {
     'Your ScreenScraper login is entered in the Tools section.',
   'settings.deleteHint':
     'When on, duplicates and bad dumps go to the _Duplicates_1G1R and _BadDumps_Junk folders, so you can bring them back. When off, they are deleted permanently.',
-  'settings.combineTitle': 'Add new ROMs (buffer folder)',
+  'settings.combineTitle': 'Buffer folder for new ROMs',
   'settings.sdTitle': 'SD card',
   'settings.sdFirmware': 'Device and firmware',
   'settings.reset': 'Reset to defaults',
@@ -78,7 +78,7 @@ const RU: Dict = {
     'Логин ScreenScraper вводится в разделе «Инструменты».',
   'settings.deleteHint':
     'Если включено, дубли и плохие дампы уходят в папки _Duplicates_1G1R и _BadDumps_Junk, и их можно вернуть. Если выключено, они удаляются безвозвратно.',
-  'settings.combineTitle': 'Добавить новые ромы (буферная папка)',
+  'settings.combineTitle': 'Папка-буфер для новых ромов',
   'settings.sdTitle': 'Флешка',
   'settings.sdFirmware': 'Устройство и прошивка',
   'settings.reset': 'Сбросить к стандартным',
