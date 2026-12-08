@@ -4792,7 +4792,7 @@ export function App() {
               false
             );
             updatedList[idx] = groupedItem;
-            // // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
+            // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
             autoGroupedCount++;
           } catch {}
         }
@@ -5188,7 +5188,7 @@ export function App() {
       );
       setRoms(reDeduplicated);
 
-      // // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
+      // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
 
       if (skippedUnresolvedCount > SKIP_LOG_LIMIT) {
         addLog(tf('app.rename.skipMore', { count: skippedUnresolvedCount - SKIP_LOG_LIMIT }));
@@ -6373,6 +6373,27 @@ export function App() {
       return;
     }
 
+    // План до запуска (решение №9): какие игры уйдут в свои папки с .m3u.
+    // The plan first: which games go into their own folders with .m3u.
+    {
+      const mdRoot = await scanRootFor(activeRoot);
+      const items: FilePlanItem[] = [];
+      for (const r of multiItems) {
+        const segs = schemeSegsFor(mdRoot, r);
+        const folder = String(r.multiDiscFolderName || r.cleanTitle || r.fileName);
+        const dir = await findDirNoCreate(mdRoot, segs);
+        items.push({
+          kind: 'multiDisc',
+          from: r.relativePath || r.fileName,
+          to: `${segs.length ? `${segs.join('/')}/` : ''}${folder}/`,
+          bytes: r.fileSize || 0,
+          conflict: Boolean(dir) && (await fileExistsIn(dir, folder)),
+        });
+      }
+      const choice = await askFilePlan({ op: 'sort', root: mdRoot.name, items, inPlace: 0, followUps: [], keepBackup: true });
+      if (!choice) return;
+    }
+
     stopRequestedRef.current = false;
     setIsOrganizing(true);
     setProgressPct(10);
@@ -6708,7 +6729,7 @@ export function App() {
           (r) => r.status === 'verified' || !deletePermanently
         );
 
-        // // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
+        // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
 
         romsRef.current = cleanedRoms;
         setRoms(cleanedRoms);
@@ -6882,7 +6903,7 @@ export function App() {
       );
 
       // gamelist.xml переписываем только в папках, откуда что-то ушло.
-      // // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
+      // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
 
       romsRef.current = remaining;
       setRoms(remaining);
@@ -6945,6 +6966,30 @@ export function App() {
     if (refuseIfLayoutBlocked()) return;
     if (reportBusy('organize') || ids.length === 0) return;
     const idSet = new Set(ids);
+    // План (решения №9, №21): что уйдёт в hackroms/ и где уже есть файл с таким именем.
+    // The plan: what goes into hackroms/ and where the name already exists.
+    const hackItems: FilePlanItem[] = [];
+    for (const r of romsRef.current) {
+      if (!idSet.has(r.id) || !r.parentHandle || !r.fileObj) continue;
+      const dir = await findDirNoCreate(r.parentHandle, [HACKROMS_DIR]);
+      const base = r.relativePath.includes('/') ? r.relativePath.slice(0, r.relativePath.lastIndexOf('/') + 1) : '';
+      hackItems.push({
+        kind: 'move',
+        from: r.relativePath || r.fileName,
+        to: `${base}${HACKROMS_DIR}/${r.fileName}`,
+        bytes: r.fileSize || 0,
+        conflict: Boolean(dir) && (await fileExistsIn(dir, r.fileName)),
+      });
+    }
+    const hackChoice = await askFilePlan({
+      op: 'transfer',
+      root: rootDirHandle?.name || libraryDirHandle?.name || '',
+      items: hackItems,
+      inPlace: 0,
+      followUps: [],
+      keepBackup: true,
+    });
+    if (!hackChoice || hackItems.length === 0) return;
     setIsOrganizing(true);
     setProgressPct(0);
     let moved = 0;
@@ -6965,12 +7010,17 @@ export function App() {
         setProgressPct(Math.round(((k + 1) / Math.max(1, targets.length)) * 95));
         try {
           const hackDir = await r.parentHandle.getDirectoryHandle(HACKROMS_DIR, { create: true });
-          await writeRomWithCompanionsToDir(r, hackDir, r.fileName, true);
+          let hackName = r.fileName;
+          if (await fileExistsIn(hackDir, hackName)) {
+            if (hackChoice.onConflict === 'skip') continue;
+            if (hackChoice.onConflict !== 'replace') hackName = await freeName(hackName, (n) => fileExistsIn(hackDir, n));
+          }
+          await writeRomWithCompanionsToDir(r, hackDir, hackName, true);
           const stem = r.fileName.replace(/\.[^/.]+$/, '');
-          await renameMediaAndSavesForRom(r.parentHandle, hackDir, stem, stem);
+          await renameMediaAndSavesForRom(r.parentHandle, hackDir, stem, stemOf(hackName));
           newUndoBatch.push({
             fromDirHandle: hackDir,
-            fromName: r.fileName,
+            fromName: hackName,
             toDirHandle: r.parentHandle,
             toName: r.fileName,
             fileData: new ArrayBuffer(0),
@@ -6982,15 +7032,16 @@ export function App() {
           const sub = `${dir ? `${dir}/` : ''}${HACKROMS_DIR}`;
           let fileObj = r.fileObj;
           try {
-            fileObj = await (await hackDir.getFileHandle(r.fileName)).getFile();
+            fileObj = await (await hackDir.getFileHandle(hackName)).getFile();
           } catch {}
           updated[idx] = {
             ...r,
+            fileName: hackName,
             parentHandle: hackDir,
             targetDirHandle: hackDir,
             fileObj,
             sourceSubfolder: sub,
-            relativePath: `${sub}/${r.fileName}`,
+            relativePath: `${sub}/${hackName}`,
             reason: t('app.scan.hackKeptReason'),
             mod: r.mod ? { ...r.mod, inHackFolder: true } : r.mod,
           };
@@ -7002,7 +7053,7 @@ export function App() {
         }
       }
 
-      // // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
+      // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
 
       romsRef.current = updated;
       setRoms(updated);
@@ -10002,7 +10053,7 @@ export function App() {
 
       const activeRoot = rootOverride || rootDirHandle || sdTargetDirHandle || libraryDirHandle;
       if (activeRoot) {
-        // // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
+        // gamelist.xml в папках библиотеки не пишется: только в выгрузке сборки (решения №4, №6).
       }
 
       await saveScrapeMisses(missSet, missClear);
@@ -10412,6 +10463,17 @@ export function App() {
         setProgressPct(20 + Math.round(((start + slice.length) / Math.max(1, onlineTargets.length)) * 20));
       }
 
+      // 1) Имена без записи на диск. / 1) Names without touching the disk.
+      type RenameProposal = {
+        i: number;
+        r: ScannedRomFile;
+        newCandidate: ScannedRomFile;
+        safeNewName: string;
+        resolved: { title: string; source: TitleSource } | undefined;
+        unresolvedNote: string;
+        bestTitle: string;
+      };
+      const proposals: RenameProposal[] = [];
       for (let i = 0; i < updated.length; i++) {
         if (stopRequestedRef.current) break;
         const r = updated[i];
@@ -10452,6 +10514,56 @@ export function App() {
           filenameConfigRef.current
         );
         const safeNewName = newCandidate.canonicalName.replace(/[<>:"/\\|?*]/g, '_').trim();
+
+        proposals.push({ i, r, newCandidate, safeNewName, resolved, unresolvedNote, bestTitle });
+      }
+
+      // 2) План (решения №9, №21): что переименуется и где имя уже занято.
+      // 2) The plan: what gets renamed and where the name is already taken.
+      const renameItems: FilePlanItem[] = [];
+      for (const p of proposals) {
+        if (!p.safeNewName || p.safeNewName === p.r.fileName) continue;
+        const sameIgnoringCase = p.safeNewName.toLowerCase() === p.r.fileName.toLowerCase();
+        if (sameIgnoringCase) continue;
+        const dirPath = p.r.relativePath.includes('/') ? p.r.relativePath.slice(0, p.r.relativePath.lastIndexOf('/') + 1) : '';
+        renameItems.push({
+          kind: 'rename',
+          from: p.r.relativePath || p.r.fileName,
+          to: `${dirPath}${p.safeNewName}`,
+          bytes: p.r.fileSize || 0,
+          conflict: Boolean(p.r.parentHandle) && !p.r.isMultiDisc && (await fileExistsIn(p.r.parentHandle, p.safeNewName)),
+        });
+      }
+      const renameChoice = renameItems.length
+        ? await askFilePlan({
+            op: 'sort',
+            root: selectedFolderName || dbState.masterLibraryPath || '',
+            items: renameItems,
+            inPlace: proposals.length - renameItems.length,
+            followUps: [],
+            keepBackup: true,
+          })
+        : { keepBackup: true };
+      if (!renameChoice) {
+        addLog(t('plan.cancelledLog'));
+        return;
+      }
+
+      // 3) Переименование. / 3) Rename.
+      for (const p of proposals) {
+        if (stopRequestedRef.current) break;
+        const { i, r, newCandidate, resolved, unresolvedNote, bestTitle } = p;
+        let safeNewName = p.safeNewName;
+        if (
+          safeNewName &&
+          safeNewName.toLowerCase() !== r.fileName.toLowerCase() &&
+          r.parentHandle &&
+          !r.isMultiDisc &&
+          (await fileExistsIn(r.parentHandle, safeNewName))
+        ) {
+          if (renameChoice.onConflict === 'skip') continue;
+          if (renameChoice.onConflict !== 'replace') safeNewName = await freeName(safeNewName, (n) => fileExistsIn(r.parentHandle, n));
+        }
 
         // Многодисковые игры раньше пропускались целиком: FFVIII (4 диска) так и оставался «FFVIII».
         // Multi-disc games used to be skipped entirely, so FFVIII (4 discs) kept its old name.
