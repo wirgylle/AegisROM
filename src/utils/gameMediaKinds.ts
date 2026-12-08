@@ -482,7 +482,7 @@ export async function listGameMediaInDir<F = File>(
         const c = classifyGameMediaFile(e.name, f.rel);
         if (!c || !mediaStemMatches(c.stem, romStems)) continue;
         try {
-          out.push({ kind: c.kind, name: e.name, rel: `${f.rel}/${e.name}`, file: await e.getFile() });
+          out.push({ kind: c.kind, name: e.name, rel: `${f.rel}/${e.name}`, file: typeof e.getLazyFile === 'function' ? await e.getLazyFile() : await e.getFile() });
         } catch {}
       }
     } catch {}

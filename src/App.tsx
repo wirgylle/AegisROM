@@ -123,9 +123,11 @@ import {
   EXTRA_MEDIA_KINDS,
   selectedExtraKinds,
   selectedMediaSlots,
+  fileSizeOf,
   type CarryCategory,
 } from './utils/sourceInventory';
 import { groupByDirHandle } from './utils/dirGroups';
+import { copyFileHandle } from './utils/diskFile';
 import { romanToArabicInKey, stripDiscWords } from './utils/titleAliases';
 import { describeAppError } from './utils/logLevel';
 import {
@@ -4372,7 +4374,7 @@ export function App() {
               const relCandidate = prefix ? `${prefix}/${entry.name}` : entry.name;
               const isPortScript = ext === '.sh' && relCandidate.toLowerCase().includes('port');
               if (EXT_TO_DEFAULT_CONSOLE[ext] || isPortScript) {
-                const file = await entry.getFile();
+                const file = await getScanFile(entry);
                 discovered.push({
                   file,
                   relPath: relCandidate,
@@ -5133,14 +5135,7 @@ export function App() {
                 for (const sfx of mp.suffixes) {
                   try {
                     const oldMediaHandle = await mDir.getFileHandle(`${oldBaseNoExt}${sfx}`);
-                    const mFile = await oldMediaHandle.getFile();
-                    const mBuf = await mFile.arrayBuffer();
-                    const newMediaHandle = await mDir.getFileHandle(`${safeBase}${sfx}`, {
-                      create: true,
-                    });
-                    const mw = await newMediaHandle.createWritable();
-                    await mw.write(mBuf);
-                    await mw.close();
+                    await copyFileHandle(oldMediaHandle, mDir, `${safeBase}${sfx}`);
                     await mDir.removeEntry(`${oldBaseNoExt}${sfx}`);
                   } catch {}
                 }
@@ -5324,14 +5319,7 @@ export function App() {
                 for (const sfx of ['.png', '-image.png', '-marquee.png', '-thumb.png', '.bmp', '.jpg']) {
                   try {
                     const oldImg = await imgDir.getFileHandle(`${oldSt}${sfx}`);
-                    const imgF = await oldImg.getFile();
-                    const imgBuf = await imgF.arrayBuffer();
-                    const newImg = await imgDir.getFileHandle(`${m.proposedBaseName}${sfx}`, {
-                      create: true,
-                    });
-                    const iw = await newImg.createWritable();
-                    await iw.write(imgBuf);
-                    await iw.close();
+                    await copyFileHandle(oldImg, imgDir, `${m.proposedBaseName}${sfx}`);
                     if (`${oldSt}${sfx}`.toLowerCase() !== `${m.proposedBaseName}${sfx}`.toLowerCase()) {
                       await imgDir.removeEntry(`${oldSt}${sfx}`);
                     }
@@ -5346,14 +5334,7 @@ export function App() {
                 for (const sfx of ['-video.mp4', '.mp4']) {
                   try {
                     const oldVid = await vidDir.getFileHandle(`${oldSt}${sfx}`);
-                    const vidF = await oldVid.getFile();
-                    const vidBuf = await vidF.arrayBuffer();
-                    const newVid = await vidDir.getFileHandle(`${m.proposedBaseName}${sfx}`, {
-                      create: true,
-                    });
-                    const vw = await newVid.createWritable();
-                    await vw.write(vidBuf);
-                    await vw.close();
+                    await copyFileHandle(oldVid, vidDir, `${m.proposedBaseName}${sfx}`);
                     if (`${oldSt}${sfx}`.toLowerCase() !== `${m.proposedBaseName}${sfx}`.toLowerCase()) {
                       await vidDir.removeEntry(`${oldSt}${sfx}`);
                     }
@@ -5653,11 +5634,7 @@ export function App() {
                 if (typeof entry.move === 'function') {
                   await entry.move(destConsoleHandle, entry.name);
                 } else {
-                  const f = await entry.getFile();
-                  const newFh = await destConsoleHandle.getFileHandle(entry.name, { create: true });
-                  const w = await newFh.createWritable();
-                  await w.write(await f.arrayBuffer());
-                  await w.close();
+                  await copyFileHandle(entry, destConsoleHandle, entry.name);
                   await dirHandle.removeEntry(entry.name);
                 }
                 restoredRoms++;
@@ -5779,8 +5756,7 @@ export function App() {
             if (sub.kind === 'file') {
               fCount++;
               try {
-                const f = await sub.getFile();
-                totalBytes += f.size;
+                totalBytes += await fileSizeOf(sub);
               } catch {}
             }
           }
@@ -5816,8 +5792,7 @@ export function App() {
               hasRoms = true;
             }
             try {
-              const f = await sub.getFile();
-              totalBytes += f.size;
+              totalBytes += await fileSizeOf(sub);
             } catch {}
           }
         }
@@ -5894,12 +5869,7 @@ export function App() {
                 existsInValid = true;
               } catch {}
               if (!existsInValid) {
-                const f = await entry.getFile();
-                const buf = await f.arrayBuffer();
-                const newFh = await validImagesHandle.getFileHandle(entry.name, { create: true });
-                const w = await newFh.createWritable();
-                await w.write(buf);
-                await w.close();
+                await copyFileHandle(entry, validImagesHandle, entry.name);
                 rescuedImages++;
               }
             }

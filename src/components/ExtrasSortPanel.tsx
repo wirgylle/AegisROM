@@ -51,6 +51,7 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     colSame: 'Already there',
     colDiffer: 'Different file there',
     noTarget: 'stays',
+    stayCount: '{count} stay',
     policy: 'If a different file with that name is already there:',
     'p.keep_old': 'keep the old one',
     'p.replace': 'replace',
@@ -104,6 +105,7 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     colSame: 'Уже на месте',
     colDiffer: 'Там другой файл',
     noTarget: 'остаются',
+    stayCount: 'остаются {count}',
     policy: 'Если там уже лежит другой файл с тем же именем:',
     'p.keep_old': 'оставить старый',
     'p.replace': 'заменить',
@@ -363,7 +365,18 @@ export const ExtrasSortPanel: React.FC<{
                     <td className="px-2 py-1.5 text-right tabular-nums whitespace-nowrap">
                       {x.count} · {size(x.bytes)}
                     </td>
-                    <td className="px-2 py-1.5 text-right tabular-nums">{x.placeable || s('noTarget')}</td>
+                    <td className="px-2 py-1.5 text-right tabular-nums">
+                      {x.placeable || s('noTarget')}
+                      {x.placeable < x.count && (
+                        <span className="block text-[10px] text-slate-500 dark:text-slate-400 font-sans whitespace-normal" data-testid={`extras-miss-${x.id}`}>
+                          {x.placeable > 0 && s('stayCount', { count: x.count - x.placeable }) + ': '}
+                          {Object.entries(x.missBy)
+                            .sort((a, b) => (b[1] || 0) - (a[1] || 0))
+                            .map(([why, n]) => `${s(`miss.${why}`)} — ${n}`)
+                            .join('; ')}
+                        </span>
+                      )}
+                    </td>
                     <td className="px-2 py-1.5 text-right tabular-nums">{x.same || ''}</td>
                     <td className="px-2 py-1.5 text-right tabular-nums">{x.differ || ''}</td>
                   </tr>

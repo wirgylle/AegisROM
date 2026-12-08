@@ -16,6 +16,7 @@
 
 import type { CatalogMode } from './appSettings';
 import { fileLocation, segLocation } from './fileLocation.ts';
+import { copyFileHandle } from './diskFile.ts';
 
 export const ORGANIZED_DIR = 'Organized';
 
@@ -181,11 +182,7 @@ async function moveFile(fh: any, srcDir: any, destDir: any, name: string): Promi
       // Нет move между папками — копия + удаление. / No cross-folder move: copy + delete.
     }
   }
-  const file = await fh.getFile();
-  const out = await destDir.getFileHandle(name, { create: true });
-  const w = await out.createWritable();
-  await w.write(file);
-  await w.close();
+  await copyFileHandle(fh, destDir, name);
   await srcDir.removeEntry(name);
 }
 
