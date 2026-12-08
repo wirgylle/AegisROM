@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -291,7 +292,8 @@ func (d *libretroIndexData) entries() []libretroEntry {
 			}
 			seen[name] = true
 			clean := ExtractCleanTitle(name)
-			out = append(out, libretroEntry{FileName: name, NormKey: BuildComparisonKey(clean), Tokens: tokenizeNormalized(clean)})
+			toks := matchTokens(clean)
+			out = append(out, libretroEntry{FileName: name, NormKey: BuildComparisonKey(clean), Tokens: toks, Nums: titleNumbers(toks)})
 		}
 	}
 	return out
@@ -412,12 +414,74 @@ func thumbURL(d *libretroIndexData, system, typ, name string) string {
 	if !d.has(typ, name) {
 		return ""
 	}
-	fileEsc := url.PathEscape(name + ".png")
-	if d != nil && d.Source == thumbSourceGitHub && !d.Links[typ+"/"+name] {
-		return fmt.Sprintf("%s/%s/%s/HEAD/%s/%s", libretroRawBase, libretroThumbsOrg, url.PathEscape(LibretroRepoName(system)), typ, fileEsc)
+	if d != nil && d.Source == thumbSourceGitHub {
+		if !d.Links[typ+"/"+name] {
+			return rawThumbURL(system, typ, name)
+		}
+		// Ссылка-симлинк («(Disc 1)», дубль региона): идём к настоящей картинке на GitHub.
+		// Раньше такие картинки качались со старого сервера, который часто не отвечает, и у
+		// многодисковых игр (FFVII) медиа не находилось.
+		// A symlink ("(Disc 1)", a regional duplicate): go to the real image on GitHub. These used to
+		// come from the old server, which often does not answer, so multi-disc games (FFVII) got nothing.
+		if target := resolveThumbLink(d, system, typ, name); target != "" {
+			return rawThumbURL(system, typ, target)
+		}
 	}
-	return fmt.Sprintf("%s/%s/%s/%s", libretroThumbnailsBase, url.PathEscape(system), typ, fileEsc)
+	return fmt.Sprintf("%s/%s/%s/%s", libretroThumbnailsBase, url.PathEscape(system), typ, url.PathEscape(name+".png"))
 }
+
+func rawThumbURL(system, typ, name string) string {
+	return fmt.Sprintf("%s/%s/%s/HEAD/%s/%s", libretroRawBase, libretroThumbsOrg, url.PathEscape(LibretroRepoName(system)), typ, url.PathEscape(name+".png"))
+}
+
+var (
+	thumbLinkMu      sync.Mutex
+	thumbLinkTargets = map[string]string{}
+	// thumbLinkClient — короткий таймаут: файл-ссылка весит десятки байт. / A link file is tens of bytes.
+	thumbLinkClient = &http.Client{Timeout: 10 * time.Second}
+)
+
+// resolveThumbLink: имя настоящей картинки для ссылки или "" (не удалось). Сначала без сети:
+// то же имя без «(Disc N)»; иначе читаем текст ссылки с raw.githubusercontent.com (кэш в памяти).
+// resolveThumbLink: the real image name for a link, or "". First offline: the same name without
+// "(Disc N)"; otherwise the link text is read from raw.githubusercontent.com (cached in memory).
+func resolveThumbLink(d *libretroIndexData, system, typ, name string) string {
+	real := func(n string) bool { return n != "" && d.Types[typ][n] && !d.Links[typ+"/"+n] }
+	key := system + "|" + typ + "|" + name
+	thumbLinkMu.Lock()
+	if t, ok := thumbLinkTargets[key]; ok {
+		thumbLinkMu.Unlock()
+		return t
+	}
+	thumbLinkMu.Unlock()
+
+	target := ""
+	if noDisc := strings.TrimSpace(discParenRegex.ReplaceAllString(name, "")); noDisc != name && real(noDisc) {
+		target = noDisc
+	}
+	if target == "" && libretroRawBase != "" {
+		if resp, err := thumbLinkClient.Get(rawThumbURL(system, typ, name)); err == nil {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK && len(body) < 1024 {
+				t := strings.TrimSpace(string(body))
+				t = t[strings.LastIndex(t, "/")+1:]
+				if strings.HasSuffix(strings.ToLower(t), ".png") {
+					t = t[:len(t)-4]
+					if real(t) {
+						target = t
+					}
+				}
+			}
+		}
+	}
+	thumbLinkMu.Lock()
+	thumbLinkTargets[key] = target
+	thumbLinkMu.Unlock()
+	return target
+}
+
+var discParenRegex = regexp.MustCompile(`(?i)\s*\((?:disc|disk|cd)\s*\d{1,2}\)`)
 
 // LibretroMediaURLs строит ссылки только на существующие картинки игры.
 // LibretroMediaURLs builds URLs only for images that exist.
