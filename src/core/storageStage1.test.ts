@@ -137,3 +137,10 @@ test('strayKey снимает суффикс вида и расширение', 
   assert.equal(strayKey('Contra (USA)-image.png'), 'contra (usa)');
   assert.equal(strayKey('Contra (USA).png'), 'contra (usa)');
 });
+
+test('3.1: «оставить оба» даёт свободное имя «Игра (2).ext»', async () => {
+  const { freeName } = await import('../utils/filePlan.ts');
+  const taken = new Set(['Game.nes', 'Game (2).nes']);
+  assert.equal(await freeName('Game.nes', async (n) => taken.has(n)), 'Game (3).nes');
+  assert.equal(await freeName('New.nes', async (n) => taken.has(n)), 'New.nes');
+});

@@ -3,7 +3,10 @@ import { AlertTriangle, ArrowRight, CheckCircle2, Layers, FolderTree, Trash2, X 
 import { useI18n } from '../i18n/translations';
 import {
   DUP_BACKUP_DIR,
+  conflictCount,
   isRemoval,
+  type ConflictPolicy,
+  type TransferMode,
   planHasWork,
   sortPlanItems,
   summarizeFilePlan,
@@ -20,6 +23,10 @@ const LIST_LIMIT = 300;
 
 export interface FileOpsPlanChoice {
   keepBackup: boolean;
+  /** Переместить или скопировать (только если план спрашивает). / Move or copy (when the plan asks). */
+  transfer?: TransferMode;
+  /** Что делать с совпадающими именами. / What to do with name clashes. */
+  onConflict?: ConflictPolicy;
 }
 
 interface FileOpsPlanModalProps {
@@ -31,11 +38,17 @@ interface FileOpsPlanModalProps {
 export const FileOpsPlanModal: React.FC<FileOpsPlanModalProps> = ({ plan, onConfirm, onCancel }) => {
   const { t, tf } = useI18n();
   const [keepBackup, setKeepBackup] = useState(true);
+  const [transfer, setTransfer] = useState<TransferMode>('move');
+  const [onConflict, setOnConflict] = useState<ConflictPolicy>('keepBoth');
   const items = useMemo(() => (plan ? sortPlanItems(plan.items) : []), [plan]);
   const summary = useMemo(() => (plan ? summarizeFilePlan(plan) : null), [plan]);
 
   useEffect(() => {
-    if (plan) setKeepBackup(plan.keepBackup);
+    if (plan) {
+      setKeepBackup(plan.keepBackup);
+      setTransfer('move');
+      setOnConflict('keepBoth');
+    }
   }, [plan]);
 
   useEffect(() => {
@@ -53,12 +66,15 @@ export const FileOpsPlanModal: React.FC<FileOpsPlanModalProps> = ({ plan, onConf
   const deleting = removals > 0 && !keepBackup;
   const hasWork = planHasWork(plan);
   const isG1R = plan.op === 'g1r';
+  const conflicts = conflictCount(plan);
   const size = formatBytes(summary.removeBytes);
 
   const confirmLabel = isG1R
     ? deleting
       ? tf('plan.confirm.g1rDelete', { count: removals })
       : tf('plan.confirm.g1rBackup', { count: removals, dir: DUP_BACKUP_DIR })
+    : plan.askTransfer && plan.items.length > 0
+    ? tf(transfer === 'copy' ? 'plan.confirm.copy' : 'plan.confirm.move', { count: plan.items.length })
     : plan.items.length > 0
     ? tf('plan.confirm.sort', { count: plan.items.length })
     : t('plan.confirm.sortSteps');
@@ -81,7 +97,7 @@ export const FileOpsPlanModal: React.FC<FileOpsPlanModalProps> = ({ plan, onConf
             )}
             <div className="min-w-0">
               <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 break-words">
-                {tf(isG1R ? 'plan.title.g1r' : 'plan.title.sort', { root: plan.root })}
+                {tf(isG1R ? 'plan.title.g1r' : plan.op === 'transfer' ? 'plan.title.transfer' : plan.op === 'split' ? 'plan.title.split' : 'plan.title.sort', { root: plan.root })}
               </h3>
               {isG1R && <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{t('plan.g1r.what')}</p>}
             </div>
@@ -137,6 +153,30 @@ export const FileOpsPlanModal: React.FC<FileOpsPlanModalProps> = ({ plan, onConf
             </div>
           )}
 
+          {plan.askTransfer && plan.items.length > 0 && (
+            <fieldset className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 space-y-1" data-plan="transfer">
+              <legend className="px-1 font-bold text-slate-700 dark:text-slate-300">{t('plan.transfer.title')}</legend>
+              {(['move', 'copy'] as TransferMode[]).map((m) => (
+                <label key={m} className="flex items-center gap-2 cursor-pointer">
+                  <input type="radio" name="plan-transfer" checked={transfer === m} onChange={() => setTransfer(m)} className="accent-blue-600" />
+                  <span className="font-semibold text-slate-800 dark:text-slate-100">{t(`plan.transfer.${m}`)}</span>
+                </label>
+              ))}
+            </fieldset>
+          )}
+
+          {conflicts > 0 && (
+            <fieldset className="p-2 rounded-lg border border-amber-300 dark:border-amber-700 space-y-1" data-plan="conflict">
+              <legend className="px-1 font-bold text-amber-800 dark:text-amber-300">{tf('plan.conflict.title', { count: conflicts })}</legend>
+              {(['keepBoth', 'replace', 'skip'] as ConflictPolicy[]).map((c) => (
+                <label key={c} className="flex items-center gap-2 cursor-pointer">
+                  <input type="radio" name="plan-conflict" checked={onConflict === c} onChange={() => setOnConflict(c)} className="accent-amber-600" />
+                  <span className="font-semibold text-slate-800 dark:text-slate-100">{t(`plan.conflict.${c}`)}</span>
+                </label>
+              ))}
+            </fieldset>
+          )}
+
           {removals > 0 && (
             <label className="flex items-start gap-2 cursor-pointer p-2 rounded-lg border border-slate-200 dark:border-slate-700">
               <input
@@ -182,6 +222,11 @@ export const FileOpsPlanModal: React.FC<FileOpsPlanModalProps> = ({ plan, onConf
                           {t(`plan.kind.${it.kind}`)}
                         </span>
                         <span className="text-slate-800 dark:text-slate-200">{it.from}</span>
+                        {it.conflict && (
+                          <span className="font-sans font-bold px-1.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">
+                            {t('plan.conflict.badge')}
+                          </span>
+                        )}
                         {(removal ? !deleting && it.backupTo : it.to) && (
                           <>
                             <ArrowRight className="w-3 h-3 text-slate-400 shrink-0" />
@@ -217,7 +262,7 @@ export const FileOpsPlanModal: React.FC<FileOpsPlanModalProps> = ({ plan, onConf
           </button>
           {showConfirm && (
             <button
-              onClick={() => onConfirm({ keepBackup })}
+              onClick={() => onConfirm({ keepBackup, ...(plan.askTransfer ? { transfer } : {}), ...(conflicts > 0 ? { onConflict } : {}) })}
               data-plan="confirm"
               className={`px-3 py-1.5 rounded-lg text-xs font-bold text-white ${
                 deleting ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'

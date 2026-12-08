@@ -5,7 +5,8 @@
 // The window shows what will be moved, renamed, put into the backup folder or deleted;
 // nothing changes on disk until the user confirms.
 
-export type FilePlanOp = 'sort' | 'g1r';
+// transfer: «Переместить» (пакетно и у рома), split: «Разделить по папкам».
+export type FilePlanOp = 'sort' | 'g1r' | 'transfer' | 'split';
 
 // move: в другую папку; rename: то же место, новое имя; moveRename: и то и другое;
 // multiDisc: многодисковая игра уходит в свою папку с .m3u; dup: дубль; junk: плохой дамп.
@@ -27,6 +28,9 @@ export interface FilePlanItem {
   // Какой файл остаётся вместо дубля. / Which file stays instead of the duplicate.
   kept?: string;
   bytes: number;
+  // В папке назначения уже есть файл с таким именем (решение №21: заменить / оставить оба / пропустить).
+  // A file with this name already exists at the destination.
+  conflict?: boolean;
 }
 
 export interface FilePlan {
@@ -40,6 +44,33 @@ export interface FilePlan {
   // Значение настройки «Сохранять копию удалённых файлов» на момент открытия.
   // The "Keep a backup of removed files" setting when the window opened.
   keepBackup: boolean;
+  // Спросить «переместить или скопировать» (решение №21). / Ask "move or copy".
+  askTransfer?: boolean;
+}
+
+/** Как поступить с файлом, если такой уже есть. / What to do when the target name exists. */
+export type ConflictPolicy = 'replace' | 'keepBoth' | 'skip';
+export type TransferMode = 'move' | 'copy';
+
+/**
+ * Свободное имя для «оставить оба»: «Игра (2).ext», «Игра (3).ext»…
+ * A free name for "keep both": "Game (2).ext", "Game (3).ext"…
+ */
+export async function freeName(name: string, exists: (n: string) => Promise<boolean>): Promise<string> {
+  if (!(await exists(name))) return name;
+  const dot = name.lastIndexOf('.');
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  for (let i = 2; i < 1000; i++) {
+    const n = `${stem} (${i})${ext}`;
+    if (!(await exists(n))) return n;
+  }
+  return `${stem} (${Date.now()})${ext}`;
+}
+
+/** Сколько пунктов плана упираются в существующий файл. / Plan items that hit an existing file. */
+export function conflictCount(plan: Pick<FilePlan, 'items'>): number {
+  return plan.items.filter((i) => i.conflict).length;
 }
 
 export interface FilePlanSummary {
