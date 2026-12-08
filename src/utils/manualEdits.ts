@@ -265,15 +265,17 @@ export function importManualEdits(data: unknown): number {
   const incoming = sanitizeEdits((data as Record<string, unknown>).edits);
   const incomingOrig = (data as Record<string, unknown>).originals;
   let n = 0;
+  // Правки из файла базы главнее локальных (решение №13): файл — источник правды, кеш окна — копия.
+  // Edits from the library file win over local ones: the file is the source of truth.
   for (const [k, v] of Object.entries(incoming)) {
-    if (!edits[k]) {
+    if (JSON.stringify(edits[k]) !== JSON.stringify(v)) {
       edits[k] = v;
       n++;
     }
   }
   if (incomingOrig && typeof incomingOrig === 'object') {
     for (const [k, v] of Object.entries(incomingOrig as Record<string, Record<string, string>>)) {
-      if (!originals[k] && v && typeof v === 'object') originals[k] = v;
+      if (v && typeof v === 'object' && (!originals[k] || k in incoming)) originals[k] = v;
     }
   }
   if (n > 0) {
