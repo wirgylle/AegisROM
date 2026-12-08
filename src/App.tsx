@@ -304,7 +304,8 @@ import {
 import { computeRomCrc } from './utils/patchRunner';
 import { isPatchFileName, readPatchInfo } from './utils/romPatcher';
 import { runRomCheck, type ChdVerifyAnswer, type NamedBlob, type RomCheckAction, type RomCheckReport, type RomCheckTarget } from './utils/romCheck';
-import { nativePathOf, nativeReadUrl, isNativeFsEnabled, getScanFile, isNativeNetworkError } from './utils/nativeFs';
+import { runPool } from './utils/runPool';
+import { nativePathOf, nativeReadUrl, isNativeFsEnabled, getScanFile, isNativeNetworkError, nativeScanCrc } from './utils/nativeFs';
 import {
   COPIES_DIR,
   companionNewName,
@@ -3487,28 +3488,35 @@ export function App() {
       : file.size;
 
     const hashLimit = Math.min(payloadFile.size, 16 * 1024 * 1024);
-    const buf = await payloadFile.slice(0, hashLimit).arrayBuffer();
-    const bytes = new Uint8Array(buf);
-    const crc32 = computeCRC32Hex(bytes, 0);
+    const crcKind = payloadExt === '.nes' ? 'nes' : payloadExt === '.smc' || payloadExt === '.sfc' ? 'snes' : '';
+    // Своё окно: CRC считает Go с диска (с кешем), байты рома в окно не идут. Иначе — как раньше.
+    // Native window: Go computes the CRC from disk (cached), no ROM bytes reach the window. Else as before.
+    const fromGo = await nativeScanCrc(payloadFile, hashLimit, crcKind);
+    let crc32: string;
+    let headerlessCrc32: string;
+    if (fromGo) {
+      crc32 = fromGo.crc;
+      headerlessCrc32 = fromGo.headerless;
+    } else {
+      const buf = await payloadFile.slice(0, hashLimit).arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      crc32 = computeCRC32Hex(bytes, 0);
 
-    let skip = 0;
-    if (
-      payloadExt === '.nes' &&
-      bytes.length >= 16 &&
-      bytes[0] === 0x4e &&
-      bytes[1] === 0x45 &&
-      bytes[2] === 0x53 &&
-      bytes[3] === 0x1a
-    ) {
-      skip = 16;
-    } else if (
-      (payloadExt === '.smc' || payloadExt === '.sfc') &&
-      bytes.length % 1024 === 512 &&
-      bytes.length > 512
-    ) {
-      skip = 512;
+      let skip = 0;
+      if (
+        crcKind === 'nes' &&
+        bytes.length >= 16 &&
+        bytes[0] === 0x4e &&
+        bytes[1] === 0x45 &&
+        bytes[2] === 0x53 &&
+        bytes[3] === 0x1a
+      ) {
+        skip = 16;
+      } else if (crcKind === 'snes' && bytes.length % 1024 === 512 && bytes.length > 512) {
+        skip = 512;
+      }
+      headerlessCrc32 = skip > 0 ? computeCRC32Hex(bytes, skip) : crc32;
     }
-    const headerlessCrc32 = skip > 0 ? computeCRC32Hex(bytes, skip) : crc32;
 
     // Файл BIOS (по базе хешей libretro или в папке BIOS) — не игра, в базу не пишем.
     // A BIOS file (libretro hash database or a BIOS folder) is not a game: not added to the database.
@@ -4654,42 +4662,44 @@ export function App() {
       setCurrentActionText(foundMsg);
       addLog(foundMsg);
 
-      const inspected: ScannedRomFile[] = [];
-      for (let i = 0; i < pairedDiscovered.length; i++) {
-        if (stopRequestedRef.current) {
-          addLog(
-            tf('app.scan.stoppedAtLog', { i, total: pairedDiscovered.length })
+      // По 4 рома одновременно: в своём окне CRC считает Go с диска, окно только ждёт ответы.
+      // Порядок результатов прежний. Прогресс обновляется не чаще 4 раз в секунду, чтобы
+      // перерисовка большого окна не отнимала время у скана.
+      // 4 ROMs at a time: in the native window Go computes CRCs from disk, the window only waits.
+      // Result order is unchanged. Progress updates at most 4 times a second so redrawing the big
+      // window does not eat into the scan.
+      const total = pairedDiscovered.length;
+      let lastUiAt = 0;
+      const pool = await runPool(
+        pairedDiscovered,
+        4,
+        async (entry) => {
+          const item = await inspectFileObject(
+            entry.file,
+            entry.relPath,
+            entry.parentHandle,
+            entry.gamelistMap,
+            entry.companionFiles,
+            entry.cueText,
+            entry.pairedFormatExt
           );
-          break;
+          return item ? await attachLocalMediaToRom(item, localMedia, localManuals) : null;
+        },
+        {
+          shouldStop: () => stopRequestedRef.current,
+          onDone: (done, idx) => {
+            const now = Date.now();
+            if (done !== total && now - lastUiAt < 250) return;
+            lastUiAt = now;
+            setCurrentActionText(
+              tf('app.scan.analyzing', { i: done, total, file: pairedDiscovered[idx].file.name })
+            );
+            setProgressPct(Math.round((done / Math.max(1, total)) * 100));
+          },
         }
-        const entry = pairedDiscovered[i];
-        if (i % 3 === 0 || i === pairedDiscovered.length - 1) {
-          setCurrentActionText(
-            tf('app.scan.analyzing', {
-              i: i + 1,
-              total: pairedDiscovered.length,
-              file: entry.file.name,
-            })
-          );
-        }
-        const item = await inspectFileObject(
-          entry.file,
-          entry.relPath,
-          entry.parentHandle,
-          entry.gamelistMap,
-          entry.companionFiles,
-          entry.cueText,
-          entry.pairedFormatExt
-        );
-        if (item) {
-          inspected.push(
-            await attachLocalMediaToRom(item, localMedia, localManuals)
-          );
-        }
-        if (pairedDiscovered.length > 0) {
-          setProgressPct(Math.round(((i + 1) / pairedDiscovered.length) * 100));
-        }
-      }
+      );
+      if (pool.stopped) addLog(tf('app.scan.stoppedAtLog', { i: pool.done, total }));
+      const inspected: ScannedRomFile[] = pool.results.filter((r): r is ScannedRomFile => Boolean(r));
 
       await linkScannedPatches(inspected, discoveredPatches, payloadFilesByRel(pairedDiscovered));
       if (biosSkippedRef.current > 0) {
