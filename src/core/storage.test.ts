@@ -160,9 +160,11 @@ test('active layout: media mirrors the ROM folder path, scan root and base', asy
     assert.equal(media, (await layout.dirs.media.getDirectoryHandle('16bit')).entries.get('snes'));
     assert.equal(await mediaHomeFor(snes), media);
 
-    // Папка вне roms/ остаётся как есть. / A folder outside roms/ stays as is.
+    // Папка вне roms/: читать можно рядом с ромом, писать — некуда (null), не в папку рома.
+    // A folder outside roms/: reading falls back to it, writing has no place (null), never the ROM folder.
     const outside = new MemDir('elsewhere');
-    assert.equal(await mediaHomeFor(outside, { create: true }), outside);
+    assert.equal(await mediaHomeFor(outside), outside);
+    assert.equal(await mediaHomeFor(outside, { create: true }), null);
 
     assert.equal(await scanRootFor(root), layout.dirs.roms);
     assert.equal(await scanRootFor(snes), snes);

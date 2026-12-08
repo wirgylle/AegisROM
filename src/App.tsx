@@ -2679,7 +2679,11 @@ export function App() {
     slot: VersionSlot,
     id: string | null
   ): Promise<string | null> => {
-    const loc = await resolveRowMediaHome(row);
+    // Выбор версии переписывает основной файл: только в папку медиа по компоновке, не рядом с ромом.
+    // Picking a version rewrites the main file: only into the layout media folder, never next to the ROM.
+    const romLoc = await resolveRowMediaDir(row);
+    const writeDir = romLoc ? await mediaWriteDirFor(romLoc.dir) : null;
+    const loc = romLoc && writeDir ? { dir: writeDir, stems: romLoc.stems } : null;
     if (!loc) {
       addLog(t('mv.noFolder'));
       return null;
@@ -5127,7 +5131,7 @@ export function App() {
             // Saves (.srm, .sav, .state…) and their history follow the ROM (utils/saveFiles.ts).
             await carryRomSaves(r.parentHandle, r.parentHandle, oldBaseNoExt, safeBase);
             // Единая папка: медиа лежит в media/<путь папки рома>. / Single folder: media lives in media/<ROM folder path>.
-            const romMediaHome = await mediaHomeFor(r.parentHandle);
+            const romMediaHome = await mediaMirrorDirFor(r.parentHandle, false);
             // Версии медиа (.aegis-media) тоже. / Media versions (.aegis-media) too.
             await carryMediaVersions(romMediaHome, romMediaHome, oldBaseNoExt, safeBase).catch(() => false);
 
@@ -5287,7 +5291,7 @@ export function App() {
                 foundDiskName.replace(/\.[^/.]+$/, ''),
                 m.proposedFileName.replace(/\.[^/.]+$/, '')
               );
-              const xmlMediaHome = await mediaHomeFor(rootDirHandle);
+              const xmlMediaHome = await mediaMirrorDirFor(rootDirHandle, false);
               await carryMediaVersions(
                 xmlMediaHome,
                 xmlMediaHome,
@@ -5813,9 +5817,15 @@ export function App() {
         }
         try {
           const phantomHandle = await item.parentDirHandle.getDirectoryHandle(item.folderName);
-          const validImagesHandle = await item.parentDirHandle.getDirectoryHandle('images', {
-            create: true,
-          });
+          // Спасённые картинки — только в папку медиа по компоновке базы (media/…/images), не рядом с ромом.
+          // Без места по компоновке папку не удаляем, чтобы не потерять картинки.
+          // Rescued pictures go only to the layout media folder; with no such place the folder stays.
+          const rescueHome = await mediaWriteDirFor(item.parentDirHandle);
+          if (!rescueHome) {
+            addLog(tf('core.media.outsideLog', { name: item.folderName, dir: item.relPath || '' }));
+            continue;
+          }
+          const validImagesHandle = await rescueHome.getDirectoryHandle('images', { create: true });
 
           for await (const entry of phantomHandle.values()) {
             if (entry.kind !== 'file') continue;
@@ -6532,7 +6542,7 @@ export function App() {
     try {
       await carryMediaVersions(
         await mediaHomeFor(srcConsoleDir),
-        await mediaHomeFor(destConsoleDir, { create: true }),
+        await mediaWriteDirFor(destConsoleDir),
         oldBaseNoExt,
         newBaseNoExt
       ).catch(() => false);
@@ -6610,13 +6620,9 @@ export function App() {
         const hit = consoleDirCache.get(cacheKey);
         if (hit) return hit;
         const resolved = await resolveConsoleTargetDirHandle(activeRoot, r);
-        try {
-          // Папки медиа: рядом с ромами или в media/ единой папки. / Media folders: next to ROMs or in media/.
-          const mediaHome = await mediaHomeFor(resolved.dirHandle, { create: true });
-          await mediaHome.getDirectoryHandle('images', { create: true });
-          await mediaHome.getDirectoryHandle('marquees', { create: true });
-          await mediaHome.getDirectoryHandle('videos', { create: true });
-        } catch {}
+        // Пустые images/marquees/videos не создаются ни рядом с ромами, ни в media/: медиа кладут
+        // инструменты по компоновке базы через ядро (00-storage-order, решение №8).
+        // No empty images/marquees/videos anywhere: tools put media by the library layout via the core.
         consoleDirCache.set(cacheKey, resolved);
         return resolved;
       };
@@ -7725,7 +7731,7 @@ export function App() {
             // Папка рома неизвестна — по схеме. / ROM folder unknown: by the layout.
             let d = activeTargetHandle;
             for (const seg of relFolder.split('/').filter(Boolean)) d = await d.getDirectoryHandle(seg, { create: true });
-            home = await mediaHomeFor(d, { create: true });
+            home = (await mediaWriteDirFor(d)) || undefined;
           }
           await carryMediaFor(
             (r.isMultiDisc && r.discs?.[0]?.parentHandle) || r.parentHandle,
@@ -7746,15 +7752,15 @@ export function App() {
         // every earlier entry each time: hours at 90 % on 13k ROMs.
         let destDirHandle = destDirCache.get(relFolder);
         let destMediaHome = destMediaCache.get(relFolder);
-        if (!destDirHandle || !destMediaHome) {
+        if (!destDirHandle) {
           destDirHandle = activeTargetHandle;
           for (const seg of relFolder.split('/').filter(Boolean)) {
             destDirHandle = await destDirHandle.getDirectoryHandle(seg, { create: true });
           }
-          destMediaHome = await mediaHomeFor(destDirHandle, { create: true });
-          await destMediaHome.getDirectoryHandle('images', { create: true });
-          await destMediaHome.getDirectoryHandle('marquees', { create: true });
-          await destMediaHome.getDirectoryHandle('videos', { create: true });
+          // Медиа — только в папку по компоновке базы (null — не пишем). Пустые images/marquees/videos
+          // не создаются: раскладки устройств бывают только в сборке (00-storage-order, №8).
+          // Media only into the layout folder (null: not written); no empty images/marquees/videos.
+          destMediaHome = (await mediaWriteDirFor(destDirHandle)) || null;
           destDirCache.set(relFolder, destDirHandle);
           destMediaCache.set(relFolder, destMediaHome);
         }
