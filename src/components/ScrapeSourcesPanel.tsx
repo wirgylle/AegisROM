@@ -23,6 +23,8 @@ export interface SsQuotaState {
   configured: boolean;
   user?: string;
   quota?: SsQuota | null;
+  // Без логина: гостевой лимит, сервер его не сообщает. / Guest mode: the quota is not reported.
+  guest?: boolean;
   // Код причины, если проверка не удалась (ss-auth, ss-limit, network). / Reason code if the check failed.
   reasonCode?: string;
   offline?: boolean;
@@ -33,7 +35,7 @@ export async function fetchSsQuota(): Promise<SsQuotaState> {
     const out = await (await fetch('/api/screenscraper/quota')).json();
     if (!out.configured) return { configured: false };
     if (!out.ok) return { configured: true, reasonCode: String(out.reasonCode || 'network') };
-    return { configured: true, user: out.user, quota: out.info || null };
+    return { configured: true, user: out.user, quota: out.info || null, guest: out.mode === 'guest' };
   } catch {
     return { configured: false, offline: true };
   }
@@ -112,6 +114,7 @@ export function ScrapeSourcesPanel({
     const q = ss.quota;
     if (st === 'quota') return tf('scrape.src.ss.quotaOut', { max: q?.maxRequestsPerDay ?? '?' });
     if (left !== null && q) return tf('scrape.src.ss.quota', { user: ss.user || '', left, max: q.maxRequestsPerDay });
+    if (ss.guest) return t('scrape.src.ss.guest');
     return tf('scrape.src.ss.ready', { user: ss.user || '' });
   };
 

@@ -8,6 +8,10 @@
 //    в окно байты не идут, см. PR #141/#145), в одной папке или в соседних;
 //  • «version»: тот же вид медиа той же игры в другом месте или под другим именем, но с другим содержимым,
 //    когда на своём месте уже есть файл. По умолчанию не удаляется.
+//  • «video»: похожие видео одной игры (mario.mp4 и mario-video.mp4) с разным содержимым, но длительностью,
+//    отличающейся не больше чем на заданные секунды. Длительность читается из заголовка (videoDuration.ts,
+//    MP4/M4V/MOV/AVI); у WebM/MKV её нет — такие только как точные копии. Остаётся копия на своём месте,
+//    иначе самая длинная. Каждый пункт можно снять в окне.
 // Файл, который нельзя связать с игрой базы, удаляется только по отдельной галочке (unknown).
 // Последнюю копию вида у игры план не трогает: если своего места у неё ещё нет, файл остаётся
 // («Упорядочить медиа» перенесёт его).
@@ -18,6 +22,9 @@
 // byte comparison on disk through Go); "version": the same kind of the same game elsewhere with
 // other content while the right place is taken (off by default). Files not tied to a library game
 // are deleted only with a separate tick. The last copy of a kind is never planned for deletion.
+// "video": similar videos of one game (mario.mp4 and mario-video.mp4) with other bytes but a duration
+// within the given seconds (read from the header: MP4/M4V/MOV/AVI; WebM/MKV only as exact copies).
+// The copy at its place stays, else the longest. Every item can be unticked in the window.
 //
 // Модуль без React и App: тесты идут через `node --test`. / No React or App, so `node --test` runs it.
 
@@ -42,6 +49,7 @@ import { sameFileHandles, type NormDir, type NormFile } from './mediaNormalize.t
 import { openLazyFile } from './diskFile.ts';
 import { consoleFromPathParts } from '../core/mediaTarget.ts';
 import { parentDirOf } from '../core/storage.ts';
+import { videoDurationSeconds } from './videoDuration.ts';
 
 /** Игра базы: консоль, папка рома от корня ромов, имена рома. / A library game. */
 export interface DedupGame {
@@ -66,9 +74,13 @@ export interface DedupFile {
   home: boolean;
   /** Найден не обходом, а на своём месте вне выбранной папки. / Found at its place outside the walk. */
   external?: boolean;
+  /** Имя рома, к которому относится файл (без суффиксов). / The ROM stem of the file (suffixes dropped). */
+  stem?: string;
+  /** Длительность видео, с (null — не читается). / Video duration, s (null: not readable). */
+  duration?: number | null;
 }
 
-export type DedupReason = 'same' | 'version';
+export type DedupReason = 'same' | 'version' | 'video';
 
 export interface DedupItem {
   file: DedupFile;
@@ -99,6 +111,13 @@ export interface DedupOptions {
   signal?: AbortSignal;
   onProgress?: (p: { stage: 'walk' | 'compare'; done: number; total: number; current?: string }) => void;
   maxDepth?: number;
+  /**
+   * Похожие видео: разница длительности не больше, с. 0 или нет — не искать.
+   * Similar videos: duration difference at most this many seconds. 0 or unset: off.
+   */
+  videoToleranceSec?: number;
+  /** Длительность видео (для тестов); по умолчанию из заголовка файла. / Video duration (tests). */
+  durationOf?: (f: DedupFile) => Promise<number | null>;
 }
 
 export class DedupAbortedError extends Error {
@@ -269,6 +288,7 @@ export async function planMediaDedup(opts: DedupOptions): Promise<DedupPlan> {
           // Several games share the name (main and hackroms): off its place the file belongs to none.
           gameId: candidates.length === 1 ? candidates[0].id : null,
           home: false,
+          stem: c.stem,
           // Все игры с таким именем: файл свой хотя бы для одной — на месте. / Every game with this name.
           ...({ _cands: candidates } as any),
         });
@@ -449,6 +469,64 @@ export async function planMediaDedup(opts: DedupOptions): Promise<DedupPlan> {
       planned.add(f);
     }
   }
+  // Похожие видео одной игры: длительность почти та же. / Similar videos of one game: nearly the same duration.
+  const tol = Number(opts.videoToleranceSec) || 0;
+  if (tol > 0) {
+    const durationOf =
+      opts.durationOf ||
+      (async (f: DedupFile) => {
+        const lf = await openLazyFile(f.handle as any);
+        return videoDurationSeconds(lf as any, f.name);
+      });
+    const groups = new Map<string, DedupFile[]>();
+    const addTo = (k: string, f: DedupFile) => {
+      const l = groups.get(k) || [];
+      if (!l.includes(f)) l.push(f);
+      groups.set(k, l);
+    };
+    for (const f of files) {
+      if (f.kind !== 'video' || planned.has(f)) continue;
+      if (f.gameId) addTo(`g|${f.gameId}`, f);
+      else {
+        const key = gameMediaNameKey(f.stem || stemOf(f.name)) || (f.stem || stemOf(f.name)).toLowerCase();
+        addTo(`d|${f.display.slice(0, f.display.length - f.name.length)}|${key}`, f);
+      }
+    }
+    for (const [slot, homes] of homeBySlot) {
+      if (!slot.endsWith('|video')) continue;
+      for (const h of homes) if (h.external) addTo(`g|${h.gameId}`, h);
+    }
+    for (const list of groups.values()) {
+      if (list.length < 2) continue;
+      checkAbort(signal);
+      for (const f of list) {
+        if (f.duration === undefined) {
+          try {
+            f.duration = await durationOf(f);
+          } catch {
+            f.duration = null;
+          }
+        }
+      }
+      const known = list.filter((f) => f.duration != null);
+      if (known.length < 2) continue;
+      // Остаётся: на своём месте, затем в папке медиа по схеме, затем длиннее, затем больше.
+      // Stays: at its place, then in the layout media folder, then longer, then bigger.
+      const homes = known.filter((f) => f.home);
+      const keep = (homes.length ? homes : known).reduce((a, b) => {
+        const ra = [a.home ? 0 : 1, (a as any)._inLayout ? 0 : 1, -(a.duration as number), -a.size];
+        const rb = [b.home ? 0 : 1, (b as any)._inLayout ? 0 : 1, -(b.duration as number), -b.size];
+        for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return rb[i] < ra[i] ? b : a;
+        return better(b, a) ? b : a;
+      });
+      for (const f of known) {
+        if (f === keep || f.home || f.external || planned.has(f)) continue;
+        if (Math.abs((f.duration as number) - (keep.duration as number)) > tol) continue;
+        items.push({ file: f, keep, reason: 'video', known: Boolean(f.gameId) });
+        planned.add(f);
+      }
+    }
+  }
   // Другие версии того же вида у игры при занятом месте. / Other versions of a kind while the place is taken.
   for (const [slot, list] of slots) {
     const homes = homeBySlot.get(slot);
@@ -465,8 +543,16 @@ export async function planMediaDedup(opts: DedupOptions): Promise<DedupPlan> {
 }
 
 /** Какие пункты плана удаляются при выбранных галочках. / Plan items removed with the given ticks. */
-export function selectDedupItems(plan: DedupPlan, opts: { versions: boolean; unknown: boolean }): DedupItem[] {
-  return plan.items.filter((i) => (i.reason === 'version' ? opts.versions : true) && (i.known || opts.unknown));
+export function selectDedupItems(
+  plan: DedupPlan,
+  opts: { versions: boolean; unknown: boolean; videos?: boolean; skip?: ReadonlySet<DedupItem> }
+): DedupItem[] {
+  return plan.items.filter(
+    (i) =>
+      (i.reason === 'version' ? opts.versions : i.reason === 'video' ? opts.videos !== false : true) &&
+      (i.known || opts.unknown) &&
+      !opts.skip?.has(i)
+  );
 }
 
 export interface DedupApplyResult {

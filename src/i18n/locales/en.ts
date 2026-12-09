@@ -1839,7 +1839,7 @@ export const EN = {
   "tools.scrapeReport.reason.ss-auth": "ScreenScraper: login error",
   "tools.scrapeReport.reason.ss-limit": "ScreenScraper: limit",
   "tools.scrapeReport.ssStopped.ss-auth": "ScreenScraper rejected the login or key; some ROMs were not checked there.",
-  "tools.scrapeReport.ssStopped.ss-limit": "ScreenScraper request limit reached; some ROMs were not checked there.",
+  "tools.scrapeReport.ssStopped.ss-limit": "ScreenScraper: request limit reached or the API is closed to guests under load; some ROMs were not checked there.",
   "tools.scrapeReport.btn.rename": "Run online rename",
   "tools.scrapeReport.btn.setup-screenscraper": "Connect ScreenScraper",
   "tools.scrapeReport.btn.check-screenscraper": "Check ScreenScraper",
