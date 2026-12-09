@@ -75,6 +75,8 @@ func run(addr, distDir, dataDir, devPickDir string, devSecrets bool) error {
 	aegisapi.RegisterRomCheckRoutes(mux, nil, aegisapi.RomCheckOptions{
 		Chdman: func() string { p, _ := exec.LookPath("chdman"); return p },
 	})
+	// Запуск порта PortMaster (без эмуляторов: только ответ, что нужно). / PortMaster port launch (answers only).
+	aegisapi.RegisterPortLaunchRoutes(mux, nil, aegisapi.PortLaunchOptions{})
 	// Заливка по Wi-Fi (SFTP, SMB). / Wi-Fi upload (SFTP, SMB).
 	transferOpts := aegisapi.TransferOptions{}
 	if devSecrets {

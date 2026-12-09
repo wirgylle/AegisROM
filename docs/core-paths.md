@@ -62,6 +62,20 @@ Only the core writes. No `images/`, `marquees/`, `videos/` or any media folder i
 Не через ядро (известно): классический Win32-интерфейс `cmd/aegis-gui/main.go` (веб-интерфейс его не использует);
 `gamelist.xml` в `roms\` единой папки пишется со старыми путями `./images/…`.
 
+### Порты PortMaster (`src/utils/portsFolder.ts`)
+
+Порты всегда лежат в `roms/ports` (единая папка) или `<папка библиотеки>/ports` (отдельные папки): в корне ромов,
+без папки битности и `Organized`, в любой схеме (`catalogSegments('…', 'ports')` → `['ports']`). Установка порта
+берёт корень ромов (`layoutDir('roms')`), а не последнюю сканированную папку; если сохранена папка консоли, `ports/`
+или `base/`, поднимается к родителю (`portsParentFor`) или просит выбрать корень. Игра порта — только `.sh` прямо в
+`ports/`; README/LICENSE (`.md`, `.txt`) и `gamelist.xml` — не игры. «Порядок в папке портов» (каталог PortMaster):
+находит папки `ports/` в `roms/` (до 3 уровней), `base/` и `media/`, показывает план и переносит в `roms/ports` без
+удаления (совпавший файл — исходный убирается, другой — «оставить оба» или на месте); заметки — в корзину по галочке.
+
+Запуск порта на ПК (`aegisapi/portlaunch.go`, `/api/native/ports/launch`): по `GAMEDIR=…/ports/<папка>` в скрипте ищется
+`.pck` (Godot, `--main-pack`) или `.love`/`main.lua` (LÖVE). Нет — ответ «только приставка» и «Открыть папку порта»,
+окна выбора файла нет. Порты PortMaster собраны для ARM Linux, остальные на ПК не запускаются.
+
 ### Файл библиотеки (`src/core/libraryFile.ts`)
 
 - Библиотека = `aegisrom_db.json` в папке из `libraryDbDirFor`: в единой папке это `base/aegisrom_db.json`.
@@ -127,6 +141,15 @@ folder is read (default: the library `roms/` and `media/`); a copy goes into the
 of that kind at its place (`mediaMirrorDirFor` + `gameMediaTargetPath` name). Equality is size, then bytes on disk via
 Go (`/api/native/vfs/same`). Other versions of a kind and files not tied to a library game are deleted only when ticked;
 the last copy of a kind for a game without a place stays. Deletion goes to the Recycle Bin.
+
+PortMaster ports always live in `roms/ports` (single folder) or `<library>/ports` (separate folders): at the ROM root,
+with no generation or `Organized` folder, in every layout (`src/utils/portsFolder.ts`). Installing a port uses the ROM
+root, never the last scanned folder; a saved console, `ports/` or `base/` folder climbs to its parent or asks for the
+root. Only a `.sh` directly in `ports/` is a port game; README/LICENSE notes and `gamelist.xml` are not. "Tidy the ports
+folder" (PortMaster catalog) finds `ports/` folders in `roms/`, `base/` and `media/`, shows a plan and moves them into
+`roms/ports` without deleting; notes go to the Recycle Bin when ticked. Running a port on the PC
+(`aegisapi/portlaunch.go`): the script's `GAMEDIR` folder is searched for a `.pck` (Godot, `--main-pack`) or a
+`.love`/`main.lua` (LÖVE); otherwise the answer is "handheld only" with "Open the port folder", never a file picker.
 
 The library layout is a property of the library: `aegisrom_db.json` stores `layout` (`unified`/`separate`, root,
 catalog scheme). When the library uses a single folder that is not switched on in the session (no access to the root),

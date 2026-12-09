@@ -206,6 +206,14 @@ func RegisterRoutes(mux *http.ServeMux, o Options) {
 		_ = SaveEmulatorConfig(appDir, req)
 		writeJSON(w, emuState(req))
 	})
+	// Запуск порта PortMaster: Godot/LÖVE или «только приставка». / PortMaster port launch.
+	aegisapi.RegisterPortLaunchRoutes(mux, o.Touch, aegisapi.PortLaunchOptions{
+		Emulators: func() map[string]string {
+			detected, _ := plat.DetectEmulators(LoadEmulatorConfig(appDir).CustomPaths)
+			return detected
+		},
+		Start: o.Start,
+	})
 	h("/api/native/emulators/launch", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ConsoleCode  string `json:"consoleCode"`

@@ -29,6 +29,7 @@ import {
   isLayoutServiceDirName,
   layoutDir,
   libraryDbDirFor,
+  parentDirOf,
   mediaHomeFor,
   mediaMirrorDirFor,
   mediaSearchDirsFor,
@@ -55,11 +56,12 @@ import {
   countPlanFiles,
   emptyRelayoutResult,
   findConsoleDirs,
+  isLayoutWrapperName,
   planRelayout,
   pruneEmptyWrappers,
   type RelayoutItem,
 } from './utils/catalogLayout';
-import { dirLocation, fileLocation } from './utils/fileLocation';
+import { dirLocation, fileLocation, segLocation } from './utils/fileLocation';
 import {
   FolderOpen,
   Download,
@@ -183,6 +185,18 @@ import type { ExtrasSortHost } from './components/ExtrasSortPanel';
 import { DEFAULT_CONSOLE_DIR_ALIASES, dirLabel } from './utils/extrasSort';
 import { carryMediaWithRom } from './core/mediaCarry';
 import { setLibraryResolvers } from './core/mediaTarget';
+import {
+  applyPortsTidy,
+  isPortsNonGame,
+  isPortsNonGameIn,
+  planPortsTidy,
+  portsParentFor,
+  PORTS_DIR,
+  remapPortRel,
+  type PortsTidyNote,
+  type PortsTidyRoot,
+} from './utils/portsFolder';
+import type { PortsTidyApi } from './components/PortsTidyModal';
 import { planSources, type ScrapeSourceId, type SourceStatus } from './utils/scrapeSources';
 import {
   buildLocalConsoleIndex,
@@ -3542,7 +3556,10 @@ export function App() {
     const dotIdx = file.name.lastIndexOf('.');
     if (dotIdx === -1) return null;
     const rawExt = file.name.slice(dotIdx).toLowerCase();
-    if (!EXT_TO_DEFAULT_CONSOLE[rawExt]) return null;
+    // Скрипт порта (.sh в ports/) — игра консоли PORTS; раньше отбрасывался здесь, и порты не попадали в базу.
+    // A port script (.sh in ports/) is a PORTS game; it used to be dropped here.
+    const isPortScript = rawExt === '.sh' && /(^|\/)(ports|portmaster)\//i.test(relativePath.replace(/\\/g, '/'));
+    if (!EXT_TO_DEFAULT_CONSOLE[rawExt] && !isPortScript) return null;
 
     const hasCompanions = Array.isArray(companionFiles) && companionFiles.length > 0;
     const isPairedOpticalSet =
@@ -4396,7 +4413,7 @@ export function App() {
               const ext = dot !== -1 ? entry.name.slice(dot).toLowerCase() : '';
               const relCandidate = prefix ? `${prefix}/${entry.name}` : entry.name;
               const isPortScript = ext === '.sh' && relCandidate.toLowerCase().includes('port');
-              if (EXT_TO_DEFAULT_CONSOLE[ext] || isPortScript) {
+              if ((EXT_TO_DEFAULT_CONSOLE[ext] || isPortScript) && !isPortsNonGameIn(dirHandle.name, relCandidate)) {
                 const file = await getScanFile(entry);
                 discovered.push({
                   file,
@@ -4434,6 +4451,7 @@ export function App() {
         const ext = dot !== -1 ? f.name.slice(dot).toLowerCase() : '';
         if (!EXT_TO_DEFAULT_CONSOLE[ext]) continue;
         const rel = (f as any).webkitRelativePath || f.name;
+        if (isPortsNonGame(rel)) continue;
         discovered.push({ file: f, relPath: rel, parentHandle: undefined });
       }
     }
@@ -4680,7 +4698,7 @@ export function App() {
             try {
               discoveredPatches.push({ file: await getScanFile(entry), relPath: relCandidate });
             } catch {}
-          } else if (EXT_TO_DEFAULT_CONSOLE[ext] || isPortScript) {
+          } else if ((EXT_TO_DEFAULT_CONSOLE[ext] || isPortScript) && !isPortsNonGameIn(dirHandle.name, relCandidate)) {
             const file = await getScanFile(entry);
             discovered.push({
               file,
@@ -4957,6 +4975,7 @@ export function App() {
         continue;
       }
       if (!EXT_TO_DEFAULT_CONSOLE[ext] && !isPortScript) continue;
+      if (isPortsNonGame(rel)) continue;
       const lowerRel = rel.toLowerCase();
       if (isInBiosDir(rel)) continue;
       if (
@@ -6964,7 +6983,7 @@ export function App() {
         } else if (entry.kind === 'file') {
           const dot = entry.name.lastIndexOf('.');
           const ext = dot !== -1 ? entry.name.slice(dot).toLowerCase() : '';
-          if (EXT_TO_DEFAULT_CONSOLE[ext]) {
+          if (EXT_TO_DEFAULT_CONSOLE[ext] && !isPortsNonGameIn(dh.name, prefix ? `${prefix}/${entry.name}` : entry.name)) {
             const file = await getScanFile(entry);
             entries.push({
               file,
@@ -11406,6 +11425,92 @@ export function App() {
     forget: handleRomDeleteForget,
   };
 
+  // ---------- «Порядок в папке портов» (решение Valentin 2026-12-09) / "Tidy the ports folder" ----------
+  // Порты всегда в roms/ports. Находим папки ports/ в других местах базы (битность, папка консоли, base/),
+  // показываем план, переносим без удаления; заметки (README/LICENSE .md, gamelist.xml) — в корзину по галочке.
+  // Ports always live in roms/ports: find ports/ elsewhere, show the plan, move without deleting.
+  const portsRomsRoot = async (): Promise<any | null> => {
+    const candidate = libraryDirHandle || rootDirHandle || (await resolveLibraryRootWithPermission());
+    return portsParentFor(candidate, {
+      layoutRoms: layoutDir('roms'),
+      isConsoleName: (n) => Boolean(CONSOLE_CATALOG[n] || DEFAULT_CONSOLE_DIR_ALIASES[n]) || isLayoutWrapperName(n),
+      parentOf: parentDirOf,
+    });
+  };
+
+  const notePathOf = (n: PortsTidyNote): string | null => {
+    const dirPath = n.dir?.__aegisNativeFs && typeof n.dir.path === 'string' ? n.dir.path : '';
+    return dirPath ? `${dirPath.replace(/[\\/]+$/, '')}${dirPath.includes('\\') ? '\\' : '/'}${n.name}` : null;
+  };
+
+  const portsTidyApi: PortsTidyApi = {
+    plan: async () => {
+      const roms = await portsRomsRoot();
+      if (!roms) return { error: t('pt.noRoot') };
+      const roots: PortsTidyRoot[] = [{ label: 'roms', dir: roms, target: [PORTS_DIR] }];
+      const base = layoutDir('base');
+      if (base) roots.push({ label: 'base', dir: base, target: [PORTS_DIR], destRoot: roms, destLabel: 'roms' });
+      const media = layoutDir('media');
+      if (media) roots.push({ label: 'media', dir: media, target: [PORTS_DIR] });
+      const plan = await planPortsTidy(roots);
+      const trash = plan.notes.length > 0 && (await probeTrash()) && plan.notes.every((n) => Boolean(notePathOf(n)));
+      return { plan, target: segLocation(roms, [PORTS_DIR]), trash };
+    },
+    apply: async (info, opts, onStatus) => {
+      setIsOrganizing(true);
+      try {
+        let notesTrashed = 0;
+        const forget = new Set<string>();
+        if (opts.trashNotes && info.plan.notes.length > 0) {
+          const paths = info.plan.notes.map((n) => notePathOf(n)).filter((p): p is string => Boolean(p));
+          const resp = await fetch('/api/native/romcheck/trash', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ paths }),
+          });
+          const data = await resp.json().catch(() => null);
+          if (resp.ok && data?.ok) {
+            notesTrashed = paths.length;
+            for (const n of info.plan.notes) if (n.rel) forget.add(n.rel.toLowerCase());
+          } else {
+            addLog(`⚠ ${tf('pl.err', { err: data?.error || String(resp.status) })}`);
+          }
+        }
+        const result = await applyPortsTidy(info.plan, {
+          onConflict: opts.onConflict,
+          stopped: () => stopRequestedRef.current,
+          onFolder: (display) => addLog(tf('pt.log.folder', { path: display })),
+          onFile: (from) => onStatus(tf('pt.running', { path: from })),
+        });
+        // Записи базы: заметки убираем, пути перенесённых — на roms/ports. / DB rows: drop notes, remap paths.
+        const norm = (rel: string) => String(rel || '').replace(/\\/g, '/').toLowerCase();
+        const next = romsRef.current
+          .filter((r) => !forget.has(norm(r.relativePath)))
+          .map((r) => {
+            const to = remapPortRel(r.relativePath, result.renamedRel);
+            if (to === r.relativePath) return r;
+            return { ...r, relativePath: to, sourceSubfolder: PORTS_DIR, parentHandle: undefined, fileObj: undefined };
+          });
+        if (next.length !== romsRef.current.length || next.some((r, i) => r !== romsRef.current[i])) {
+          romsRef.current = next;
+          setRoms(next);
+        }
+        addLog(
+          tf('pt.log.done', {
+            moved: result.moved,
+            dups: result.dupDropped,
+            both: result.keptBoth,
+            left: result.leftInPlace,
+            notes: notesTrashed,
+          })
+        );
+        return { result, notesTrashed };
+      } finally {
+        setIsOrganizing(false);
+      }
+    },
+  };
+
   // «Разделить по папкам»: только выбранная группа (решение №11), папки — внутри папки консоли по схеме
   // базы (решение №10), сначала план с выбором «переместить/скопировать» и совпадений (№9, №21).
   // "Split into folders": only the chosen group, inside the console folder by the scheme, plan first.
@@ -12014,6 +12119,7 @@ export function App() {
         onMassMoveRoms={(ids: string[]) => void runWithSessionRoms('handleMassMoveRoms', ids)}
         romActions={romActionsApi}
         romDelete={romDeleteApi}
+        portsTidy={portsTidyApi}
         onEditorScrapeMedia={(ids) => void runWithSessionRoms('handleEditorScrapeMedia', ids)}
         onMassSplitRoms={(mode, ids) => void runWithSessionRoms('handleMassSplitRoms', mode, ids)}
         onUndo={handleUndo}

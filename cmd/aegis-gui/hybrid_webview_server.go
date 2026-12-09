@@ -280,6 +280,14 @@ func detectInstalledEmulators(customPaths map[string]string) (map[string]string,
 			`C:\Emulators\Xemu\xemu.exe`,
 			filepath.Join(progFiles, "xemu", "xemu.exe"),
 		},
+		// Движки портов PortMaster на ПК (aegisapi/portlaunch.go). / PortMaster port engines on a PC.
+		"portmaster_love2d": {
+			filepath.Join(progFiles, "LOVE", "love.exe"),
+			filepath.Join(progFiles86, "LOVE", "love.exe"),
+		},
+		"portmaster_godot": {
+			`C:\Emulators\Godot\Godot.exe`,
+		},
 	}
 
 	detected := map[string]string{}
@@ -608,6 +616,15 @@ func runHybridModernDesktopApp() bool {
 		Chdman: findChdmanExecutable,
 		Prep: func(c *exec.Cmd) {
 			c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+		},
+	})
+
+	// Запуск порта PortMaster на ПК: Godot/LÖVE или ответ «только приставка» (aegisapi/portlaunch.go).
+	// Launching a PortMaster port on a PC: Godot/LÖVE or a "handheld only" answer.
+	aegisapi.RegisterPortLaunchRoutes(mux, touch, aegisapi.PortLaunchOptions{
+		Emulators: func() map[string]string {
+			detected, _ := detectInstalledEmulators(loadEmulatorConfig(appDir).CustomPaths)
+			return detected
 		},
 	})
 

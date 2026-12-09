@@ -30,6 +30,9 @@ export function catalogSegments(
   generationFolder: string,
   unified: boolean
 ): string[] {
+  // Порты всегда в корне ромов: roms/ports, без битности и Organized (решение Valentin 2026-12-09).
+  // Ports always sit at the ROM root: roms/ports, no generation or Organized wrapper.
+  if (String(consoleCode || '').toLowerCase() === 'ports') return ['ports'];
   if (mode === 'gen_then_console') {
     return unified ? [generationFolder, consoleCode] : [ORGANIZED_DIR, generationFolder, consoleCode];
   }
