@@ -1,3 +1,4 @@
+import { ConsolePlaceholder } from './ConsolePlaceholder';
 import React, { useState, useEffect, useRef } from 'react';
 import { Film, Volume2, VolumeX } from 'lucide-react';
 import { useI18n } from '../i18n/translations';
@@ -211,23 +212,8 @@ export const GameInspectorCoverVideo: React.FC<GameInspectorMediaProps> = ({
             className="w-full h-full object-contain p-3 bg-slate-950"
           />
         ) : (
-          <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 p-5 flex flex-col justify-between text-white">
-            <div className="flex items-center justify-between text-xs font-mono text-slate-300">
-              <span>{consoleCode.toUpperCase()}</span>
-              <span>{region}</span>
-            </div>
-            <div className="space-y-1">
-              <div className="text-lg font-extrabold tracking-tight leading-snug text-white">
-                {title}
-              </div>
-              <div className="text-xs text-slate-300">
-                {genre} · {year}
-              </div>
-            </div>
-            <div className="text-[11px] font-mono text-slate-400">
-              {t('cover.boxArtAlt')} · images/{title}.png
-            </div>
-          </div>
+          // Нет обложки: заглушка консоли, без названия (оно рядом). / No cover: console placeholder, no title (it is next to it).
+          <ConsolePlaceholder consoleShort={consoleCode} kind="image" />
         )}
 
         {/* Bottom Scrim with Hover Prompt */}

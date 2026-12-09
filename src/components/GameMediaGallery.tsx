@@ -162,13 +162,7 @@ export const GameMediaGallery: React.FC<Props> = ({ gameKey, title, load, onKind
       <div className="grid grid-cols-3 gap-1.5">
         {shown.map((it, i) =>
           isVideo(it) ? (
-            <video
-              key={i}
-              src={it.url}
-              controls
-              preload="metadata"
-              className="col-span-3 w-full rounded-lg bg-black max-h-56"
-            />
+            <FitVideo key={i} src={it.url} />
           ) : isImage(it) ? (
             <button
               key={i}
@@ -281,3 +275,26 @@ export const GameMediaGallery: React.FC<Props> = ({ gameKey, title, load, onKind
     </section>
   );
 };
+
+// RU: Видео по своим пропорциям (4:3, 16:9 — из самого файла), без чёрных полей на всю ширину.
+//     Пока метаданные не пришли, кадр 4:3. Высота не больше 420 px и 60 % окна.
+// EN: Video at its own aspect ratio (4:3, 16:9, read from the file), no full-width black bars.
+//     Until metadata arrives the frame is 4:3. Height is capped at 420 px and 60% of the window.
+export function FitVideo({ src }: { src: string }) {
+  const [ratio, setRatio] = React.useState(4 / 3);
+  return (
+    <div className="col-span-3 flex justify-center" data-testid="game-media-video">
+      <video
+        src={src}
+        controls
+        preload="metadata"
+        onLoadedMetadata={(e) => {
+          const v = e.currentTarget;
+          if (v.videoWidth > 0 && v.videoHeight > 0) setRatio(v.videoWidth / v.videoHeight);
+        }}
+        style={{ aspectRatio: String(ratio), width: `min(100%, calc(min(420px, 60vh) * ${ratio}))` }}
+        className="block h-auto rounded-lg bg-black"
+      />
+    </div>
+  );
+}
