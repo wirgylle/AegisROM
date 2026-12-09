@@ -9,9 +9,9 @@
 **ROM manager for retro consoles and handhelds.**
 Tidies up your collection, removes duplicates, downloads box art and builds a ready-to-use SD card for your console.
 
-[Download](https://github.com/wirgylle/AegisROM/releases) · [Features](#features) · [Installation](#installation) · [macOS](#running-on-macos) · [Quick start](#quick-start) · [FAQ](#faq) · [Roadmap](#roadmap)
+[Download](https://github.com/wirgylle/AegisROM/releases) · [User guide](docs/guide.md) · [Features](#features) · [Installation](#installation) · [macOS](#running-on-macos) · [Quick start](#quick-start) · [FAQ](#faq) · [Roadmap](#roadmap)
 
-![Version](https://img.shields.io/badge/version-0.7.3_beta-orange)
+![Version](https://img.shields.io/badge/version-0.7.4_beta-orange)
 ![Platform](https://img.shields.io/badge/Windows_11-x64-blue)
 ![macOS](https://img.shields.io/badge/macOS-beta-lightgrey)
 ![Languages](https://img.shields.io/badge/UI_languages-9-green)
@@ -29,6 +29,25 @@ AegisROM is for anyone with a retro game collection that is hard to make sense o
 The app scans your collection and identifies games by checksums and disc serial numbers, checking them against online databases or a prepared XML file (`gamelist.xml`). It then keeps one best version of each game, renames files, downloads box art and video previews, and finally builds an SD card of the size and folder layout you need.
 
 <p align="center"><img src="docs/screenshots/library.png" alt="AegisROM library: showcase with box art" width="900" /></p>
+
+| Light theme | Dark theme |
+|---|---|
+| <img src="docs/screenshots/theme-light-en.png" alt="Library in the light theme" /> | <img src="docs/screenshots/theme-dark-en.png" alt="Library in the dark theme" /> |
+
+## User guide
+
+**[The AegisROM user guide](docs/guide.md)** explains every section and tool in plain words: what to do, what you get, and a **Cautions** section on what can lead to permanent data loss (deleting without the Recycle Bin, 1G1R without a backup, save sync conflicts, replacing ROMs from the buffer and more). Read it before your first file operation.
+
+## What's new in 0.7.4
+
+- **One storage layout for every tool**: "Single folder" (`media/<bitness>/<console>/<kind>/`) or "Separate folders" (`<console>/media/<kind>/`). Media no longer lands next to ROMs.
+- **A plan before every file action** (move or copy, name clashes, Split only on a chosen group) and **Undo** from an on-disk journal, even after a restart.
+- **Card and foreign folder scans** go into a separate database and never touch your main library. **"Clean up leftovers"** removes only media duplicates, into the Recycle Bin.
+- **gamelist.xml** is written only by builds; **Save as…**, edits in the database file win, duplicates stay marked, no demo data.
+- **Builds as box art**, media layout choice in the export window, **save sync with a card**, Skraper folder first in the scraper.
+- Fast scan of big folders, the WebView2 blob_storage leak fixed, the UI translated into all 9 languages.
+
+Full notes: [docs/releases/v0.7.4.md](docs/releases/v0.7.4.md).
 
 ## Features
 
@@ -71,7 +90,7 @@ The app scans your collection and identifies games by checksums and disc serial 
 > Features marked `beta` are already in the app but still in development: they may not always work, or may not work as expected. If something is wrong, please report it in [Issues](https://github.com/wirgylle/AegisROM/issues).
 
 ### 🛠 Tools
-Since `0.7.1` the Tools section looks like the Library: the **Library**, **Flash drive / Folder** and **Combine** sections are stacked, each with a row of portrait box-art cards. Similar tools share one card (Database, Media, Checks & titles, Order & cleanup; in Combine also Buffer, Bulk and Hacks & patches). Hover shows what is inside; a click opens a centered window with a tab for each tool of the group.
+Since `0.7.1` the Tools section looks like the Library: the **Library**, **Flash drive / Folder** and **File work** sections are stacked, each with a row of portrait box-art cards. Similar tools share one card (Database, Media, Checks & titles, Order & cleanup; in File work also Buffer, Converter, Batch actions and Hacks & patches). Hover shows what is inside; a click opens a centered window with a tab for each tool of the group.
 
 - **Scanning** with identification by CRC32 (including headerless ROMs) and disc serial codes (`SLUS`, `SCES`, `SLPS`). BIOS folders (`bios`, `PSX BIOS`…) and known BIOS files are skipped, so they no longer show up as unknown games; a badge in the Library removes such entries left from older scans.
 - **1G1R (one game, one ROM):** out of all versions of a game, the best one by your region priority is kept, for example `Russia → USA → Europe → Japan`.
@@ -82,9 +101,10 @@ Since `0.7.1` the Tools section looks like the Library: the **Library**, **Flash
 - **File name builder**: title, region, language, translation author, disc number, extension case, `[T+Rus]` / `[Hack]` status tag.
 - **Hacks and translations** `beta`: detected by name tags (`[T+Rus]`, `[h1]`, `(Hack)`), by DAT hash and by patches in `patch/`. 1G1R doesn't delete them as duplicates but offers to move them to `hackroms/`. The game card shows how a ROM differs from the original. Status filter and sort, "Russian translations only" and "No hacks" builds.
 - **ROM patcher** `beta`: IPS, UPS, BPS and xdelta. Adds a `[T+Rus]` or `[Hack]` tag, puts the result in `hackroms/` and the patch in `patch/`. Details: [docs/hacks.en.md](docs/hacks.en.md) · [Русский](docs/hacks.md).
-- **Cleanup** of junk: `._*` files, stray images, empty service folders.
+- **Clean up leftovers** `0.7.4`: removes only media duplicates (exact copies of files already in the library media folder) and empty media folders next to ROMs, into the Recycle Bin.
 - **SD card repair** for your firmware: checks the folders the firmware needs (BIOS, themes, Tools, saves, music…) and the console folders, shows a plan and creates only what is missing. Nothing is deleted or overwritten. Warns when firmware parts are gone (for example ThemeMaster on dArkOS, `.tmp_update` on Onion) and links to where to get them. Profiles: **ArkOS, dArkOS, muOS, KNULLI, Batocera, ROCKNIX, AmberELEC, EmuELEC, Onion OS, spruceOS, CrossMix OS, MinUI**. Themes can be downloaded right there: the ThemeMaster gallery for ArkOS/dArkOS (filtered for the R36S screen) the official Onion theme repository and the spruceOS gallery, each theme into its own new folder. Details: [docs/sd-repair.md](docs/sd-repair.md).
-- **Combine**: drop new ROMs into a buffer folder, and the app identifies, renames and sorts them into console folders by itself.
+- **File work**: drop new ROMs into a buffer folder, and the app identifies, renames and sorts them into console folders by itself.
+- **Undo** `0.7.4`: moves and renames are written to a journal next to the database (`aegisrom_undo.json`), and "Undo last operation" brings ROMs, media and saves back, even after a restart.
 
 <p align="center"><img src="docs/screenshots/tools.png" alt="Tools as cards" width="900" /></p>
 
@@ -248,9 +268,10 @@ AegisROM does not host media or game databases itself. It uses these open projec
 
 | Version | What's coming |
 |---|---|
+| **0.7.4** (released) | One storage layout for every tool, a plan before every file action, Undo from a journal on disk. Card scans in a separate database, "Clean up leftovers" only for duplicates, gamelist.xml only in builds, Save as. Builds as box art, save sync with a card, fast big-folder scan, blob_storage leak fixed. UI in all 9 languages, user guide with cautions. |
 | **0.7.3** (released) | Fixes from the tester's report: a plan before 1G1R and folder sorting, "Keep a backup of deleted files", deleting games from the library or for good. Folder dialogs on top of the window, tasks that don't conflict run alongside a scan. List and Editor columns on narrow windows. Network only on demand (PortMaster catalog from cache). Wizard: one layout for `roms/` and `media/`, choose what to carry. Media for every game after a scan. Unknown genre and age instead of guesses. "Environment" renamed to "Emulators & BIOS", clearer names (Combine is now Add new ROMs, Naming rules, Batch actions). `--data-dir` test profile. Tools open as a page; extra files sorting (media, manuals, saves, patches) from any old folder; the wizard no longer fails on large libraries; `tools/` folder for chdman. |
 | **0.7.1** (released) | Full game view on double click with all information about the game and every action on the ROM (edit, rename and move the file, device copies, media); a lighter right panel. Tools as picture cards in groups. Achievements (RetroAchievements + Hasheous) and soundtrack player in the game view; PDF manuals and maps in the media gallery. "Single folder" storage mode. "Update from library" for a build already written to the card. The scan skips BIOS folders and files. Studio filter removed. Hacks & patches moved to Combine; full buffer list with a keep / replace / keep both choice. The setup wizard no longer hangs at 90 % and carries media, BIOS, themes and emulators. The Windows installer in 9 languages, the own window follows the system language. |
-| **0.7.x** | Moving an existing library into the single folder (plan before applying). Achievements check for the whole library with a badge and filter. Cheats in the game view. Checking achievements, the single folder and build update on real devices. |
+| **0.7.5** (next, in `dev`) | Moving an existing library into the single folder (plan before applying). Achievements check for the whole library with a badge and filter. Cheats in the game view. Checking achievements, the single folder and build update on real devices. |
 | **0.6.4** (released) | Themes & tools: a kit of themes and apps for your firmware, copied to the card with one button `beta`. SD card repair creates the system folders of 12 firmwares, with a plan shown before applying. Collection and series badges across the library. All Skraper media folders, background "Tidy media", a media gallery and filter. Games launch without asking for the file path. One "Install" button for PortMaster, ROM check can fix, delete and show in folder. Sharp own window on high-DPI screens. |
 | **0.6.2** (released) | WebDAV upload and save sync over Wi-Fi. The app's own window by default on Windows (Edge as the fallback). ROM check and CHD for handhelds (PCSX ReARMed), "Find media in folders" and "Tidy media" for Skraper folders, image versions with a default pick. Compressed xdelta patches and patches for ROMs over 16 MB. Builds take media from the same sources as the Library. PortMaster catalog fixed. |
 | **0.6.0** (released) | Saves next to the ROM with history, saves follow renames and go with builds. Upload over Wi-Fi (SFTP / SMB). macOS version `beta`. Your own collections and series with suggestions, game data in CSV / XML. Scraper source choice (Libretro, ScreenScraper, Skraper / ES-DE folder), settings window and system theme, faster build export with media and `gamelist.xml`. |
