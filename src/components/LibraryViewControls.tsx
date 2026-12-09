@@ -1,11 +1,13 @@
 // Панели «Медиа» и «Группы» в шапке Библиотеки.
 // «Медиа»: какую картинку показывают плитка и список (боксарт, скриншот, баннер…), заполнять ли кадр
-// и подставлять ли другую картинку, если нужной нет.
+// и подставлять ли другую картинку, если нужной нет. Стиль «Иконки консолей» — вместо артов игр
+// только логотип и контур консоли (файлы темы Carbon, public/consoles/LICENSE.md).
 // «Группы»: чем сворачивать карточки (коллекции или серии) и какие игры показывать — несколько пунктов сразу.
 //
 // The "Media" and "Groups" panels in the Library header.
 // "Media": which picture the tiles and the list show, whether to fill the frame and whether to
-// show another picture when the picked one is missing.
+// show another picture when the picked one is missing. The "Console icons" style shows only the
+// console logo and outline instead of game art (Carbon theme files, public/consoles/LICENSE.md).
 // "Groups": what collapses cards (collections or series) and which games to show, any mix.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -16,11 +18,23 @@ import { isGroupFilterAll, type LibraryGroupFilter } from '../utils/gameCollecti
 
 export type CompactMediaKind = MediaKind | 'none';
 
+/** Форма плитки в режиме «Иконки консолей». / Tile shape in the "Console icons" style. */
+export type IconShape = 'boxart' | 'snap' | 'marquee';
+export const ICON_SHAPES: readonly IconShape[] = ['boxart', 'snap', 'marquee'];
+
 export interface LibraryMediaPrefs {
   grid: MediaKind;
   compact: CompactMediaKind;
   fill: boolean;
   fallback: boolean;
+  /**
+   * art — арты игр; console — только логотип и контур консоли (без картинок игр, они не грузятся).
+   * Правая панель и полный вид игры показывают арты в любом режиме.
+   * art: game art; console: only the console logo and outline (game pictures are not loaded).
+   * The right panel and the full game view show art in either style.
+   */
+  style: 'art' | 'console';
+  iconShape: IconShape;
 }
 
 export const DEFAULT_MEDIA_PREFS: LibraryMediaPrefs = {
@@ -28,6 +42,8 @@ export const DEFAULT_MEDIA_PREFS: LibraryMediaPrefs = {
   compact: 'boxart',
   fill: true,
   fallback: true,
+  style: 'art',
+  iconShape: 'boxart',
 };
 
 const PREFS_KEY = 'aegis.lib.media';
@@ -43,6 +59,8 @@ export function loadMediaPrefs(): LibraryMediaPrefs {
       compact: p.compact === 'none' || kinds.includes(p.compact) ? p.compact : DEFAULT_MEDIA_PREFS.compact,
       fill: typeof p.fill === 'boolean' ? p.fill : DEFAULT_MEDIA_PREFS.fill,
       fallback: typeof p.fallback === 'boolean' ? p.fallback : DEFAULT_MEDIA_PREFS.fallback,
+      style: p.style === 'console' ? 'console' : 'art',
+      iconShape: (ICON_SHAPES as readonly string[]).includes(p.iconShape) ? p.iconShape : DEFAULT_MEDIA_PREFS.iconShape,
     };
   } catch {
     return DEFAULT_MEDIA_PREFS;
@@ -84,9 +102,14 @@ export function saveGroupFilter(f: LibraryGroupFilter): void {
 
 function usePopover() {
   const [open, setOpen] = useState(false);
+  // Панель открывается влево от кнопки; если слева не хватает места (узкое окно), — вправо.
+  // The panel opens leftwards from the button; if there is no room on the left (narrow window), rightwards.
+  const [alignLeft, setAlignLeft] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!open) return;
+    const r = ref.current?.getBoundingClientRect();
+    setAlignLeft(!!r && r.right - 304 < 8);
     const onDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
@@ -100,7 +123,7 @@ function usePopover() {
       document.removeEventListener('keydown', onKey);
     };
   }, [open]);
-  return { open, setOpen, ref };
+  return { open, setOpen, ref, alignLeft };
 }
 
 const triggerCls = (active: boolean) =>
@@ -111,7 +134,7 @@ const triggerCls = (active: boolean) =>
   }`;
 
 const panelCls =
-  'absolute right-0 z-40 mt-1.5 w-[19rem] max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-3 space-y-3 text-xs text-slate-700 dark:text-slate-200';
+  'absolute z-40 mt-1.5 w-[19rem] max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-3 space-y-3 text-xs text-slate-700 dark:text-slate-200';
 
 const sectionTitleCls = 'text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1.5';
 
@@ -183,18 +206,19 @@ export const LibraryMediaControl: React.FC<{
   games: readonly MediaRowLike[];
 }> = ({ prefs, onChange, view, games }) => {
   const { t, tf, locale } = useI18n();
-  const { open, setOpen, ref } = usePopover();
+  const { open, setOpen, ref, alignLeft } = usePopover();
   // Сколько игр имеют каждый вид — считаем только при открытой панели.
   // How many games have each kind: counted only while the panel is open.
   const counts = useMemo(() => {
-    if (!open) return null;
+    if (!open || prefs.style === 'console') return null;
     const c: Record<MediaKind, number> = { boxart: 0, snap: 0, title: 0, marquee: 0, image: 0 };
     for (const g of games) {
       const set = mediaSetOf(g);
       for (const k of MEDIA_KINDS) if (set[k]) c[k]++;
     }
     return c;
-  }, [open, games]);
+  }, [open, games, prefs.style]);
+  const icons = prefs.style === 'console';
   const current = view === 'grid' ? prefs.grid : prefs.compact;
   const kinds: CompactMediaKind[] = view === 'grid' ? [...MEDIA_KINDS] : [...MEDIA_KINDS, 'none'];
   const set = (k: CompactMediaKind) => {
@@ -214,13 +238,32 @@ export const LibraryMediaControl: React.FC<{
         <ImageIcon className="w-3.5 h-3.5" />
         <span>{t('lv.media')}</span>
         <span className="hidden sm:inline font-normal text-slate-500 dark:text-slate-400 max-w-[7rem] truncate">
-          · {t(`lv.short.${current}`)}
+          · {icons ? t('lv.short.console') : t(`lv.short.${current}`)}
         </span>
         <ChevronDown className="w-3 h-3 opacity-70" />
       </button>
       {open && (
-        <div role="dialog" aria-label={t('lv.media')} className={panelCls}>
+        <div role="dialog" aria-label={t('lv.media')} className={`${panelCls} ${alignLeft ? 'left-0' : 'right-0'}`}>
           <div>
+            <div className={sectionTitleCls}>{t('lv.style')}</div>
+            <div role="radiogroup" className="space-y-0.5" data-testid="lv-style">
+              <RadioRow checked={!icons} onClick={() => onChange({ ...prefs, style: 'art' })} label={t('lv.style.art')} />
+              <RadioRow checked={icons} onClick={() => onChange({ ...prefs, style: 'console' })} label={t('lv.style.console')} />
+            </div>
+            {icons && <p className="mt-1 px-2 text-[11px] leading-snug text-slate-500 dark:text-slate-400">{t('lv.style.consoleHint')}</p>}
+          </div>
+          {icons && view === 'grid' && (
+            <div className="border-t border-slate-200 dark:border-slate-700 pt-2">
+              <div className={sectionTitleCls}>{t('lv.iconShape')}</div>
+              <div role="radiogroup" className="space-y-0.5">
+                {ICON_SHAPES.map((k) => (
+                  <RadioRow key={k} checked={prefs.iconShape === k} onClick={() => onChange({ ...prefs, iconShape: k })} label={t(`lv.iconShape.${k}`)} />
+                ))}
+              </div>
+            </div>
+          )}
+          {!icons && (<>
+          <div className="border-t border-slate-200 dark:border-slate-700 pt-2">
             <div className={sectionTitleCls}>{view === 'grid' ? t('lv.mediaGrid') : t('lv.mediaCompact')}</div>
             <div role="radiogroup" className="space-y-0.5">
               {kinds.map((k) => (
@@ -257,6 +300,7 @@ export const LibraryMediaControl: React.FC<{
               />
             )}
           </div>
+          </>)}
         </div>
       )}
     </div>
@@ -276,7 +320,7 @@ export const LibraryGroupsControl: React.FC<{
   onOpenManager?: () => void;
 }> = ({ grouping, onGrouping, groupingDisabled, filter, onFilter, onOpenManager }) => {
   const { t } = useI18n();
-  const { open, setOpen, ref } = usePopover();
+  const { open, setOpen, ref, alignLeft } = usePopover();
   const filtered = !isGroupFilterAll(filter);
   const active = filtered || (grouping !== 'none' && !groupingDisabled);
   const setFlag = (key: keyof LibraryGroupFilter, v: boolean) => {
@@ -307,7 +351,7 @@ export const LibraryGroupsControl: React.FC<{
         <ChevronDown className="w-3 h-3 opacity-70" />
       </button>
       {open && (
-        <div role="dialog" aria-label={t('lv.groups')} className={panelCls}>
+        <div role="dialog" aria-label={t('lv.groups')} className={`${panelCls} ${alignLeft ? 'left-0' : 'right-0'}`}>
           {!groupingDisabled && (
             <div>
               <div className={sectionTitleCls}>{t('lv.collapse')}</div>
