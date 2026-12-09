@@ -196,6 +196,8 @@ interface MemoGridCardProps extends CardBadgeProps {
   mediaKind: MediaKind;
   mediaFill: boolean;
   mediaFallback: boolean;
+  /** Стиль «Иконки консолей»: картинки игр не грузим. / "Console icons" style: game pictures are not loaded. */
+  mediaIcons: boolean;
   isSelected: boolean;
   onSelect: (id: string) => void;
   onOpen?: (id: string) => void;
@@ -206,10 +208,10 @@ interface MemoGridCardProps extends CardBadgeProps {
 }
 
 const MemoGridCard = React.memo<MemoGridCardProps>(
-  ({ game, coverHeight, mediaKind, mediaFill, mediaFallback, isSelected, onSelect, onOpen, onAddToBuild, onAddToGroup, groupBtnTitle, addBtnTitle, discLabel, ...badges }) => {
+  ({ game, coverHeight, mediaKind, mediaFill, mediaFallback, mediaIcons, isSelected, onSelect, onOpen, onAddToBuild, onAddToGroup, groupBtnTitle, addBtnTitle, discLabel, ...badges }) => {
     const candidates = useMemo(
-      () => mediaCandidates(mediaSetOf(game), mediaKind, mediaFallback),
-      [game, mediaKind, mediaFallback]
+      () => (mediaIcons ? [] : mediaCandidates(mediaSetOf(game), mediaKind, mediaFallback)),
+      [game, mediaKind, mediaFallback, mediaIcons]
     );
     const { current, onError } = useMediaCandidate(candidates);
     // Баннеры и логотипы прозрачные: их не обрезаем. / Banners and logos are transparent: never cropped.
@@ -245,12 +247,18 @@ const MemoGridCard = React.memo<MemoGridCardProps>(
           {/* Нет картинки: заглушка консоли под выбранный вид, без названия. / No picture: console placeholder, no title. */}
           {!current && <ConsolePlaceholder consoleShort={game.consoleShort} consoleName={game.console} kind={mediaKind} />}
           <div className="relative z-10 flex items-center justify-between text-[10px] font-mono">
-            <span
-              className="px-1.5 py-0.5 rounded bg-slate-900/80 text-white font-semibold truncate min-w-0"
-              title={badges.consoleTitle || undefined}
-            >
-              {badges.consoleLabel || game.consoleShort}
-            </span>
+            {/* В стиле «Иконки консолей» консоль и так видна по логотипу: значок только у групп из нескольких консолей.
+                In the "Console icons" style the logo already names the console: the badge stays only for multi-console groups. */}
+            {mediaIcons && !badges.consoleLabel ? (
+              <span />
+            ) : (
+              <span
+                className="px-1.5 py-0.5 rounded bg-slate-900/80 text-white font-semibold truncate min-w-0"
+                title={badges.consoleTitle || undefined}
+              >
+                {badges.consoleLabel || game.consoleShort}
+              </span>
+            )}
             <div className="flex items-center gap-1 shrink-0">
               <span className="px-1.5 py-0.5 rounded bg-slate-900/80 text-white font-semibold">
                 {game.region}
@@ -316,6 +324,7 @@ const MemoGridCard = React.memo<MemoGridCardProps>(
     prev.mediaKind === next.mediaKind &&
     prev.mediaFill === next.mediaFill &&
     prev.mediaFallback === next.mediaFallback &&
+    prev.mediaIcons === next.mediaIcons &&
     prev.lang === next.lang &&
     prev.discLabel === next.discLabel &&
     prev.addBtnTitle === next.addBtnTitle &&
@@ -341,6 +350,7 @@ interface MemoCompactRowProps extends CardBadgeProps {
   /** null — без миниатюры. / null: no thumbnail. */
   mediaKind: MediaKind | null;
   mediaFallback: boolean;
+  mediaIcons: boolean;
   isSelected: boolean;
   onSelect: (id: string) => void;
   onOpen?: (id: string) => void;
@@ -353,8 +363,8 @@ interface MemoCompactRowProps extends CardBadgeProps {
   lang: string;
 }
 
-function CompactThumb({ game, kind, fallback }: { game: EnrichedBuildGame; kind: MediaKind; fallback: boolean }) {
-  const candidates = useMemo(() => mediaCandidates(mediaSetOf(game), kind, fallback), [game, kind, fallback]);
+function CompactThumb({ game, kind, fallback, icons }: { game: EnrichedBuildGame; kind: MediaKind; fallback: boolean; icons: boolean }) {
+  const candidates = useMemo(() => (icons ? [] : mediaCandidates(mediaSetOf(game), kind, fallback)), [game, kind, fallback, icons]);
   const { current, onError } = useMediaCandidate(candidates);
   const width = Math.round(COMPACT_THUMB_HEIGHT / MEDIA_FRAME_RATIO[kind]);
   return (
@@ -381,7 +391,7 @@ function CompactThumb({ game, kind, fallback }: { game: EnrichedBuildGame; kind:
 }
 
 const MemoCompactRow = React.memo<MemoCompactRowProps>(
-  ({ game, mediaKind, mediaFallback, isSelected, onSelect, onOpen, onAddToBuild, onAddToGroup, groupBtnTitle, addBtnTitle, discLabel, genreLabel, showGenre, showRegion, ...badges }) => (
+  ({ game, mediaKind, mediaFallback, mediaIcons, isSelected, onSelect, onOpen, onAddToBuild, onAddToGroup, groupBtnTitle, addBtnTitle, discLabel, genreLabel, showGenre, showRegion, ...badges }) => (
     <tr
       onClick={() => onSelect(game.id)}
       onDoubleClick={() => onOpen?.(game.id)}
@@ -394,7 +404,7 @@ const MemoCompactRow = React.memo<MemoCompactRowProps>(
     >
       {mediaKind && (
         <td className="pl-3 pr-0 align-middle">
-          <CompactThumb game={game} kind={mediaKind} fallback={mediaFallback} />
+          <CompactThumb game={game} kind={mediaKind} fallback={mediaFallback} icons={mediaIcons} />
         </td>
       )}
       <td className="px-3 truncate align-middle" title={game.title}>
@@ -469,6 +479,7 @@ const MemoCompactRow = React.memo<MemoCompactRowProps>(
     prev.isSelected === next.isSelected &&
     prev.mediaKind === next.mediaKind &&
     prev.mediaFallback === next.mediaFallback &&
+    prev.mediaIcons === next.mediaIcons &&
     prev.lang === next.lang &&
     prev.discLabel === next.discLabel &&
     prev.genreLabel === next.genreLabel &&
@@ -662,8 +673,11 @@ export const VirtualizedLibraryViews: React.FC<VirtualizedLibraryViewsProps> = (
   onAddToGroup,
 }) => {
   const { t, tf, locale, lang } = useI18n();
-  const gridKind = mediaPrefs.grid;
-  const compactKind: MediaKind | null = mediaPrefs.compact === 'none' ? null : mediaPrefs.compact;
+  // «Иконки консолей»: плитка берёт форму из iconShape, в списке — логотип полосой.
+  // "Console icons": the tile takes its shape from iconShape; the list shows the logo as a strip.
+  const mediaIcons = mediaPrefs.style === 'console';
+  const gridKind: MediaKind = mediaIcons ? mediaPrefs.iconShape : mediaPrefs.grid;
+  const compactKind: MediaKind | null = mediaIcons ? 'marquee' : mediaPrefs.compact === 'none' ? null : mediaPrefs.compact;
   const compactThumbW = compactKind ? Math.round(COMPACT_THUMB_HEIGHT / MEDIA_FRAME_RATIO[compactKind]) + 12 : 0;
   const badgeOf = (id: string): CardBadgeProps => {
     const b = groupBadgesOf?.(id);
@@ -849,7 +863,7 @@ export const VirtualizedLibraryViews: React.FC<VirtualizedLibraryViewsProps> = (
 
   // Idle scroll-ahead prefetching for the next 18 upcoming covers in the buffer zone
   useEffect(() => {
-    if (viewMode !== 'concept_a_sidebar' || games.length === 0) return;
+    if (viewMode !== 'concept_a_sidebar' || games.length === 0 || mediaIcons) return;
     const prefetchStart = windowInfo.endIdx;
     const prefetchEnd = Math.min(games.length, prefetchStart + 18);
     if (prefetchStart >= prefetchEnd) return;
@@ -869,7 +883,7 @@ export const VirtualizedLibraryViews: React.FC<VirtualizedLibraryViewsProps> = (
     }, 120);
 
     return () => window.clearTimeout(timer);
-  }, [games, viewMode, windowInfo.endIdx, gridKind, mediaPrefs.fallback]);
+  }, [games, viewMode, windowInfo.endIdx, gridKind, mediaPrefs.fallback, mediaIcons]);
 
   const jumpToRatio = (ratio: number) => {
     const scrollEl = scrollContainerRef.current;
@@ -979,6 +993,7 @@ export const VirtualizedLibraryViews: React.FC<VirtualizedLibraryViewsProps> = (
                 mediaKind={gridKind}
                 mediaFill={mediaPrefs.fill}
                 mediaFallback={mediaPrefs.fallback}
+                mediaIcons={mediaIcons}
                 isSelected={selectedGameId === g.id}
                 onSelect={onSelectGame}
                 onOpen={onOpenGame}
@@ -1037,6 +1052,7 @@ export const VirtualizedLibraryViews: React.FC<VirtualizedLibraryViewsProps> = (
                   game={g}
                   mediaKind={compactKind}
                   mediaFallback={mediaPrefs.fallback}
+                  mediaIcons={mediaIcons}
                   isSelected={selectedGameId === g.id}
                   onSelect={onSelectGame}
                   onOpen={onOpenGame}
