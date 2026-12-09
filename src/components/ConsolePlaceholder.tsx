@@ -1,13 +1,13 @@
 // RU: Заглушка вместо картинки игры: силуэт консоли и её надпись-логотип, без названия игры
 //     (название и так подписано под карточкой). Раскладка подстраивается под выбранный вид медиа:
 //     боксарт — вертикально, как коробка; скриншот/титульный/микс — как экран 4:3; баннер — в строку.
-//     Настоящих логотипов и фото консолей в проекте нет, лицензионные ассеты не берём:
-//     силуэты нарисованы здесь, «логотип» — короткое имя консоли нейтральным шрифтом.
+//     Логотипы и контуры контроллеров/консолей — из темы Carbon (CC BY-NC-SA, public/consoles/LICENSE.md).
+//     Для консолей, которых там нет, — свой силуэт и короткое имя консоли.
 // EN: Placeholder instead of a game picture: a console silhouette and its wordmark, no game title
 //     (the title is already under the card). The layout follows the picked media kind:
 //     box art is vertical like a box; screenshot/title/mix is a 4:3 screen; banner is one row.
-//     The project has no real console logos or photos and we do not ship licensed assets:
-//     the silhouettes are drawn here and the "logo" is the console's short name in a neutral font.
+//     Logos and controller/console outlines come from the Carbon theme (CC BY-NC-SA, public/consoles/LICENSE.md).
+//     Consoles it lacks get our own silhouette and the console's short name.
 import React from 'react';
 import type { MediaKind } from '../utils/mediaKinds';
 
@@ -32,6 +32,76 @@ put('dual', 'nds 3ds n3ds');
 put('arcade', 'arcade mame fbneo fba cps1 cps2 cps3 naomi atomiswave daphne model2 model3');
 put('computer', 'dos pc c64 amiga amstradcpc cpc msx msx2 zxspectrum zx atarist x68000 pc98 apple2 scummvm');
 put('ports', 'ports portmaster');
+
+// Код консоли → папка public/consoles (логотип logo.svg, контур device.svg).
+// Console code → folder in public/consoles (logo.svg, outline device.svg).
+interface ConsoleArt {
+  logo?: string;
+  device?: string;
+}
+const ART: Record<string, ConsoleArt> = {};
+const both = (dir: string, codes: string) => codes.split(' ').forEach((c) => (ART[c] = { logo: dir, device: dir }));
+both('nes', 'nes famicom');
+both('fds', 'fds');
+both('snes', 'snes sfc');
+both('genesis', 'genesis');
+both('megadrive', 'megadrive md');
+both('mastersystem', 'mastersystem sms');
+both('sg-1000', 'sg1000 sg-1000');
+both('gb', 'gb gameboy');
+both('gbc', 'gbc');
+both('gba', 'gba');
+both('gamegear', 'gamegear gg');
+both('atari2600', 'atari2600 a2600');
+both('atari7800', 'atari7800 a7800');
+both('pcengine', 'pcengine pce');
+both('tg16', 'tg16');
+both('pce-cd', 'pcenginecd pcecd');
+both('tg-cd', 'tgcd tg-cd');
+both('arcade', 'arcade');
+both('mame', 'mame');
+both('fba', 'fba fbneo');
+both('neogeo', 'neogeo');
+both('nds', 'nds');
+both('psx', 'psx ps1');
+both('n64', 'n64');
+both('sega32x', 'sega32x 32x');
+both('segacd', 'segacd megacd');
+both('saturn', 'saturn');
+both('psp', 'psp');
+both('dreamcast', 'dreamcast dc');
+both('ports', 'ports portmaster');
+both('pc', 'pc dos');
+both('c64', 'c64');
+both('amiga', 'amiga');
+both('amstradcpc', 'amstradcpc cpc');
+both('zxspectrum', 'zxspectrum zx');
+both('virtualboy', 'virtualboy vb');
+both('wonderswan', 'wonderswan ws');
+both('wonderswancolor', 'wonderswancolor wsc');
+both('ngp', 'ngp');
+both('ngpc', 'ngpc');
+both('3do', '3do');
+both('colecovision', 'colecovision');
+both('intellivision', 'intellivision');
+both('vectrex', 'vectrex');
+both('atarist', 'atarist');
+both('x68000', 'x68000');
+ART['ps2'] = { logo: 'ps2', device: 'psx' };
+ART['atari5200'] = { logo: 'atari5200' };
+ART['gamecube'] = ART['gc'] = ART['ngc'] = { logo: 'gc' };
+ART['wii'] = { logo: 'wii' };
+ART['scummvm'] = { logo: 'scummvm' };
+ART['msx'] = ART['msx2'] = { device: 'msx' };
+
+/** Логотип и контур консоли, если они есть в public/consoles. / Console logo and outline if present. */
+export function consoleArt(consoleShort: string): { logoUrl?: string; deviceUrl?: string } {
+  const a = ART[String(consoleShort || '').toLowerCase().replace(/[\s_]+/g, '')];
+  return {
+    logoUrl: a?.logo ? `/consoles/${a.logo}/logo.svg` : undefined,
+    deviceUrl: a?.device ? `/consoles/${a.device}/device.svg` : undefined,
+  };
+}
 
 /** Вид устройства по коду консоли. / Device family by console code. */
 export function consoleFamily(consoleShort: string): ConsoleFamily {
@@ -164,65 +234,85 @@ export interface ConsolePlaceholderProps {
   className?: string;
 }
 
+/** Контур (белые линии из темы) перекрашиваем маской в цвет консоли. / The outline is recoloured via a CSS mask. */
+function DeviceOutline({ url, className }: { url: string; className: string }) {
+  const mask = `url("${url}") center / contain no-repeat`;
+  return (
+    <span
+      aria-hidden="true"
+      className={`block bg-[hsl(var(--ph-h)_70%_88%)] ${className}`}
+      style={{ WebkitMask: mask, mask }}
+    />
+  );
+}
+
+/** Логотип; если файл не загрузился — короткое имя. / Logo; falls back to the short name if the file fails. */
+function Logo({ url, label, className, fallback }: { url?: string; label: string; className: string; fallback: React.ReactNode }) {
+  const [failed, setFailed] = React.useState(false);
+  if (!url || failed) return <>{fallback}</>;
+  return (
+    <img
+      src={url}
+      alt={label}
+      draggable={false}
+      onError={() => setFailed(true)}
+      className={`block object-contain drop-shadow-[0_0_5px_rgba(255,255,255,0.35)] ${className}`}
+    />
+  );
+}
+
 /**
  * Заполняет родителя (position: absolute; inset: 0). У родителя должен быть position: relative.
+ * Фон всегда тёмный, как у темы Carbon: логотипы рисовались под тёмный фон.
  * Fills the parent (position: absolute; inset: 0). The parent must be position: relative.
+ * The background is always dark like the Carbon theme: the logos were drawn for a dark background.
  */
 export function ConsolePlaceholder({ consoleShort, consoleName, kind, size = 'card', className = '' }: ConsolePlaceholderProps) {
   const family = consoleFamily(consoleShort);
   const hue = consoleHue(consoleShort);
-  // Цвет консоли через --ph-h: светлая и тёмная тема берут свою яркость. / Console colour via --ph-h for both themes.
+  const { logoUrl, deviceUrl } = consoleArt(consoleShort);
   const vars = { ['--ph-h' as string]: String(hue) } as React.CSSProperties;
-  const tintCls = 'text-[hsl(var(--ph-h)_60%_45%)] dark:text-[hsl(var(--ph-h)_70%_68%)]';
+  const tintCls = 'text-[hsl(var(--ph-h)_65%_78%)]';
   const base =
     'absolute inset-0 overflow-hidden select-none ' +
-    'bg-[radial-gradient(120%_90%_at_50%_35%,hsl(var(--ph-h)_70%_92%),hsl(var(--ph-h)_25%_82%))] ' +
-    'dark:bg-[radial-gradient(120%_90%_at_50%_35%,hsl(var(--ph-h)_35%_22%),hsl(var(--ph-h)_30%_9%))] ' +
+    'bg-[radial-gradient(120%_95%_at_50%_40%,hsl(var(--ph-h)_40%_26%),hsl(var(--ph-h)_35%_8%))] ' +
     className;
   const label = String(consoleShort || '').toUpperCase() || '?';
-  const bg = vars;
+  const title = consoleName || label;
+
+  const wordmark = (cls: string) => (
+    <span className={`inline-block max-w-full truncate rounded-md border-2 border-current px-2 py-0.5 font-black tracking-[0.12em] leading-none ${tintCls} ${cls}`}>
+      {label}
+    </span>
+  );
+  const device = (cls: string) =>
+    deviceUrl ? <DeviceOutline url={deviceUrl} className={cls} /> : <Silhouette family={family} className={`${cls} ${tintCls}`} />;
+  const logo = (cls: string, wm: string) => <Logo url={logoUrl} label={label} className={cls} fallback={wordmark(wm)} />;
+
   if (size === 'thumb') {
     return (
-      <span className={`${base} flex items-center justify-center`} style={bg} title={consoleName || label} data-placeholder="console">
-        <Silhouette family={family} className={`w-[70%] max-h-[80%] ${tintCls}`} />
+      <span className={`${base} flex items-center justify-center p-0.5`} style={vars} title={title} data-placeholder="console">
+        {logoUrl ? logo('w-full h-full', 'text-[8px]') : deviceUrl ? device('w-full h-full') : <Silhouette family={family} className={`w-[80%] max-h-[80%] ${tintCls}`} />}
       </span>
     );
   }
 
-  // Надпись-логотип: рамка в цвете консоли. / Wordmark: a frame in the console colour.
-  const wordmark = (cls: string) => (
-    <span
-      className={`inline-block max-w-full truncate rounded-md border-2 border-current px-2 py-0.5 font-black tracking-[0.12em] leading-none bg-white/60 dark:bg-slate-950/50 ${tintCls} ${cls}`}
-    >
-      {label}
-    </span>
-  );
-
   if (kind === 'marquee') {
     return (
-      <div className={`${base} flex items-center justify-center gap-3 px-4`} style={bg} title={consoleName || label} data-placeholder="console">
-        <Silhouette family={family} className={`h-[62%] max-w-[38%] shrink-0 ${tintCls}`} />
-        {wordmark('text-base')}
+      <div className={`${base} flex items-center justify-center gap-[6%] px-[6%] py-[10%]`} style={vars} title={title} data-placeholder="console">
+        {logo('h-[55%] max-w-[52%]', 'text-base')}
+        {device('h-[80%] w-[34%] shrink-0')}
       </div>
     );
   }
 
-  if (kind === 'boxart') {
-    // Коробка: полоса-корешок сверху, силуэт по центру, логотип внизу. / Box: spine strip on top, silhouette, logo below.
-    return (
-      <div className={`${base} flex flex-col items-center justify-center gap-[7%] px-3`} style={bg} title={consoleName || label} data-placeholder="console">
-        <span className={`absolute inset-x-0 top-0 h-[7%] bg-current opacity-80 ${tintCls}`} aria-hidden="true" />
-        <Silhouette family={family} className={`w-[62%] max-h-[42%] ${tintCls}`} />
-        {wordmark('text-sm')}
-      </div>
-    );
-  }
-
-  // Экран 4:3: скриншот, титульный, микс. / A 4:3 screen: screenshot, title screen, mix.
+  // Боксарт — вертикально, экран (скриншот, титульный, микс) — пошире. Сверху и снизу место под значки карточки.
+  // Box art is vertical; a screen (screenshot, title, mix) is wider. Room is left above and below for card badges.
+  const tall = kind === 'boxart';
   return (
-    <div className={`${base} flex flex-col items-center justify-center gap-[6%] px-3`} style={bg} title={consoleName || label} data-placeholder="console">
-      <Silhouette family={family} className={`w-[42%] max-h-[48%] ${tintCls}`} />
-      {wordmark('text-sm')}
+    <div className={`${base} flex flex-col items-center justify-center gap-[6%] px-[8%] pt-9 pb-9`} style={vars} title={title} data-placeholder="console">
+      {device(tall ? 'w-[78%] h-[46%]' : 'w-[60%] h-[48%]')}
+      {logo(tall ? 'w-[86%] h-[18%]' : 'w-[72%] h-[24%]', 'text-sm')}
     </div>
   );
 }
