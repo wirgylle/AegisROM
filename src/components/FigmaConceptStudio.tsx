@@ -214,6 +214,7 @@ import { getVerifiedBiosFiles } from '../utils/biosScan';
 import { BufferPreviewList, BufferRunButton } from './BufferPreviewList';
 import type { BufferActionKind, BufferExistingPolicy } from '../utils/bufferConflicts';
 import { logLevelOf } from '../utils/logLevel';
+import { AUTO_HIDE_THRESHOLD, nextHeaderHidden } from '../utils/autoHideHeader';
 
 export interface MultiDiscEntry {
   id: string;
@@ -956,6 +957,17 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   }, [activeDbId]);
   const openDbFileInputRef = useRef<HTMLInputElement | null>(null);
   const mainScrollRef = useRef<HTMLElement | null>(null);
+  // Шапка Библиотеки прячется при прокрутке вниз и выезжает вверх (utils/autoHideHeader.ts).
+  // The Library header hides on scroll down and slides back on scroll up (utils/autoHideHeader.ts).
+  const libToolbarRef = useRef<HTMLDivElement | null>(null);
+  const libToolbarSentinelRef = useRef<HTMLDivElement | null>(null);
+  const librarySearchRef = useRef<HTMLInputElement | null>(null);
+  const [libToolbarHidden, setLibToolbarHiddenState] = useState(false);
+  const libToolbarHiddenRef = useRef(false);
+  const setLibToolbarHidden = useCallback((v: boolean) => {
+    libToolbarHiddenRef.current = v;
+    setLibToolbarHiddenState(v);
+  }, []);
   const hydratedDbIdsRef = useRef<Set<string>>(new Set());
   /** «базa::игра», уже искавшиеся в папках в этом сеансе. / "db::game" already looked up in folders this session. */
   const mediaTriedRef = useRef<Set<string>>(new Set());
@@ -2196,6 +2208,73 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [groupPage, gameDetailOpen, closeGroupPage]);
+
+  // Список Библиотеки на экране (не полный вид игры, не группа, не PortMaster).
+  // The Library list is on screen (not the game page, a group page or PortMaster).
+  const libraryListShown = previewTab === 'library' && !portMasterOpen && !gameDetailOpen && !groupPageData;
+
+  // Шапка прячется при прокрутке вниз и выезжает при прокрутке вверх.
+  // The header hides on scroll down and slides back on scroll up.
+  useEffect(() => {
+    const el = mainScrollRef.current;
+    if (!el || !libraryListShown) {
+      setLibToolbarHidden(false);
+      return;
+    }
+    let lastY = el.scrollTop;
+    setLibToolbarHidden(false);
+    let raf = 0;
+    const tick = () => {
+      raf = 0;
+      const bar = libToolbarRef.current;
+      const mark = libToolbarSentinelRef.current;
+      if (!bar || !mark) return;
+      const y = el.scrollTop;
+      const markTop = mark.getBoundingClientRect().top - el.getBoundingClientRect().top + y;
+      const active = document.activeElement;
+      const hidden = libToolbarHiddenRef.current;
+      const next = nextHeaderHidden({
+        y,
+        lastY,
+        headerBottom: markTop + bar.offsetHeight,
+        hidden,
+        // Держим только пока курсор в поле поиска; кнопки и списки фокус не держат.
+        // Pinned only while the caret is in the search field; buttons and selects do not pin it.
+        pinned: !!active && active === librarySearchRef.current,
+      });
+      if (next !== hidden) setLibToolbarHidden(next);
+      // Плавная прокрутка идёт шагами по 1–5 px: копим сдвиг, пока он не превысит порог.
+      // Smooth scrolling moves 1–5 px per frame: accumulate until the shift passes the threshold.
+      if (Math.abs(y - lastY) > AUTO_HIDE_THRESHOLD) lastY = y;
+    };
+    const onScroll = () => {
+      if (!raf) raf = window.requestAnimationFrame(tick);
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      if (raf) window.cancelAnimationFrame(raf);
+    };
+  }, [libraryListShown]);
+
+  // Ctrl+F или «/» — в поиск Библиотеки. / Ctrl+F or "/" focuses the Library search.
+  useEffect(() => {
+    if (!libraryListShown) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+      const isFind = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f';
+      const isSlash = e.key === '/' && !typing && !e.ctrlKey && !e.metaKey;
+      if (!isFind && !isSlash) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      setLibToolbarHidden(false);
+      librarySearchRef.current?.focus();
+      librarySearchRef.current?.select();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [libraryListShown]);
 
   // Удаление игр (окно RomDeleteModal): из полного вида, правой панели, Редактора и Комбайна.
   // Deleting games (RomDeleteModal): from the full view, the right panel, the Editor and the Combine tool.
@@ -3615,7 +3694,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           )}
           {previewTab === 'library' && !portMasterOpen && !(gameDetailOpen && gameView) && !groupPageData && (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-slate-200 dark:border-slate-800">
+              <div>
                 <div>
                   <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100 flex items-baseline gap-2 flex-wrap">
                     <span>{t('lib.title')}</span>
@@ -3631,6 +3710,68 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-all">
                     {t('lib.activeDb')} <strong className="text-slate-700 dark:text-slate-200">{activeDbEntry ? localizeDbName(activeDbEntry.name, t) : ''}</strong> · {t('lib.activePath')} <code className="font-mono">{effectiveLibraryPath}</code>
                   </p>
+                </div>
+              </div>
+
+              {/* Метка места шапки в потоке. / Marks where the header sits in normal flow. */}
+              <div ref={libToolbarSentinelRef} aria-hidden="true" className="h-0 !mt-0" />
+              {/* Шапка: поиск отдельной строкой, ниже вид, фильтры, сортировка. Прячется при прокрутке вниз,
+                  выезжает при прокрутке вверх и дальше едет вместе со списком.
+                  Header: search on its own row, then view, filters and sorting. Hides on scroll down,
+                  slides back on scroll up and then stays with the list. */}
+              <div
+                ref={libToolbarRef}
+                data-testid="library-toolbar"
+                data-hidden={libToolbarHidden ? 'true' : 'false'}
+                className={`sticky -top-5 z-20 -mx-5 px-5 pt-3 pb-3 !mt-1 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 transition-transform duration-300 ease-out will-change-transform ${
+                  libToolbarHidden ? '-translate-y-full pointer-events-none shadow-none' : 'translate-y-0 shadow-[0_6px_12px_-10px_rgba(15,23,42,0.35)]'
+                }`}
+              >
+                <div className="flex items-center gap-3 mb-2.5">
+                  <div className="relative flex-1 min-w-0 max-w-3xl">
+                    <Search className="w-[18px] h-[18px] text-accent absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      ref={librarySearchRef}
+                      type="text"
+                      data-testid="library-search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' && searchQuery) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setSearchQuery('');
+                        }
+                      }}
+                      placeholder={t('lib.searchPlaceholder')}
+                      aria-label={t('lib.searchPlaceholder')}
+                      className="w-full h-11 bg-white dark:bg-slate-900 border-2 border-accent/45 dark:border-accent/50 rounded-xl pl-11 pr-24 text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 shadow-xs focus:outline-none focus:border-accent focus:ring-4 focus:ring-accent/20 transition"
+                    />
+                    {searchQuery ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery('');
+                          librarySearchRef.current?.focus();
+                        }}
+                        title={lang === 'ru' ? 'Очистить (Esc)' : 'Clear (Esc)'}
+                        aria-label={lang === 'ru' ? 'Очистить поиск' : 'Clear search'}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    ) : (
+                      <kbd className="hidden sm:inline-flex absolute right-3 top-1/2 -translate-y-1/2 items-center h-6 px-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-[11px] font-mono text-slate-500 dark:text-slate-400 pointer-events-none">
+                        Ctrl+F
+                      </kbd>
+                    )}
+                  </div>
+                  {searchQuery.trim() && (
+                    <span className="shrink-0 text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums" data-testid="library-search-count">
+                      {lang === 'ru' ? 'Найдено: ' : 'Found: '}
+                      {formatCount(filteredGames.length, locale)}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -3789,16 +3930,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     </select>
                   </div>
 
-                  <div className="relative w-full sm:w-52">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder={t('lib.searchPlaceholder')}
-                      className="w-full h-8 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg pl-8 pr-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
-                    />
-                  </div>
                 </div>
               </div>
 

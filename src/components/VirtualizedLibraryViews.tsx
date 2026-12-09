@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ConsolePlaceholder } from './ConsolePlaceholder';
 import { ArrowDown, ArrowUp, CheckCircle2, CheckSquare, FolderPlus, Layers, LibraryBig, Pencil, Plus } from 'lucide-react';
 import type { EnrichedBuildGame } from '../utils/buildsAndConverterEngine';
 import { getActiveLanguage, localizeGenre, localizeStoredStatus, tfStatic, tStatic, useI18n } from '../i18n/translations';
@@ -241,11 +242,8 @@ const MemoGridCard = React.memo<MemoGridCardProps>(
               className={`absolute inset-0 w-full h-full ${fit} ${current.kind === 'marquee' ? 'p-3' : ''}`}
             />
           )}
-          {!current && (
-            <div className="absolute inset-0 flex items-center justify-center p-3 text-center text-sm font-semibold text-slate-500 dark:text-slate-400">
-              {game.title}
-            </div>
-          )}
+          {/* Нет картинки: заглушка консоли под выбранный вид, без названия. / No picture: console placeholder, no title. */}
+          {!current && <ConsolePlaceholder consoleShort={game.consoleShort} consoleName={game.console} kind={mediaKind} />}
           <div className="relative z-10 flex items-center justify-between text-[10px] font-mono">
             <span
               className="px-1.5 py-0.5 rounded bg-slate-900/80 text-white font-semibold truncate min-w-0"
@@ -377,6 +375,7 @@ function CompactThumb({ game, kind, fallback }: { game: EnrichedBuildGame; kind:
           className={`absolute inset-0 w-full h-full ${current.kind === 'marquee' || kind === 'marquee' ? 'object-contain' : 'object-cover'}`}
         />
       )}
+      {!current && <ConsolePlaceholder consoleShort={game.consoleShort} consoleName={game.console} kind={kind} size="thumb" />}
     </span>
   );
 }
