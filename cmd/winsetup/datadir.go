@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // DataDirEnv names the environment variable with the data folder.
@@ -50,9 +51,97 @@ func cleanDataDir(s string) string {
 	return filepath.Clean(s)
 }
 
-// DataDirOverride is the custom data folder for this process, or "".
+// Портабельная версия хранит всё рядом с exe, в папке AegisROM-data: базу-кеш, настройки,
+// профиль окна (выданные папки). Раньше она открывала данные установленной версии из
+// %APPDATA%\AegisROM и показывала чужую базу.
+// Портабельной считается exe, в имени которого есть «portable», или exe, рядом с которым лежит
+// portable.txt или уже есть папка AegisROM-data. Если рядом с exe писать нельзя (Program Files,
+// только чтение), данные остаются в %APPDATA%.
+//
+// The portable build keeps everything next to the exe, in AegisROM-data: the cache database,
+// settings, the window profile (granted folders). It used to open the installed version's data
+// in %APPDATA%\AegisROM and show that library. An exe is portable when its name contains
+// "portable", or portable.txt or an AegisROM-data folder sits next to it. When the exe folder is
+// not writable, data stays in %APPDATA%.
+
+// PortableDataDirName is the data folder next to a portable exe.
+const PortableDataDirName = "AegisROM-data"
+
+// PortableMarkerName next to any exe switches it to portable mode.
+const PortableMarkerName = "portable.txt"
+
+// PortableDataDirFor returns the portable data folder for exePath, or "" when the exe is not
+// portable. exists reports whether a path exists (injected for tests).
+func PortableDataDirFor(exePath string, exists func(string) bool) string {
+	exePath = strings.TrimSpace(exePath)
+	if exePath == "" {
+		return ""
+	}
+	dir := filepath.Dir(exePath)
+	data := filepath.Join(dir, PortableDataDirName)
+	name := strings.ToLower(filepath.Base(exePath))
+	if strings.Contains(name, "portable") || exists(filepath.Join(dir, PortableMarkerName)) || exists(data) {
+		return data
+	}
+	return ""
+}
+
+func pathExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// dirWritable creates dir if needed and checks that a file can be written there.
+func dirWritable(dir string) bool {
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return false
+	}
+	probe := filepath.Join(dir, ".aegis-write-test")
+	if err := os.WriteFile(probe, []byte("ok"), 0644); err != nil {
+		return false
+	}
+	_ = os.Remove(probe)
+	return true
+}
+
+var (
+	portableOnce sync.Once
+	portableDir  string
+)
+
+// PortableDataDir is the data folder of this process when it runs as the portable build, or "".
+func PortableDataDir() string {
+	portableOnce.Do(func() {
+		exe, err := os.Executable()
+		if err != nil {
+			return
+		}
+		if d := PortableDataDirFor(exe, pathExists); d != "" && dirWritable(d) {
+			portableDir = d
+		}
+	})
+	return portableDir
+}
+
+// DataDirOverride is the custom data folder for this process, or "": --data-dir, then
+// AEGISROM_DATA_DIR, then the portable folder next to the exe.
 func DataDirOverride() string {
-	return ParseDataDirOverride(os.Args[1:], os.Getenv(DataDirEnv))
+	if d := ParseDataDirOverride(os.Args[1:], os.Getenv(DataDirEnv)); d != "" {
+		return d
+	}
+	return PortableDataDir()
+}
+
+// DataDirMode says where this process keeps its data: "custom" (--data-dir or the variable),
+// "portable" (next to the exe) or "installed" (%APPDATA%\AegisROM).
+func DataDirMode() string {
+	if ParseDataDirOverride(os.Args[1:], os.Getenv(DataDirEnv)) != "" {
+		return "custom"
+	}
+	if PortableDataDir() != "" {
+		return "portable"
+	}
+	return "installed"
 }
 
 // IsCustomDataDir reports whether the app runs on a separate data profile.

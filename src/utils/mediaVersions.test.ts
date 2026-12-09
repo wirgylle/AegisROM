@@ -233,8 +233,9 @@ test('a stub main file is not kept as a version; the new image goes in', async (
   const r = await offerMediaVersion(root, m, stem, 'image', png(512, 512, 2), { source: 'libretro' }, PSX, { primaryValid: false });
   assert.equal(r.added, true);
   assert.equal(m.items[stem].image!.versions.length, 1);
-  const images = await root.getDirectoryHandle('images');
-  assert.ok(await images.getFileHandle(`${stem}-image.png`));
+  // Новый файл — в папку вида boxes/ под именем рома. / A new file goes to boxes/ under the ROM name.
+  const boxes = await root.getDirectoryHandle('boxes');
+  assert.ok(await boxes.getFileHandle(`${stem}.png`));
 });
 
 test('versions follow a renamed ROM', async () => {

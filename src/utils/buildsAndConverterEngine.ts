@@ -1153,6 +1153,8 @@ export const THEMATIC_BUILD_PRESETS: ThematicBuildPreset[] = [
 // ============================================================================
 // TARGET HARDWARE / EMULATOR PROFILES & FORMAT CONVERSION RULES
 // ============================================================================
+// .cso и PBP не по умолчанию (решение №19): maxcso/PSX2PSP приложение не вызывает, файлы копировались как есть.
+// .cso and PBP are not defaults: the app does not run maxcso/PSX2PSP, files used to be copied as is.
 export const TARGET_SYSTEM_PROFILES: TargetSystemProfile[] = [
   {
     id: 'r36s_arkos',
@@ -1166,7 +1168,7 @@ export const TARGET_SYSTEM_PROFILES: TargetSystemProfile[] = [
     gamelistFormat: 'emulationstation_xml',
     defaultFormats: {
       PSX: '.chd',
-      PSP: '.cso',
+      PSP: '.iso',
       GENESIS: '.md',
       SNES: '.sfc',
       NES: '.nes',
@@ -1223,8 +1225,8 @@ export const TARGET_SYSTEM_PROFILES: TargetSystemProfile[] = [
     mediaFolders: ['ICON0'],
     gamelistFormat: 'none',
     defaultFormats: {
-      PSX: '.pbp',
-      PSP: '.cso',
+      PSX: '.iso',
+      PSP: '.iso',
       GENESIS: '.zip',
       SNES: '.zip',
       NES: '.zip',
@@ -1253,7 +1255,7 @@ export const TARGET_SYSTEM_PROFILES: TargetSystemProfile[] = [
     gamelistFormat: 'miyoo_xml',
     defaultFormats: {
       PSX: '.chd',
-      PSP: '.cso',
+      PSP: '.iso',
       GENESIS: '.md',
       SNES: '.sfc',
       NES: '.nes',

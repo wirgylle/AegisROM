@@ -161,6 +161,7 @@ const mediaDirCache = new Map<string, any>();
 export function setActiveStorageLayout(layout: ActiveStorageLayout | null): void {
   active = layout;
   mediaDirCache.clear();
+  pathLayoutCache.clear();
   listeners.forEach((fn) => fn());
 }
 
@@ -173,6 +174,44 @@ export function subscribeStorageLayout(fn: () => void): () => void {
   return () => {
     listeners.delete(fn);
   };
+}
+
+// ---------- запрет записи без корня базы / no writes without the library root ----------
+// Решение Valentin (2026-12-08, план 1.1): база «Папки рядом», а корень в сеансе не включён (нет доступа) —
+// файловые операции запрещены с понятным сообщением, а не идут молча как «отдельные папки».
+// A "folders side by side" library whose root is not switched on in this session: file operations are
+// refused with a clear message instead of silently running as separate folders.
+
+let layoutBlockCheck: (() => string | null) | null = null;
+
+/** App сообщает, почему запись запрещена (имя корня) или null. / App registers why writes are refused. */
+export function setLayoutWriteGuard(fn: (() => string | null) | null): void {
+  layoutBlockCheck = fn;
+  mediaDirCache.clear();
+}
+
+/** Имя недоступного корня базы, если запись сейчас запрещена, иначе null. / The unavailable root, or null. */
+export function layoutWriteBlocked(): string | null {
+  if (active) return null;
+  try {
+    return layoutBlockCheck ? layoutBlockCheck() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Компоновка базы для записи в aegisrom_db.json. / The library layout stored in aegisrom_db.json. */
+export interface LibraryLayoutInfo {
+  mode: StorageMode;
+  /** Имя корня (единая папка) или папки библиотеки. / The root (single folder) or library folder name. */
+  root: string;
+  catalogMode?: string;
+}
+
+/** Компоновка текущей базы: единая папка — по активной раскладке. / The current library layout. */
+export function currentLibraryLayout(libraryName: string, catalogMode?: string): LibraryLayoutInfo {
+  if (active) return { mode: 'unified', root: String(active.root?.name || ''), catalogMode: active.marker?.catalogMode || catalogMode };
+  return { mode: 'separate', root: libraryName, ...(catalogMode ? { catalogMode } : {}) };
 }
 
 /** Папка раскладки или null в режиме «Отдельные папки». / A layout folder, or null in separate mode. */
@@ -191,41 +230,206 @@ export function libraryDbDirFor(handle: any): any {
   return layoutDir('base') || handle;
 }
 
+
+// ---------- «Отдельные папки»: медиа в <консоль>/media / separate folders: media in <console>/media ----------
+// Решение Valentin (2026-12-08): схема хранения базы не зависит от прошивок. В «Отдельных папках» медиа
+// лежит в <папка консоли>/media/<вид>/… (D:\Roms\psx\media), вложенные папки ромов (hackroms, папки
+// многодисковых) — media/<их путь>. Раскладки устройств (images/, marquees/ рядом с ромами) делает
+// только выгрузка сборки.
+// Valentin's decision: the library layout does not depend on firmware. In separate folders media lives in
+// <console folder>/media/<kind>/…; device layouts are produced only by the build export.
+
+export const SEPARATE_MEDIA_DIR = 'media';
+
+let separateRomsRoot: (() => any | null) | null = null;
+let consoleNameOf: ((name: string) => string | null) | null = null;
+
+/** App сообщает корень ромов библиотеки и консоль по имени папки. / App registers the ROM root and console names. */
+export function setSeparateMediaResolvers(romsRoot: (() => any | null) | null, consoleOf: ((name: string) => string | null) | null): void {
+  separateRomsRoot = romsRoot;
+  consoleNameOf = consoleOf;
+  mediaDirCache.clear();
+}
+
+/** Папка консоли для папки рома и путь рома внутри неё. / The console folder for a ROM folder and the rest of the path. */
+async function separateConsoleOf(romDir: any): Promise<{ consoleDir: any; rest: string[] } | null> {
+  const root = separateRomsRoot?.() || null;
+  const isConsole = (n: string) => Boolean(consoleNameOf && consoleNameOf(String(n || '').toLowerCase()));
+  const segs = root ? await resolveUnder(root, romDir) : null;
+  if (root && segs) {
+    let idx = -2;
+    for (let i = segs.length - 1; i >= 0; i--) {
+      if (isConsole(segs[i])) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx === -2 && isConsole(root.name)) idx = -1;
+    if (idx > -2) {
+      let cur = root;
+      try {
+        for (let i = 0; i <= idx; i++) cur = await cur.getDirectoryHandle(segs[i]);
+        return { consoleDir: cur, rest: segs.slice(idx + 1) };
+      } catch {}
+    }
+  }
+  // Консоль не найдена: папка рома сама папка консоли, только если её имя — консоль (или имена консолей
+  // не заданы). Иначе места по компоновке нет — не писать (00-storage-order, 0.3 п.3).
+  // No console found: the ROM folder is the console only when its name is one; otherwise there is no place.
+  if (consoleNameOf && !isConsole(romDir?.name)) return null;
+  return { consoleDir: romDir, rest: [] };
+}
+
+/** <консоль>/media/<путь>: с create создаётся, без create — null, если её нет. / <console>/media/<path>. */
+async function separateMediaHome(romDir: any, create: boolean): Promise<any | null> {
+  const found = await separateConsoleOf(romDir);
+  if (!found) return null;
+  const { consoleDir, rest } = found;
+  const path = [SEPARATE_MEDIA_DIR, ...mirrorMediaSegments(rest)];
+  const key = `sep|${create ? 1 : 0}|${typeof consoleDir?.path === 'string' ? consoleDir.path : ''}|${String(consoleDir?.name || '')}|${path.join('/')}`.toLowerCase();
+  if (typeof consoleDir?.path === 'string' && consoleDir.path) {
+    const hit = mediaDirCache.get(key);
+    if (hit) return hit;
+  }
+  let cur = consoleDir;
+  try {
+    for (const seg of path) cur = await cur.getDirectoryHandle(seg, create ? { create: true } : undefined);
+  } catch {
+    return null;
+  }
+  if (typeof consoleDir?.path === 'string' && consoleDir.path) mediaDirCache.set(key, cur);
+  return cur;
+}
+
 /** Путь медиа для папки рома: тот же путь под media/. / Media path for a ROM folder: the same path under media/. */
 export function mirrorMediaSegments(romSegments: string[]): string[] {
   return romSegments.filter((s) => s && s !== '.' && s !== '..');
 }
 
+// ---------- компоновка по самой папке / the layout from the folder itself ----------
+// Компоновка — свойство базы, а не сеанса (00-storage-order, правило Valentin 2026-12-08). Если ром лежит
+// в <корень>/roms/…, а у корня есть метка aegisrom-layout.json, медиа идёт в <корень>/media/<тот же путь>,
+// даже когда единая папка в сеансе не включилась. Так медиа больше не уезжает рядом с ромом.
+// The layout belongs to the library, not the session: a ROM under <root>/roms/… with the marker in <root>
+// gets its media in <root>/media/<same path> even when the single folder is not switched on in this session.
+
+/** Родительская папка: у своего окна — по пути, у памяти тестов — parent. / The parent folder, when it can be known. */
+export async function parentDirOf(dir: any): Promise<any | null> {
+  if (!dir) return null;
+  if (dir.parent && typeof dir.parent === 'object' && dir.parent.kind === 'directory') return dir.parent;
+  if (dir.__aegisNativeFs && typeof dir.path === 'string' && dir.path) {
+    const p = dir.path.replace(/[\\/]+$/, '');
+    const cut = Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/'));
+    if (cut <= 0) return null;
+    let parentPath = p.slice(0, cut);
+    if (/^[A-Za-z]:$/.test(parentPath)) parentPath += '\\';
+    const name = parentPath.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || parentPath;
+    try {
+      const Ctor = dir.constructor;
+      return new Ctor(parentPath, name);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+const MAX_LAYOUT_CLIMB = 12;
+const pathLayoutCache = new Map<string, Promise<{ root: any; segs: string[] } | null>>();
+
 /**
- * Папка, где лежит медиа рома из romDir. В единой папке — media/<путь romDir от roms/>,
- * иначе сама romDir (медиа рядом с ромом, как раньше). Без create и без зеркальной папки
- * возвращает romDir, чтобы старое медиа рядом с ромом продолжало находиться.
- * The folder holding media for ROMs in romDir. In single-folder mode media/<romDir path
- * under roms/>, otherwise romDir itself (media next to the ROM, as before). Without create
- * and with no mirror folder yet it returns romDir, so old media next to ROMs is still found.
+ * Корень единой папки, в roms/ которой лежит romDir, и путь от roms/. null — не видно или не единая папка.
+ * The single-folder root whose roms/ holds romDir, and the path under roms/. null when unknown.
+ */
+export async function layoutRootOfDir(romDir: any): Promise<{ root: any; segs: string[] } | null> {
+  if (!romDir) return null;
+  const key = typeof romDir.path === 'string' && romDir.path ? romDir.path.replace(/\\/g, '/').toLowerCase() : '';
+  if (key) {
+    const hit = pathLayoutCache.get(key);
+    if (hit) return hit;
+  }
+  const run = (async () => {
+    const names: string[] = [];
+    let cur: any = romDir;
+    for (let i = 0; i < MAX_LAYOUT_CLIMB && cur; i++) {
+      const parent = await parentDirOf(cur);
+      if (!parent) return null;
+      if (String(cur.name || '').toLowerCase() === 'roms' && (await readMarker(parent))) {
+        return { root: parent, segs: names.reverse() };
+      }
+      names.push(String(cur.name || ''));
+      cur = parent;
+    }
+    return null;
+  })().catch(() => null);
+  if (key) pathLayoutCache.set(key, run);
+  return run;
+}
+
+/** media/<segs> корня: с create создаётся, иначе null, если нет. / <root>/media/<segs>. */
+async function mediaUnderRoot(root: any, segs: string[], create: boolean): Promise<any | null> {
+  let cur = root;
+  try {
+    for (const seg of ['media', ...mirrorMediaSegments(segs)]) {
+      cur = await cur.getDirectoryHandle(seg, create ? { create: true } : undefined);
+    }
+    return cur;
+  } catch {
+    return null;
+  }
+}
+
+/** Путь romDir от roms/ активной единой папки или null. / romDir path under the active roms/, or null. */
+async function activeRomsSegs(romDir: any): Promise<string[] | null> {
+  const layout = active;
+  if (!layout || !layout.dirs.roms || !layout.dirs.media) return null;
+  return resolveUnder(layout.dirs.roms, romDir);
+}
+
+/**
+ * Папка медиа рома по компоновке базы. Никогда не папка рома.
+ * Единая папка: media/<путь от roms/>; ром в roms/ другой единой папки (метка у корня) — её media/;
+ * отдельные папки: <консоль>/media/<путь>. null — места по компоновке нет (или нет папки без create).
+ * The ROM media folder by the library layout. Never the ROM folder itself; null when there is none.
+ */
+async function layoutMediaDir(romDir: any, create: boolean): Promise<any | null> {
+  if (!romDir) return null;
+  // Корень базы «Папки рядом» не включён: писать некуда. / The single-folder root is off: nowhere to write.
+  if (create && layoutWriteBlocked()) return null;
+  const layout = active;
+  const segs = await activeRomsSegs(romDir);
+  if (layout && segs) {
+    const path = mirrorMediaSegments(segs);
+    const key = `${create ? 'c' : 'r'}|${path.join('/').toLowerCase()}`;
+    const cached = mediaDirCache.get(key);
+    if (cached) return cached;
+    let cur = layout.dirs.media;
+    try {
+      for (const seg of path) cur = await cur.getDirectoryHandle(seg, create ? { create: true } : undefined);
+    } catch {
+      return null;
+    }
+    mediaDirCache.set(key, cur);
+    return cur;
+  }
+  const byPath = await layoutRootOfDir(romDir);
+  if (byPath) return mediaUnderRoot(byPath.root, byPath.segs, create);
+  if (layout) return null; // единая папка включена, а ром вне её roms/ — не пишем / outside the active roms/
+  return separateMediaHome(romDir, create);
+}
+
+/**
+ * Папка, где лежит медиа рома из romDir (для чтения). Без папки медиа по компоновке возвращает
+ * romDir, чтобы старое медиа рядом с ромом находилось. С create — только папка по компоновке или null:
+ * писать в папку рома нельзя (00-storage-order, 0.3 п.3).
+ * Where the media of ROMs in romDir lives (for reading): romDir when there is no layout media folder,
+ * so old media next to ROMs is still found. With create: only the layout folder, or null.
  */
 export async function mediaHomeFor(romDir: any, opts: { create?: boolean } = {}): Promise<any> {
-  const layout = active;
-  if (!layout || !romDir || !layout.dirs.media || !layout.dirs.roms) return romDir;
-  let segs: string[] | null = null;
-  try {
-    segs = typeof layout.dirs.roms.resolve === 'function' ? await layout.dirs.roms.resolve(romDir) : null;
-  } catch {
-    segs = null;
-  }
-  if (!segs) return romDir;
-  const path = mirrorMediaSegments(segs);
-  const key = path.join('/').toLowerCase();
-  const cached = mediaDirCache.get(key);
-  if (cached) return cached;
-  let cur = layout.dirs.media;
-  try {
-    for (const seg of path) cur = await cur.getDirectoryHandle(seg, opts.create ? { create: true } : undefined);
-  } catch {
-    return romDir;
-  }
-  mediaDirCache.set(key, cur);
-  return cur;
+  if (!romDir) return romDir;
+  const dir = await layoutMediaDir(romDir, Boolean(opts.create));
+  if (dir) return dir;
+  return opts.create ? null : romDir;
 }
 
 /** Путь папки относительно другой или null, если она не внутри. / A folder path under another, or null. */
@@ -267,21 +471,30 @@ export async function mediaSearchDirsFor(romDir: any): Promise<any[]> {
 }
 
 /**
- * Куда писать медиа рома. В единой папке — только media/<путь от roms/>. Если ром лежит вне
- * roms/ (старое место, папка-источник мастера), возвращает null: медиа туда не пишем, иначе оно
- * уезжает обратно в старую базу. Без единой папки — папка рома, как раньше.
- * Where to write a ROM's media. In single-folder mode only media/<path under roms/>. A ROM outside
- * roms/ (an old location, the wizard source) gives null: media is not written there, or it would
- * go back into the old library. Without a single folder the ROM folder, as before.
+ * Куда писать медиа рома: только папка по компоновке базы (media/<путь от roms/> единой папки или
+ * <консоль>/media отдельных папок). Места нет (ром вне roms/, консоль не понять) — null: не писать.
+ * Запасного места «рядом с ромом» нет.
+ * Where to write a ROM's media: only the library layout folder. null when there is none: do not write.
  */
 export async function mediaWriteDirFor(romDir: any): Promise<any | null> {
-  if (!romDir) return null;
+  return layoutMediaDir(romDir, true);
+}
+
+/**
+ * Папка медиа рома для записи и проверки «уже на месте» без подмены на папку рома.
+ * С create создаётся, без create null, если её ещё нет; места по компоновке нет — null.
+ * The ROM media folder for writing and the "already there" check, never the ROM folder.
+ */
+export async function mediaMirrorDirFor(romDir: any, create: boolean): Promise<any | null> {
+  return layoutMediaDir(romDir, create);
+}
+
+/** Ром вне roms/ активной единой папки и вне любой другой единой папки. / A ROM outside any roms/. */
+export async function isOutsideLayoutRoms(romDir: any): Promise<boolean> {
   const layout = active;
-  if (!layout || !layout.dirs.roms || !layout.dirs.media) return romDir;
-  const segs = await resolveUnder(layout.dirs.roms, romDir);
-  if (!segs) return null;
-  const home = await mediaHomeFor(romDir, { create: true });
-  return home && home !== romDir ? home : null;
+  if (!layout || !layout.dirs.roms || !layout.dirs.media || !romDir) return false;
+  if ((await activeRomsSegs(romDir)) !== null) return false;
+  return (await layoutRootOfDir(romDir)) === null;
 }
 
 /**
@@ -360,4 +573,99 @@ export async function writeThemeCache(key: string, label: string, bytes: Uint8Ar
   } catch {
     return false;
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Служебные данные приложения в единой папке: base/<вид>/<путь от roms/ или media/>.
+// Раньше они лежали скрытыми папками в roms/ и media/ (.aegis-saves, .aegis-media) и уезжали
+// вместе с ромами в сборки и бэкапы. В «Отдельных папках» стандартного места нет — там старые имена.
+// App service data in the single folder: base/<kind>/<path under roms/ or media/>. It used to sit
+// in hidden folders inside roms/ and media/ and travelled with ROMs into builds and backups. In
+// "Separate folders" there is no standard place, so the old names stay there.
+// ---------------------------------------------------------------------------------------------
+
+export type ServiceDirKind = 'saves-history' | 'media-versions';
+
+/**
+ * Папка служебных данных для папки рома (или медиа). inLayout=false — папка не в единой папке,
+ * пусть вызывающий пользуется старым местом. dir=null — в единой папке, но папки ещё нет.
+ * The service data folder for a ROM (or media) folder. inLayout=false: not in the single folder,
+ * the caller uses the old place. dir=null: in the single folder but the folder does not exist yet.
+ */
+export async function serviceDirFor(
+  dir: any,
+  kind: ServiceDirKind,
+  opts: { create?: boolean } = {}
+): Promise<{ inLayout: boolean; dir: any | null }> {
+  const layout = active;
+  if (!layout || !dir || !layout.dirs.base) return { inLayout: false, dir: null };
+  let segs = await resolveUnder(layout.dirs.roms, dir);
+  if (!segs) segs = await resolveUnder(layout.dirs.media, dir);
+  if (!segs) return { inLayout: false, dir: null };
+  let cur = layout.dirs.base;
+  try {
+    for (const seg of [kind, ...segs]) cur = await cur.getDirectoryHandle(seg, opts.create ? { create: true } : undefined);
+  } catch {
+    return { inLayout: true, dir: null };
+  }
+  return { inLayout: true, dir: cur };
+}
+
+/**
+ * Переносит содержимое старой папки в новую (файлы не затираются) и удаляет старую.
+ * Moves an old folder's contents into the new one (no overwrites) and removes the old one.
+ */
+export async function moveDirContents(from: any, to: any): Promise<number> {
+  let moved = 0;
+  for await (const e of from.values()) {
+    const name = String(e.name);
+    if (e.kind === 'directory') {
+      moved += await moveDirContents(e, await to.getDirectoryHandle(name, { create: true }));
+      continue;
+    }
+    let exists = false;
+    try {
+      await to.getFileHandle(name);
+      exists = true;
+    } catch {}
+    if (exists) continue;
+    const file = await e.getFile();
+    const fh = await to.getFileHandle(name, { create: true });
+    const w = await fh.createWritable();
+    await w.write(await file.arrayBuffer());
+    await w.close();
+    moved++;
+  }
+  return moved;
+}
+
+/**
+ * Служебная папка вида kind для dir с переносом старой скрытой папки legacyName (если есть).
+ * Вне единой папки — dir/legacyName, как раньше. null — папки нет и create=false.
+ * The kind service folder for dir, moving the old hidden legacyName folder in (if any).
+ * Outside the single folder dir/legacyName, as before. null: no folder and create=false.
+ */
+export async function serviceDirWithLegacy(
+  dir: any,
+  kind: ServiceDirKind,
+  legacyName: string,
+  create: boolean
+): Promise<any | null> {
+  let legacy: any = null;
+  try {
+    legacy = await dir.getDirectoryHandle(legacyName);
+  } catch {}
+  const svc = await serviceDirFor(dir, kind, { create: create || Boolean(legacy) });
+  if (!svc.inLayout) {
+    if (legacy) return legacy;
+    if (!create) return null;
+    return dir.getDirectoryHandle(legacyName, { create: true });
+  }
+  if (legacy && svc.dir) {
+    try {
+      await moveDirContents(legacy, svc.dir);
+      await dir.removeEntry(legacyName, { recursive: true });
+    } catch {}
+  }
+  return svc.dir;
 }

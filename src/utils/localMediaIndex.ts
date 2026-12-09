@@ -2,16 +2,19 @@
 // (Skraper, ES-DE, Batocera, RetroBat и т. п.). Ищем в выбранной папке подпапку консоли
 // (по имени папки ромов или коду системы), читаем её gamelist.xml и раскладку media-папок,
 // и для каждого рома находим файлы по слотам: боксарт, скриншот, логотип, видео.
-// Ничего не скачивается: файлы копируются в images/, marquees/, videos/ рядом с ромами.
+// Ничего не скачивается: найденные файлы копируются в папки видов медиа базы (по компоновке, см.
+// src/core/mediaTarget.ts); рядом с ромами ничего не создаётся. Модуль только ищет и читает.
 //
 // "Ready-made media" source: images and videos another program already downloaded
 // (Skraper, ES-DE, Batocera, RetroBat…). In the chosen folder we find the console subfolder
 // (by the ROM folder name or the system code), read its gamelist.xml and media folder layout,
-// and for each ROM find files per slot. Nothing is downloaded: files are copied next to the ROMs.
+// and for each ROM find files per slot. Nothing is downloaded: found files are copied into the
+// library's media kind folders by layout; nothing is created next to the ROMs.
 
 import { normalizeGamelistPath, parseGamelistEntries, unescapeXml } from './gamelistXml.ts';
 import type { MediaSlot } from './scrapePlan';
 import { isNonCoverDir } from './skraperMedia.ts';
+import { openLazyFile } from './diskFile.ts';
 
 // Минимум интерфейса File System Access, который нам нужен (и нативный шим, и браузер).
 // The File System Access subset we need (both the native shim and the browser).
@@ -308,7 +311,7 @@ export async function readLocalMedia(
   let path = entry.path;
   let viaLink = false;
   for (let hop = 0; hop <= 4; hop++) {
-    const buf = await (await handle.getFile()).arrayBuffer();
+    const buf = await (await openLazyFile(handle)).arrayBuffer();
     const target = symlinkTarget(buf);
     if (!target) return { status: 'ok', buf, viaLink };
     const next = joinLinkPath(path, target);

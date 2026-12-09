@@ -187,11 +187,11 @@ test('planExtrasSort ties every kind to the renamed library ROMs', async () => {
   let plan = await planExtrasSort(oldPlace(), { roms: ROMS, isRomFile: isRom, hasService: (k) => k === 'bios' });
   plan = await markExistingState(plan, dest);
   const by = (rel: string) => plan.items.find((i) => i.rel === rel)!;
-  assert.deepEqual(by('snes/media/maps/Chrono Trigger (USA).png').target, { base: 'media', segs: ['images'], name: 'Chrono Trigger [USA]-map.png' });
+  assert.deepEqual(by('snes/media/maps/Chrono Trigger (USA).png').target, { base: 'media', segs: ['maps'], name: 'Chrono Trigger [USA].png' });
   assert.deepEqual(by('snes/media/manuals/Chrono Trigger (USA).pdf').target, { base: 'media', segs: ['manuals'], name: 'Chrono Trigger [USA].pdf' });
-  // media/images у Skraper — микс (как в «Упорядочить медиа»). / Skraper media/images is the mix.
-  assert.equal(by('snes/media/images/Chrono Trigger (USA).png').target?.name, 'Chrono Trigger [USA]-mix.png');
-  assert.equal(by('snes/media/videos/Chrono Trigger (USA).mp4').target?.name, 'Chrono Trigger [USA]-video.mp4');
+  // Папка = вид, имя = имя рома (как у Skraper). / Folder = kind, name = ROM name (like Skraper).
+  assert.deepEqual(by('snes/media/images/Chrono Trigger (USA).png').target, { base: 'media', segs: ['images'], name: 'Chrono Trigger [USA].png' });
+  assert.deepEqual(by('snes/media/videos/Chrono Trigger (USA).mp4').target, { base: 'media', segs: ['videos'], name: 'Chrono Trigger [USA].mp4' });
   assert.deepEqual(by('snes/Chrono Trigger (USA).srm').target, { base: 'romdir', segs: [], name: 'Chrono Trigger [USA].srm' });
   assert.deepEqual(by('snes/patch/Chrono Trigger (USA) [T-Rus].ips').target, { base: 'console', segs: ['patch'], name: 'Chrono Trigger (USA) [T-Rus].ips' });
   assert.deepEqual(by('snes/cheats/Chrono Trigger (USA).cht').target?.segs, ['cheats']);
@@ -200,7 +200,7 @@ test('planExtrasSort ties every kind to the renamed library ROMs', async () => {
   // gamelist.xml связывает smb.png с ромом. / gamelist.xml ties smb.png to its ROM.
   const smb = by('nes/media/screenshot/smb.png');
   assert.equal(smb.matchBy, 'gamelist');
-  assert.equal(smb.target?.name, 'Super Mario Bros. [World]-thumb.png');
+  assert.deepEqual(smb.target, { base: 'media', segs: ['screenshot'], name: 'Super Mario Bros. [World].png' });
   // Консоль из папки. Без папки — неоднозначно. / Console from the folder; without it, ambiguous.
   assert.equal(by('snes/media/images/Aladdin (USA).png').rom?.id, 'al-snes');
   assert.equal(by('images/Aladdin (USA).png').miss, 'ambiguous');
@@ -223,15 +223,15 @@ test('applyExtrasSort copies the ticked kinds, re-run finds them in place, move 
     move: false,
   });
   assert.equal(r1.copied, 8);
-  assert.ok(media.file('2_16bit/snes/images/Chrono Trigger [USA]-map.png'));
-  assert.ok(media.file('2_16bit/snes/images/Chrono Trigger [USA]-fanart.jpg'));
+  assert.ok(media.file('2_16bit/snes/maps/Chrono Trigger [USA].png'));
+  assert.ok(media.file('2_16bit/snes/fanart/Chrono Trigger [USA].jpg'));
   assert.ok(media.file('2_16bit/snes/manuals/Chrono Trigger [USA].pdf'));
   assert.ok(roms.file('2_16bit/snes/Chrono Trigger [USA].srm'));
   assert.ok(roms.file('2_16bit/snes/patch/Chrono Trigger (USA) [T-Rus].ips'));
   assert.ok(roms.file('2_16bit/snes/cheats/Chrono Trigger (USA).cht'));
   assert.ok(roms.file('2_16bit/snes/hackroms/Chrono Trigger (Hack by X).sfc'));
   assert.ok(bios.file('scph1001.bin'));
-  assert.equal(media.file('2_16bit/snes/images/Chrono Trigger [USA]-image.png'), undefined, 'covers were not ticked');
+  assert.equal(media.file('2_16bit/snes/boxes/Chrono Trigger [USA].png'), undefined, 'covers were not ticked');
 
   // Повтор: всё уже на месте. / Re-run: everything is in place.
   const again = await markExistingState(await planExtrasSort(src, { roms: ROMS, isRomFile: isRom, hasService: (k) => k === 'bios' }), dest);
@@ -244,7 +244,7 @@ test('applyExtrasSort copies the ticked kinds, re-run finds them in place, move 
 
 test('a different file under the same name follows the policy and is not removed when kept', async () => {
   const { media, dest } = library();
-  media.put('2_16bit/snes/images/Chrono Trigger [USA]-map.png', [1, 1, 1]);
+  media.put('2_16bit/snes/maps/Chrono Trigger [USA].png', [1, 1, 1]);
   const src = oldPlace();
   const plan = await markExistingState(await planExtrasSort(src, { roms: ROMS, isRomFile: isRom }), dest);
   assert.equal(plan.items.find((i) => i.category === 'maps')!.state, 'differ');
@@ -254,4 +254,60 @@ test('a different file under the same name follows the policy and is not removed
   assert.ok(src.file('snes/media/maps/Chrono Trigger (USA).png'));
   const r3 = await applyExtrasSort(plan, dest, { categories: new Set(['maps']), policy: 'keep_both', move: false });
   assert.equal(r3.keptBoth, 1);
+});
+
+// Папка Skraper у Valentin (F:\BDRoms\gb): выбрана сама папка консоли, к именам дописан md5,
+// карты «Игра_map001 <md5>», медиа хаков в media/<вид>/hackroms/.
+// Valentin's Skraper folder: the console folder itself is picked, md5 appended to names.
+test('a picked console folder with Skraper hash names ties manuals, maps and covers', async () => {
+  const GB: ExtrasRom[] = [
+    { id: 'ai-gb', consoleCode: 'gb', stem: 'Adventure Island (USA)', title: 'Adventure Island', relativePath: '3_Portable/gb/Adventure Island (USA).gb' },
+    { id: 'ai-nes', consoleCode: 'nes', stem: 'Adventure Island (USA)', title: 'Adventure Island', relativePath: '1_8bit/nes/Adventure Island (USA).nes' },
+    { id: 'wl', consoleCode: 'gb', stem: 'Wario Land (World)', title: 'Wario Land', relativePath: '3_Portable/gb/Wario Land (World).gb' },
+    { id: 'aw', consoleCode: 'gb', stem: 'Alleyway (World)', title: 'Alleyway', relativePath: '3_Portable/gb/Alleyway (World).gb' },
+  ];
+  const src = new MemDir('gb');
+  src.put('media/manuals/Adventure Island (USA) EA6ABF2970410B3259F06DF1BF53D203.pdf', [0x25]);
+  src.put('media/maps/Wario Land (World)_map001 9FAE738F5548646A2EBA5A6072C11C90.png', PNG);
+  src.put('media/maps/Wario Land (World)_map002 9FAE738F5548646A2EBA5A6072C11C91.png', PNG);
+  src.put('media/boxes/Adventure Island (USA).png', PNG);
+  src.put('media/boxes/hackroms/Alleyway (World).png', PNG);
+  const isGb = (n: string) => /\.(gb|nes)$/i.test(n);
+  const plan = await planExtrasSort(src, { roms: GB, isRomFile: isGb });
+  const by = (rel: string) => plan.items.find((i) => i.rel === rel)!;
+  const man = by('media/manuals/Adventure Island (USA) EA6ABF2970410B3259F06DF1BF53D203.pdf');
+  assert.equal(man.rom?.id, 'ai-gb', 'console from the picked folder name, hash stripped');
+  assert.deepEqual(man.target, { base: 'media', segs: ['manuals'], name: 'Adventure Island (USA).pdf' });
+  assert.equal(by('media/maps/Wario Land (World)_map001 9FAE738F5548646A2EBA5A6072C11C90.png').target?.name, 'Wario Land (World).png');
+  assert.equal(by('media/maps/Wario Land (World)_map002 9FAE738F5548646A2EBA5A6072C11C91.png').target?.name, 'Wario Land (World)-map2.png');
+  assert.equal(by('media/boxes/Adventure Island (USA).png').rom?.id, 'ai-gb');
+  // Хак не затирает обложку оригинала. / A hack does not overwrite the original's cover.
+  assert.equal(by('media/boxes/hackroms/Alleyway (World).png').target, null);
+});
+
+test('neighbours settle the console when the path has none', async () => {
+  const R: ExtrasRom[] = [
+    { id: 'a', consoleCode: 'gb', stem: 'Alpha (USA)', title: '', relativePath: 'gb/Alpha (USA).gb' },
+    { id: 'b', consoleCode: 'gb', stem: 'Beta (USA)', title: '', relativePath: 'gb/Beta (USA).gb' },
+    { id: 'c', consoleCode: 'gb', stem: 'Gamma (USA)', title: '', relativePath: 'gb/Gamma (USA).gb' },
+    { id: 'd-gb', consoleCode: 'gb', stem: 'Delta (USA)', title: '', relativePath: 'gb/Delta (USA).gb' },
+    { id: 'd-gbc', consoleCode: 'gbc', stem: 'Delta (USA)', title: '', relativePath: 'gbc/Delta (USA).gbc' },
+  ];
+  const src = new MemDir('Skraper output');
+  for (const n of ['Alpha', 'Beta', 'Gamma', 'Delta']) src.put(`media/boxes/${n} (USA).png`, PNG);
+  const plan = await planExtrasSort(src, { roms: R, isRomFile: () => false });
+  assert.equal(plan.items.find((i) => i.rel === 'media/boxes/Delta (USA).png')!.rom?.id, 'd-gb');
+});
+
+test('media is not written for a ROM outside the library, and the report names the folders', async () => {
+  const { dest, media } = library();
+  const plan = await planExtrasSort(oldPlace(), { roms: ROMS, isRomFile: isRom });
+  const outside: ExtrasDest = { ...dest, isOutside: async (d: any) => d.name === 'nes' };
+  const checked = await markExistingState(plan, outside);
+  assert.equal(checked.items.find((i) => i.rel === 'nes/media/screenshot/smb.png')!.miss, 'outside');
+  const r = await applyExtrasSort(checked, outside, { categories: new Set(['maps', 'manuals', 'screens']), policy: 'keep_old', move: false });
+  assert.equal(r.copied, 2);
+  assert.equal(r.dests.reduce((n, d) => n + d.files, 0), 2);
+  assert.ok(r.bytes > 0);
+  assert.ok(media.file('2_16bit/snes/manuals/Chrono Trigger [USA].pdf'));
 });

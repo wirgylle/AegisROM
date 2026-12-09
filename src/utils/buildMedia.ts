@@ -14,6 +14,7 @@ import {
   splitRelativeMediaPath,
 } from './gamelistXml.ts';
 import { listMediaKindDirs } from './skraperMedia.ts';
+import { mediaSearchDirsFor } from '../core/storage.ts';
 import { type MediaKind, type MediaSet, mediaSetOf } from './mediaKinds.ts';
 
 export type BuildMediaKind = 'image' | 'thumbnail' | 'marquee' | 'video';
@@ -28,6 +29,9 @@ export interface BuildExportOptions {
   writeGamelist: boolean;
   /** Сохранения (.srm, .sav…) туда и обратно, см. utils/saveFiles.ts. / Saves both ways. */
   syncSaves: boolean;
+  /** Компоновка медиа на устройстве, выбранная в окне выгрузки (решение №7); пусто — как у профиля.
+   *  The device media layout picked in the export window; empty: the profile's own. */
+  mediaLayout?: MediaLayout;
 }
 
 export const DEFAULT_BUILD_EXPORT_OPTIONS: BuildExportOptions = {
@@ -172,6 +176,9 @@ const MEDIA_DIRS: Record<string, BuildMediaKind> = {
   boxarts: 'thumbnail',
   box2dfront: 'thumbnail',
   boxfront: 'thumbnail',
+  // Папка обложек Skraper у Valentin и раскладка базы (папка = вид). / Skraper covers folder, library layout.
+  boxes: 'thumbnail',
+  titlescreens: 'image',
   covers: 'thumbnail',
   cover: 'thumbnail',
   thumbnails: 'thumbnail',
@@ -226,7 +233,8 @@ export function classifyMediaFileName(
   const ext = extOf(fileName);
   const isVideo = VIDEO_EXTS.has(ext);
   if (!isVideo && !IMAGE_EXTS.has(ext)) return null;
-  let stem = stemOf(fileName);
+  // Хеш Skraper « <md5>» в конце имени не часть имени рома. / The Skraper « <md5>» hash is not part of the name.
+  let stem = stemOf(fileName).replace(/\s+[0-9a-f]{32}$/i, '').trim();
   let kind: BuildMediaKind | null = null;
   for (const [sfx, k] of SUFFIX_KIND) {
     if (stem.endsWith(sfx)) {
@@ -579,9 +587,19 @@ export async function resolveGameMedia(input: ResolveGameMediaInput): Promise<Pa
   }
   if (BUILD_MEDIA_KINDS.every((k) => out[k]) || !dir) return out;
 
-  const local = await index.find(dir, romFileName, extraStems, true);
-  for (const kind of BUILD_MEDIA_KINDS) {
-    if (!out[kind] && local[kind]) out[kind] = local[kind];
+  // Все места медиа рома по ядру путей: папка медиа базы (media/… или <консоль>/media), затем рядом с ромом.
+  // Every place of the ROM's media by the path core: the library media folder, then next to the ROM.
+  let dirs: any[] = [dir];
+  try {
+    const found = await mediaSearchDirsFor(dir);
+    if (found.length) dirs = found;
+  } catch {}
+  for (const d of dirs) {
+    const local = await index.find(d, romFileName, extraStems, true);
+    for (const kind of BUILD_MEDIA_KINDS) {
+      if (!out[kind] && local[kind]) out[kind] = local[kind];
+    }
+    if (BUILD_MEDIA_KINDS.every((k) => out[k])) break;
   }
   return out;
 }

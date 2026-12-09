@@ -3,6 +3,7 @@ import {
   Database,
   Wrench,
   Share2,
+  Package as PackageIcon,
   Gamepad2,
   Play,
   ExternalLink,
@@ -66,7 +67,7 @@ import {
   SETUP_EXE_FILENAME,
   ZIP_PKG_FILENAME,
 } from '../version';
-import { SmartBuildsAndConverterTab } from './SmartBuildsAndConverterTab';
+import { SmartBuildsAndConverterTab, type SelectedBuildInfo } from './SmartBuildsAndConverterTab';
 import { requestBuildStop } from '../utils/buildQueue';
 import {
   EnvironmentEmulatorsTab,
@@ -178,7 +179,7 @@ import type {
   SavedBuildRecord,
   SyncDiffEntry,
 } from '../types/aegis';
-import type { InstalledPortInfo } from './PortMasterTab';
+import { PortMasterTab, type InstalledPortInfo } from './PortMasterTab';
 import type { PortInstallResult } from '../utils/portMasterInstall';
 
 export type FigmaConceptId = 'concept_a_sidebar' | 'concept_b_split' | 'concept_c_workbench';
@@ -197,6 +198,9 @@ import { ManualButton } from './ManualViewer';
 import { AchievementsPanel } from './AchievementsPanel';
 import { OstPlayer } from './OstPlayer';
 import { MediaTidyModal, MediaTidyRunPanel } from './MediaTidyModal';
+import { DataLocationInfo } from './DataLocationInfo';
+import { DEMO_DB_IDS, LAST_ACTIVE_DB_KEY, pickStartDb } from '../core/dataLocation';
+import { buildLibraryFile, readLibraryFile, writeLibraryFile } from '../core/libraryFile';
 import { ExtrasSortPanel, type ExtrasSortHost } from './ExtrasSortPanel';
 import { BiosCleanupBadge } from './BiosCleanupBadge';
 import { isBiosRow } from '../utils/biosFilter';
@@ -208,6 +212,7 @@ import { nativePathOf } from '../utils/nativeFs';
 import { getVerifiedBiosFiles } from '../utils/biosScan';
 import { BufferPreviewList, BufferRunButton } from './BufferPreviewList';
 import type { BufferActionKind, BufferExistingPolicy } from '../utils/bufferConflicts';
+import { logLevelOf } from '../utils/logLevel';
 
 export interface MultiDiscEntry {
   id: string;
@@ -277,6 +282,8 @@ export interface UnifiedGameRow {
   // Хак / перевод / патч: вид, тег, язык перевода и описание отличий (utils/romHacks.ts).
   // Hack / translation / patch: kind, tag, translation language and what differs (utils/romHacks.ts).
   modKind?: string;
+  /** Дубль 1G1R или плохой дамп: в базе с пометкой (решение №15). / A 1G1R duplicate or bad dump, kept marked. */
+  dupStatus?: 'dup' | 'junk';
   modTag?: string;
   modLang?: string;
   modNote?: string;
@@ -367,6 +374,8 @@ interface FigmaConceptStudioProps {
   libraryPath?: string;
   onSelectLibraryPath?: () => void;
   onImportLibrary?: () => void;
+  /** Сверка: скопировать файлы источника в библиотеку по схеме. / Comparison: copy source files into the library. */
+  onCopyExternalRowsToLibrary?: (ids: string[]) => Promise<Record<string, { relativePath: string; fileName: string }>>;
   onExportLibrary?: () => void;
   romsCount?: number;
   scannedRows?: UnifiedGameRow[];
@@ -415,6 +424,8 @@ interface FigmaConceptStudioProps {
     rows: UnifiedGameRow[];
   } | null>;
   lastScanMode?: 'append' | 'replace';
+  /** Скан флешки или чужой папки: своя база вместо базы папки (решение №1). / A separate base for a foreign scan. */
+  scanTargetDb?: { id: string; name: string } | null;
   scanRevision?: number;
   onOrganizeCatalog?: (ids?: string[]) => void;
   onGroupMultiDiscFolders?: () => void;
@@ -454,7 +465,8 @@ interface FigmaConceptStudioProps {
   /** Редактор: скраппер только для этих ромов. / Editor: run the scraper for these ROMs only. */
   onEditorScrapeMedia?: (targetIds: string[]) => void;
   onMassSplitRoms?: (
-    splitMode: 'by_console' | 'alphabetical' | 'disc_vs_cartridge' | 'multidisc_subfolders'
+    splitMode: 'by_console' | 'alphabetical' | 'disc_vs_cartridge' | 'multidisc_subfolders',
+    targetIds?: string[]
   ) => void;
   onUndo?: () => void;
   canUndo?: boolean;
@@ -514,281 +526,7 @@ interface FigmaConceptStudioProps {
   ) => void;
 }
 
-function buildSampleDefaultGames(): UnifiedGameRow[] {
-  const mb = (v: string) => `${v} ${tStatic('size.mb')}`;
-  const gb = (v: string) => `${v} ${tStatic('size.gb')}`;
-  return [
-    {
-      id: 'g1',
-      title: 'Tekken 3',
-      oldFile: '000634 (World).chd',
-      cleanFile: 'Tekken 3.chd',
-      console: 'PlayStation 1',
-      consoleShort: 'PSX',
-      bitness: '32-bit',
-      region: 'RUS',
-      genre: 'Fighting',
-      year: 1998,
-      size: mb('418'),
-      crc32: '8F4E2C19',
-      serial: 'SLUS-00402',
-      emulator: 'DuckStation ★',
-      status: tStatic('xml.status.matched'),
-      boxArtUrl: 'https://thumbnails.libretro.com/Sony%20-%20PlayStation/Named_Boxarts/Tekken%203%20(USA).png',
-      videoUrl: 'https://archive.org/download/SonyPlaystationVideoSnaps/Tekken%203%20%28USA%29.mp4',
-    },
-    {
-      id: 'g2',
-      title: 'Legacy of Kain: Soul Reaver',
-      oldFile: '000001 (World).chd',
-      cleanFile: 'Legacy of Kain - Soul Reaver.chd',
-      console: 'PlayStation 1',
-      consoleShort: 'PSX',
-      bitness: '32-bit',
-      region: 'RUS',
-      genre: 'Adventure',
-      year: 1999,
-      size: mb('382'),
-      crc32: '3A91C04B',
-      serial: 'SLUS-00708',
-      emulator: 'DuckStation ★',
-      status: tStatic('xml.status.matched'),
-      boxArtUrl:
-        'https://thumbnails.libretro.com/Sony%20-%20PlayStation/Named_Boxarts/Legacy%20of%20Kain%20-%20Soul%20Reaver%20(USA).png',
-      videoUrl:
-        'https://archive.org/download/SonyPlaystationVideoSnaps/Legacy%20of%20Kain%20-%20Soul%20Reaver%20%28USA%29.mp4',
-    },
-    {
-      id: 'g3',
-      title: 'Castlevania: Symphony of the Night',
-      oldFile: '000089 (World).chd',
-      cleanFile: 'Castlevania - Symphony of the Night.chd',
-      console: 'PlayStation 1',
-      consoleShort: 'PSX',
-      bitness: '32-bit',
-      region: 'RUS',
-      genre: 'RPG / Adventure',
-      year: 1997,
-      size: mb('356'),
-      crc32: '7D12E801',
-      serial: 'SLUS-00067',
-      emulator: 'RetroArch (SwanStation)',
-      status: tStatic('app.scan.mediaCovered'),
-      boxArtUrl:
-        'https://thumbnails.libretro.com/Sony%20-%20PlayStation/Named_Boxarts/Castlevania%20-%20Symphony%20of%20the%20Night%20(USA).png',
-      videoUrl:
-        'https://archive.org/download/SonyPlaystationVideoSnaps/Castlevania%20-%20Symphony%20of%20the%20Night%20%28USA%29.mp4',
-    },
-    {
-      id: 'g4',
-      title: 'Comix Zone',
-      oldFile: 'Comix_Zone_RU.md',
-      cleanFile: 'Comix Zone (RUS).md',
-      console: 'Sega Mega Drive',
-      consoleShort: 'GENESIS',
-      bitness: '16-bit',
-      region: 'RUS',
-      genre: 'Action',
-      year: 1995,
-      size: mb('2.0'),
-      crc32: '9C02F11A',
-      serial: 'MK-1563',
-      emulator: 'RetroArch (Genesis Plus GX) ★',
-      status: tStatic('app.scan.keep1g1rReason'),
-      boxArtUrl:
-        'https://thumbnails.libretro.com/Sega%20-%20Mega%20Drive%20-%20Genesis/Named_Boxarts/Comix%20Zone%20(USA).png',
-      videoUrl:
-        'https://archive.org/download/genesissnaps/Comix%20Zone%20%28USA%29.mp4',
-    },
-    {
-      id: 'g5',
-      title: 'Metroid Fusion',
-      oldFile: '0042_Metroid_Fusion.gba',
-      cleanFile: 'Metroid Fusion.gba',
-      console: 'Game Boy Advance',
-      consoleShort: 'GBA',
-      bitness: '32-bit',
-      region: 'USA',
-      genre: 'Platformer',
-      year: 2002,
-      size: mb('8.0'),
-      crc32: '6B14E092',
-      serial: 'AGB-AMTE',
-      emulator: 'mGBA ★',
-      status: tStatic('app.scan.mediaCovered'),
-      boxArtUrl:
-        'https://thumbnails.libretro.com/Nintendo%20-%20Game%20Boy%20Advance/Named_Boxarts/Metroid%20Fusion%20(USA).png',
-      videoUrl:
-        'https://archive.org/download/gbasnaps/Metroid%20Fusion%20%28USA%29.mp4',
-    },
-    {
-      id: 'g6',
-      title: 'Gran Turismo 2',
-      oldFile: '000215 (World).chd',
-      cleanFile: 'Gran Turismo 2.chd',
-      console: 'PlayStation 1',
-      consoleShort: 'PSX',
-      bitness: '32-bit',
-      region: 'RUS',
-      genre: 'Racing',
-      year: 1999,
-      size: mb('512'),
-      crc32: '4E81A20C',
-      serial: 'SCUS-94455',
-      emulator: 'DuckStation ★',
-      status: tStatic('xml.status.matched'),
-      boxArtUrl:
-        'https://thumbnails.libretro.com/Sony%20-%20PlayStation/Named_Boxarts/Gran%20Turismo%202%20(USA)%20(Arcade%20Mode).png',
-      videoUrl:
-        'https://archive.org/download/SonyPlaystationVideoSnaps/Gran%20Turismo%202%20%28USA%29%20%28Simulation%20Mode%29.mp4',
-    },
-    {
-      id: 'g7',
-      title: 'Chrono Trigger',
-      oldFile: 'Chrono_Trigger_JP.sfc',
-      cleanFile: 'Chrono Trigger (RUS).sfc',
-      console: 'Super Nintendo',
-      consoleShort: 'SNES',
-      bitness: '16-bit',
-      region: 'RUS',
-      genre: 'RPG / Adventure',
-      year: 1995,
-      size: mb('4.0'),
-      crc32: '2D91F80A',
-      serial: 'SNS-ACTP',
-      emulator: 'RetroArch (Snes9x) ★',
-      status: tStatic('app.scan.keep1g1rReason'),
-      boxArtUrl:
-        'https://thumbnails.libretro.com/Nintendo%20-%20Super%20Nintendo%20Entertainment%20System/Named_Boxarts/Chrono%20Trigger%20(USA).png',
-      videoUrl:
-        'https://archive.org/download/snapssnaps/Chrono%20Trigger%20%28USA%29.mp4',
-    },
-    {
-      id: 'g8',
-      title: 'Metal Gear Solid',
-      oldFile: `000112 (World).chd (${tfStatic('lib.discsRangeLabel', { count: 2 })})`,
-      cleanFile: `Metal Gear Solid (RUS)/Metal Gear Solid (RUS).m3u (${tfStatic('lib.multiDiscCount', { count: 2 })})`,
-      console: 'PlayStation 1',
-      consoleShort: 'PSX',
-      bitness: '32-bit',
-      region: 'RUS',
-      genre: 'Action',
-      year: 1998,
-      size: gb('1.18'),
-      totalBytes: Math.round(1.18 * 1024 * 1024 * 1024),
-      crc32: '5F19C30E',
-      serial: 'SLUS-00594',
-      emulator: 'DuckStation ★',
-      status: tfStatic('app.multi.inlineBadge', {
-        discs: tfStatic('lib.multiDiscCount', { count: 2 }),
-        path: 'Metal Gear Solid (RUS).m3u',
-      }),
-      isMultiDisc: true,
-      discCount: 2,
-      multiDiscFolderName: 'Metal Gear Solid (RUS)',
-      m3uFileName: 'Metal Gear Solid (RUS).m3u',
-      relativePath: 'psx/Metal Gear Solid (RUS)/Metal Gear Solid (RUS).m3u',
-      discs: [
-        {
-          id: 'g8_d1',
-          discNumber: 1,
-          title: 'Metal Gear Solid (Disc 1)',
-          oldFile: '000112 (Disc 1).chd',
-          cleanFile: 'Metal Gear Solid (RUS) (Disc 1).chd',
-          relativePath: 'psx/Metal Gear Solid (RUS)/Metal Gear Solid (RUS) (Disc 1).chd',
-          size: mb('640'),
-          totalBytes: 640 * 1024 * 1024,
-          crc32: '5F19C30E',
-          sourceExt: '.chd',
-        },
-        {
-          id: 'g8_d2',
-          discNumber: 2,
-          title: 'Metal Gear Solid (Disc 2)',
-          oldFile: '000113 (Disc 2).chd',
-          cleanFile: 'Metal Gear Solid (RUS) (Disc 2).chd',
-          relativePath: 'psx/Metal Gear Solid (RUS)/Metal Gear Solid (RUS) (Disc 2).chd',
-          size: mb('568'),
-          totalBytes: 568 * 1024 * 1024,
-          crc32: '5F19C30F',
-          sourceExt: '.chd',
-        },
-      ],
-      boxArtUrl:
-        'https://thumbnails.libretro.com/Sony%20-%20PlayStation/Named_Boxarts/Metal%20Gear%20Solid%20(USA)%20(Disc%201).png',
-      videoUrl:
-        'https://archive.org/download/SonyPlaystationVideoSnaps/Metal%20Gear%20Solid%20%28USA%29%20%28Disc%201%29.mp4',
-    },
-    {
-      id: 'g9',
-      title: 'Final Fantasy VII',
-      oldFile: `Final Fantasy VII (RUS) (Disc 1).chd (${tfStatic('lib.discsRangeLabel', { count: 3 })})`,
-      cleanFile: `Final Fantasy VII (RUS)/Final Fantasy VII (RUS).m3u (${tfStatic('lib.multiDiscCount', { count: 3 })})`,
-      console: 'PlayStation 1',
-      consoleShort: 'PSX',
-      bitness: '32-bit',
-      region: 'RUS',
-      genre: 'RPG / Adventure',
-      year: 1997,
-      size: gb('1.42'),
-      totalBytes: Math.round(1.42 * 1024 * 1024 * 1024),
-      crc32: 'FF7D0001',
-      serial: 'SCUS-94163',
-      emulator: 'DuckStation ★',
-      status: tfStatic('app.multi.inlineBadge', {
-        discs: tfStatic('lib.multiDiscCount', { count: 3 }),
-        path: 'Final Fantasy VII (RUS).m3u',
-      }),
-      isMultiDisc: true,
-      discCount: 3,
-      multiDiscFolderName: 'Final Fantasy VII (RUS)',
-      m3uFileName: 'Final Fantasy VII (RUS).m3u',
-      relativePath: 'psx/Final Fantasy VII (RUS)/Final Fantasy VII (RUS).m3u',
-      discs: [
-        {
-          id: 'g9_d1',
-          discNumber: 1,
-          title: 'Final Fantasy VII (Disc 1)',
-          oldFile: 'Final Fantasy VII (RUS) (Disc 1).chd',
-          cleanFile: 'Final Fantasy VII (RUS) (Disc 1).chd',
-          relativePath: 'psx/Final Fantasy VII (RUS)/Final Fantasy VII (RUS) (Disc 1).chd',
-          size: mb('485'),
-          totalBytes: 485 * 1024 * 1024,
-          crc32: 'FF7D0001',
-          sourceExt: '.chd',
-        },
-        {
-          id: 'g9_d2',
-          discNumber: 2,
-          title: 'Final Fantasy VII (Disc 2)',
-          oldFile: 'Final Fantasy VII (RUS) (Disc 2).chd',
-          cleanFile: 'Final Fantasy VII (RUS) (Disc 2).chd',
-          relativePath: 'psx/Final Fantasy VII (RUS)/Final Fantasy VII (RUS) (Disc 2).chd',
-          size: mb('492'),
-          totalBytes: 492 * 1024 * 1024,
-          crc32: 'FF7D0002',
-          sourceExt: '.chd',
-        },
-        {
-          id: 'g9_d3',
-          discNumber: 3,
-          title: 'Final Fantasy VII (Disc 3)',
-          oldFile: 'Final Fantasy VII (RUS) (Disc 3).chd',
-          cleanFile: 'Final Fantasy VII (RUS) (Disc 3).chd',
-          relativePath: 'psx/Final Fantasy VII (RUS)/Final Fantasy VII (RUS) (Disc 3).chd',
-          size: mb('478'),
-          totalBytes: 478 * 1024 * 1024,
-          crc32: 'FF7D0003',
-          sourceExt: '.chd',
-        },
-      ],
-      boxArtUrl:
-        'https://thumbnails.libretro.com/Sony%20-%20PlayStation/Named_Boxarts/Final%20Fantasy%20VII%20(USA)%20(Disc%201).png',
-      videoUrl:
-        'https://archive.org/download/SonyPlaystationVideoSnaps/Final%20Fantasy%20VII%20%28USA%29%20%28Disc%201%29.mp4',
-    },
-  ];
-}
+const EMPTY_ROWS: UnifiedGameRow[] = [];
 
 export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   navigateRequest,
@@ -803,6 +541,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   libraryPath = 'D:/AegisROM_MasterLibrary',
   onSelectLibraryPath,
   onImportLibrary,
+  onCopyExternalRowsToLibrary,
   onExportLibrary,
   scannedRows = [],
   sessionSource = null,
@@ -826,6 +565,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   onAddFolderToLibrary,
   onScanExternalSourceForDiff,
   lastScanMode = 'append',
+  scanTargetDb = null,
   scanRevision = 0,
   onOrganizeCatalog,
   onGroupMultiDiscFolders,
@@ -1111,7 +851,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     []
   );
   // Фильтр по статусу: оригиналы, переводы, хаки, прочие патчи. / Status filter: originals, translations, hacks, other patches.
-  const [libraryModFilter, setLibraryModFilter] = useState<'all' | 'modded' | RomModGroup>('all');
+  const [libraryModFilter, setLibraryModFilter] = useState<'all' | 'modded' | 'dup' | 'junk' | RomModGroup>('all');
   // Фильтр «Медиа»: игры с видом медиа (фон, карты, картридж…) или без обложки.
   // "Media" filter: games with a media kind (fan art, maps, cartridge…) or without a cover.
   const [libraryMediaFilter, setLibraryMediaFilter] = useState<'all' | 'noCover' | GameMediaKind>('all');
@@ -1173,30 +913,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     rows: UnifiedGameRow[];
   }
 
+  // Демо-базы с выдуманными играми убраны (решение №16): без своей библиотеки список баз пуст.
+  // Demo bases with made-up games are removed: without an own library the list is empty.
   const [savedDatabases, setSavedDatabases] = useState<NamedDatabaseEntry[]>(() => {
-    const sampleDefaultGames = buildSampleDefaultGames();
-    const portableSubset = BUILTIN_EXTENDED_GAMES.filter((g) =>
-      ['GBA', 'NES', 'GENESIS', 'SNES'].includes(g.consoleShort.toUpperCase())
-    );
-    const defaultDbs: NamedDatabaseEntry[] = [
-      {
-        id: 'db_master_full',
-        name: tStatic('lib.defaultDbFullName'),
-        pathHint: 'D:/AegisROM_MasterLibrary/aegisrom_db.json',
-        updatedAt: '2026-11-13',
-        rows: [
-          ...sampleDefaultGames,
-          ...BUILTIN_EXTENDED_GAMES.filter((b) => !sampleDefaultGames.some((d) => d.title === b.title)),
-        ],
-      },
-      {
-        id: 'db_portable_retro',
-        name: tStatic('lib.defaultDbPortableName'),
-        pathHint: 'E:/Portable_Collection/aegisrom_portable_db.json',
-        updatedAt: '2026-11-13',
-        rows: portableSubset,
-      },
-    ];
     try {
       const raw =
         localStorage.getItem('aegisrom_v0_5_multi_dbs') ||
@@ -1204,17 +923,35 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return sanitizeDatabasesForStorage(parsed);
+          return sanitizeDatabasesForStorage(parsed.filter((d: any) => d && !DEMO_DB_IDS.includes(d.id)));
         }
       }
     } catch {}
-    return defaultDbs;
+    return [];
   });
 
-  const [activeDbId, setActiveDbId] = useState<string>('db_master_full');
+  // При запуске открывается последняя открытая база, иначе своя, а демо — только если своих нет.
+  // On start the last opened database opens, else an own one; demo only when there is none.
+  const [activeDbId, setActiveDbId] = useState<string>(() => {
+    let last: string | null = null;
+    try {
+      last = localStorage.getItem(LAST_ACTIVE_DB_KEY);
+    } catch {}
+    return pickStartDb(savedDatabases, last) || 'db_scanned_live';
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAST_ACTIVE_DB_KEY, activeDbId);
+    } catch {}
+  }, [activeDbId]);
   const openDbFileInputRef = useRef<HTMLInputElement | null>(null);
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const hydratedDbIdsRef = useRef<Set<string>>(new Set());
+  /** «базa::игра», уже искавшиеся в папках в этом сеансе. / "db::game" already looked up in folders this session. */
+  const mediaTriedRef = useRef<Set<string>>(new Set());
+  const forgetMediaTried = (dbId: string) => {
+    for (const k of Array.from(mediaTriedRef.current)) if (k.startsWith(`${dbId}::`)) mediaTriedRef.current.delete(k);
+  };
   const [, startUiTransition] = useTransition();
   const deferredSearchQuery = useDeferredValue(searchQuery);
 
@@ -1231,10 +968,15 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         const idbMax = sanitized.reduce((m, d) => Math.max(m, d.rows?.length || 0), 0);
         // Only adopt IDB state if current live state hasn't scanned something larger yet
         if (prevMax <= 50 && idbMax >= prevMax) {
-          const firstLarge = sanitized.find((d) => (d.rows?.length || 0) > 40) || sanitized[0];
-          if (firstLarge) {
-            setActiveDbId(firstLarge.id);
-            if (firstLarge.rows?.[0]) setSelectedGameId(firstLarge.rows[0].id);
+          let last: string | null = null;
+          try {
+            last = localStorage.getItem(LAST_ACTIVE_DB_KEY);
+          } catch {}
+          const startId = pickStartDb(sanitized, last);
+          const start = sanitized.find((d) => d.id === startId);
+          if (start) {
+            setActiveDbId(start.id);
+            if (start.rows?.[0]) setSelectedGameId(start.rows[0].id);
           }
           return sanitized;
         }
@@ -1440,18 +1182,26 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     if (!onResolveMediaForDbRows || rows.length === 0) return;
     // Догадка libretro (её ставит база, если локальной обложки не было) не мешает искать свою картинку в папках.
     // A libretro guess (the database sets it when no local cover was known) must not block the folder lookup.
-    const needsHydration = rows.some(
+    // Каждую игру ищем в папках один раз за сеанс (до нового доступа к папкам): раньше обход всей
+    // библиотеки повторялся при каждом переключении базы и после операций — для игр без медиа.
+    // Each game is looked up in the folders once per session (until new folder access): the whole
+    // library walk used to repeat on every database switch and after operations, for games without media.
+    const tried = mediaTriedRef.current;
+    const need = rows.filter(
       (r) =>
-        !r.boxArtUrl ||
-        isDeadOrLocalBlobUrl(r.boxArtUrl) ||
-        isDeadOrLocalBlobUrl(r.videoUrl) ||
-        r.boxArtUrl.startsWith('https://thumbnails.libretro.com/')
+        !tried.has(`${targetDbId}::${r.id}`) &&
+        (!r.boxArtUrl ||
+          isDeadOrLocalBlobUrl(r.boxArtUrl) ||
+          isDeadOrLocalBlobUrl(r.videoUrl) ||
+          r.boxArtUrl.startsWith('https://thumbnails.libretro.com/'))
     );
-    if (!needsHydration) return;
-    const hydrated = await onResolveMediaForDbRows(rows, pathHint);
+    if (need.length === 0) return;
+    for (const r of need) tried.add(`${targetDbId}::${r.id}`);
+    const hydrated = await onResolveMediaForDbRows(need, pathHint);
+    const byId = new Map(hydrated.map((r) => [r.id, r]));
     setSavedDatabases((prev) => {
       const updated = prev.map((db) =>
-        db.id === targetDbId ? { ...db, rows: hydrated } : db
+        db.id === targetDbId ? { ...db, rows: db.rows.map((r) => byId.get(r.id) || r) } : db
       );
       persistDatabasesSafely(updated);
       return updated;
@@ -1496,9 +1246,13 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       return;
     }
 
+    // Флешка и чужая папка — своя база, база папки (db_scanned_live) и её файл не меняются.
+    // SD card and foreign folders: their own base; the folder base and its file stay untouched.
+    const foreignDb = scanTargetDb;
     setSavedDatabases((prev) => {
-      const targetId =
-        lastScanMode === 'append' && prev.some((d) => d.id === activeDbId && d.id !== 'db_master_full' && d.id !== 'db_portable_retro')
+      const targetId = foreignDb
+        ? foreignDb.id
+        : lastScanMode === 'append' && prev.some((d) => d.id === activeDbId && d.id !== 'db_master_full' && d.id !== 'db_portable_retro' && !d.id.startsWith('db_scan_'))
           ? activeDbId
           : 'db_scanned_live';
 
@@ -1518,8 +1272,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         nextRows = Array.from(mapByKey.values());
       }
 
-      const scanDbName =
-        targetId === 'db_scanned_live'
+      const scanDbName = foreignDb
+        ? foreignDb.name
+        : targetId === 'db_scanned_live'
           ? tf('lib.scannedDbTitle', {
               folder: selectedFolderName || t('app.defaultFolderLabel'),
             })
@@ -1528,7 +1283,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       const nextEntry: NamedDatabaseEntry = {
         id: targetId,
         name: scanDbName,
-        pathHint: existingTarget?.pathHint || `${selectedFolderName || libraryPath}/aegisrom_db.json`,
+        pathHint: foreignDb
+          ? foreignDb.name
+          : existingTarget?.pathHint || `${selectedFolderName || libraryPath}/aegisrom_db.json`,
         updatedAt: nowTime,
         rows: nextRows,
       };
@@ -1539,7 +1296,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       return nextList;
     });
 
-    if (
+    if (foreignDb) {
+      if (activeDbId !== foreignDb.id) setActiveDbId(foreignDb.id);
+    } else if (
       lastScanMode === 'replace' ||
       activeDbId === 'db_master_full' ||
       activeDbId === 'db_portable_retro'
@@ -1547,16 +1306,27 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       setActiveDbId('db_scanned_live');
     }
     setActiveSidebarFilterKey('ALL');
-  }, [scannedRows, scanRevision, lastScanMode, selectedFolderName, libraryPath]);
+  }, [scannedRows, scanRevision, lastScanMode, selectedFolderName, libraryPath, scanTargetDb]);
 
   // Apply selective sync diff changes (from SyncDiffModal) into active DB cleanly
-  const handleApplyLibrarySyncEntries = (
+  // Сверка с флешкой/папкой (решение №12): «добавить» сначала копирует файлы в библиотеку по схеме (план),
+  // меняется только активная база; игра без скопированного файла в базу не попадает.
+  // Comparison: "add" first copies files into the library (plan); only the active base changes.
+  const handleApplyLibrarySyncEntries = async (
     entriesToApply: SyncDiffEntry[],
     sourceName: string
   ) => {
-    setSavedDatabases((prev) =>
-      prev.map((db) => {
-        if (db.id !== activeDbId && db !== prev[0]) return db;
+    const needFiles = entriesToApply.filter((e) => e.externalRow && (e.action === 'add' || e.action === 'keep_both' || e.action === 'replace_library'));
+    const copied = onCopyExternalRowsToLibrary
+      ? await onCopyExternalRowsToLibrary(needFiles.map((e) => e.externalRow!.id))
+      : {};
+    const withPath = (row: UnifiedGameRow): UnifiedGameRow | null => {
+      const c = copied[row.id];
+      return c ? ({ ...row, relativePath: c.relativePath, oldFile: c.fileName } as UnifiedGameRow) : null;
+    };
+    setSavedDatabases((prev) => {
+      const next = prev.map((db) => {
+        if (db.id !== activeDbId) return db;
         const nextRows = [...db.rows];
         let added = 0;
         let replaced = 0;
@@ -1564,16 +1334,18 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
         for (const ent of entriesToApply) {
           if (!ent.externalRow) continue;
+          const row = withPath(ent.externalRow);
+          if (!row) continue;
           if (ent.action === 'add') {
             nextRows.push({
-              ...ent.externalRow,
+              ...row,
               status: tf('lib.addedFromSyncStatus', { source: sourceName }),
             });
             added++;
           } else if (ent.action === 'replace_library' && ent.libraryRow) {
             const idx = nextRows.findIndex((r) => r.id === ent.libraryRow!.id);
             const replacement = {
-              ...ent.externalRow,
+              ...row,
               status: tf('lib.replacedFromSyncStatus', {
                 label: ent.externalEditionLabel || ent.externalRow.region,
               }),
@@ -1583,7 +1355,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             replaced++;
           } else if (ent.action === 'keep_both') {
             nextRows.push({
-              ...ent.externalRow,
+              ...row,
               id: `${ent.externalRow.id}_ed_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
               status: tf('lib.extraEditionStatus', {
                 label: ent.externalEditionLabel || ent.externalRow.region,
@@ -1607,8 +1379,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           updatedAt: new Date().toLocaleTimeString(locale, { hour12: false }),
           rows: nextRows,
         };
-      })
-    );
+      });
+      persistDatabasesSafely(next);
+      return next;
+    });
   };
 
   // Строки базы из содержимого файла (выгрузка «Сохранить базу», файл библиотеки в папке, старые records).
@@ -1686,6 +1460,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     setActiveDbId(id);
     setActiveSidebarFilterKey('ALL');
     if (rows[0]) setSelectedGameId(rows[0].id);
+    forgetMediaTried(id);
     void hydrateDbRowsMedia(id, rows, fd.pathHint);
   }, [folderDatabase]);
 
@@ -1726,6 +1501,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         onAddLog?.(
           tf('lib.dbOpenedLog', { file: file.name, count: sanitizedRows.length })
         );
+        forgetMediaTried(newDbId);
         void hydrateDbRowsMedia(newDbId, sanitizedRows, pathHint);
       } else {
         onAddLog?.(tf('lib.dbEmptyFileLog', { file: file.name }));
@@ -1737,6 +1513,43 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   };
 
   // Save current active database to a portable .json file (so new app versions can open it immediately without scanning)
+  // «Сохранить как» (решение №14): база, открытая из .json или скана флешки, пишется в aegisrom_db.json
+  // выбранной папки. Если там уже есть файл, рядом остаётся его копия aegisrom_db.json.bak.
+  // "Save as": a base opened from .json or an SD scan goes into aegisrom_db.json of a chosen folder.
+  const handleSaveDatabaseAs = async () => {
+    const win = window as any;
+    const currentDb = savedDatabases.find((d) => d.id === activeDbId);
+    if (!currentDb || typeof win.showDirectoryPicker !== 'function') return;
+    let dir: any;
+    try {
+      dir = await win.showDirectoryPicker({ mode: 'readwrite' });
+    } catch {
+      return;
+    }
+    try {
+      const old = await readLibraryFile(dir).catch(() => null);
+      if (old) {
+        const fh = await dir.getFileHandle('aegisrom_db.json.bak', { create: true });
+        const w = await fh.createWritable();
+        await w.write(JSON.stringify(old.raw, null, 2));
+        await w.close();
+      }
+      await writeLibraryFile(
+        dir,
+        buildLibraryFile({
+          name: currentDb.name,
+          libraryPath: dir.name,
+          rows: currentDb.rows,
+          manualEdits: exportManualEdits(),
+          manualGroups: exportManualGroups(),
+        })
+      );
+      onAddLog?.(tf('lib.saveAsDoneLog', { folder: dir.name, count: currentDb.rows.length, backup: old ? 'aegisrom_db.json.bak' : '—' }));
+    } catch (err) {
+      onAddLog?.(tf('lib.saveAsErrLog', { err: String((err as any)?.message || err) }));
+    }
+  };
+
   const handleSaveDatabaseToFile = () => {
     const currentDb = savedDatabases.find((d) => d.id === activeDbId) || savedDatabases[0];
     const payload = {
@@ -1863,25 +1676,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     setScopeRequest({ op, run });
   };
 
-  const defaultSampleGames = useMemo(
-    () => buildSampleDefaultGames(),
-    [lang]
-  );
-
-  const rawGamesSource =
-    activeDbEntry && activeDbEntry.rows.length > 0
-      ? activeDbEntry.rows
-      : scannedRows.length > 0
-      ? scannedRows
-      : defaultSampleGames;
-
-  const gamesSource = React.useMemo(() => {
-    if (activeDbEntry?.id === 'db_master_full') {
-      const sampleMap = new Map(defaultSampleGames.map((g) => [g.id, g]));
-      return rawGamesSource.map((r) => sampleMap.get(r.id) || r);
-    }
-    return rawGamesSource;
-  }, [rawGamesSource, activeDbEntry?.id, defaultSampleGames]);
+  // Без базы и скана — пусто, а не примеры игр (решение №16). / No base and no scan: empty, not sample games.
+  const gamesSource =
+    activeDbEntry && activeDbEntry.rows.length > 0 ? activeDbEntry.rows : scannedRows.length > 0 ? scannedRows : EMPTY_ROWS;
 
   // Ручные правки редактора поверх строк базы. / Editor manual edits laid over the database rows.
   const manualEditsVersion = useManualEditsVersion();
@@ -2027,7 +1824,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           continue;
         }
       }
-      if (libraryModFilter !== 'all') {
+      if (libraryModFilter === 'dup' || libraryModFilter === 'junk') {
+        if (g.dupStatus !== libraryModFilter) continue;
+      } else if (libraryModFilter !== 'all') {
         const grp = modGroup((g.modKind as RomModKind) || 'original');
         if (libraryModFilter === 'modded' ? grp === 'original' : grp !== libraryModFilter) continue;
       }
@@ -2198,7 +1997,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   const selectedGame = React.useMemo(
     () =>
       enrichedGamesSource.find((g) => g.id === selectedGameId) ||
-      BUILTIN_EXTENDED_GAMES.find((g) => g.id === selectedGameId) ||
       filteredGames[0] ||
       enrichedGamesSource[0],
     [enrichedGamesSource, selectedGameId, filteredGames]
@@ -2264,6 +2062,24 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
   // Полный вид игры в средней колонке (двойной щелчок по рому). Прокрутку списка запоминаем и возвращаем.
   // The full game view in the middle column (double click a ROM). The list scroll is kept and restored.
+  // Каталог PortMaster в Библиотеке (раньше вкладка «Эмуляторов и BIOS»), кнопка внизу левой колонки.
+  // The PortMaster catalog in the Library (was an Emulators & BIOS tab), button at the bottom of the left column.
+  const [portMasterOpen, setPortMasterOpen] = useState(false);
+  useEffect(() => {
+    if (previewTab !== 'library') setPortMasterOpen(false);
+  }, [previewTab]);
+  useEffect(() => {
+    if (!portMasterOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.querySelector('[aria-modal="true"]:not([hidden])')) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
+      setPortMasterOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [portMasterOpen]);
   const [gameDetailOpen, setGameDetailOpen] = useState(false);
   const gameDetailOpenRef = useRef(false);
   const libraryScrollTopRef = useRef(0);
@@ -2271,6 +2087,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     (id: string) => {
       if (!gameDetailOpenRef.current) libraryScrollTopRef.current = mainScrollRef.current?.scrollTop || 0;
       gameDetailOpenRef.current = true;
+      setPortMasterOpen(false);
       handleSelectGame(id);
       setGameDetailOpen(true);
       setInspectorOpen(false);
@@ -2301,6 +2118,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       }
       gameDetailOpenRef.current = false;
       setGameDetailOpen(false);
+      setPortMasterOpen(false);
       setGroupPage({ id, kind, fromDetail });
       requestAnimationFrame(() => mainScrollRef.current?.scrollTo({ top: 0 }));
     },
@@ -2467,6 +2285,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     if (lastMediaAccessVersionRef.current !== mediaAccessVersion) {
       lastMediaAccessVersionRef.current = mediaAccessVersion;
       hydratedDbIdsRef.current.clear();
+      mediaTriedRef.current.clear();
     }
     if (pendingRestoreHandles.length === 0 && !hydratedDbIdsRef.current.has(activeDbEntry.id)) {
       const hasStaleOrMissing = activeDbEntry.rows.some(
@@ -2551,11 +2370,18 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   mediaRefreshRef.current = handleRefreshFolderMedia;
   const activePct = isAnyProcessRunning ? Math.max(progressPct, 5) : simRunning ? simProgress : 0;
 
+  // Уровни строк журнала (ошибки — красным, фильтр «Ошибки»). / Journal line levels (errors in red, "Errors" filter).
+  const [logFilter, setLogFilter] = useState<'all' | 'errors'>('all');
+  const leveledLogs = useMemo(() => logs.map((line) => ({ line, level: logLevelOf(line) })), [logs]);
+  const logErrorCount = useMemo(() => leveledLogs.filter((l) => l.level === 'error').length, [leveledLogs]);
+  const visibleLogs = logFilter === 'errors' ? leveledLogs.filter((l) => l.level === 'error') : leveledLogs;
+
   const latestLogLine =
     logs.length > 0
       ? logs[logs.length - 1]
       : t('status.readyIdle');
 
+  const statusIsError = !isAnyProcessRunning && !simRunning && logLevelOf(currentActionText || latestLogLine) === 'error';
   const statusLineText = isAnyProcessRunning
     ? currentActionText || latestLogLine
     : simRunning
@@ -2594,6 +2420,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
   // Tools: the right panel describes the tool under the pointer / keyboard focus.
   const [hoveredTool, setHoveredTool] = useState<HoveredTool | null>(null);
+  // Сборка, выбранная одним щелчком в галерее «Сборок» (правая колонка). / Build chosen with one click.
+  const [selectedBuildInfo, setSelectedBuildInfo] = useState<SelectedBuildInfo | null>(null);
   useEffect(() => {
     setHoveredTool(null);
   }, [previewTab, toolsMode]);
@@ -3522,6 +3350,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         onClick={() => {
                           // Повторный щелчок по «Библиотеке» из полного вида игры — назад к списку всех ромов.
                           // Clicking Library again from the full game view goes back to the list of all ROMs.
+                          if (portMasterOpen) setPortMasterOpen(false);
                           if (tab.id === 'library' && previewTab === 'library' && gameDetailOpenRef.current) {
                             closeGameDetail();
                             return;
@@ -3583,6 +3412,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       startUiTransition(() => {
                         setSidebarGroupBy(mode.id as any);
                         setActiveSidebarFilterKey('ALL');
+                        setPortMasterOpen(false);
                         if (previewTab !== 'library' && previewTab !== 'tools') {
                           setPreviewTab('library');
                         }
@@ -3605,6 +3435,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                   onClick={() => {
                     startUiTransition(() => {
                       setActiveSidebarFilterKey('ALL');
+                      setPortMasterOpen(false);
                       if (previewTab !== 'library' && previewTab !== 'tools') {
                         setPreviewTab('library');
                       }
@@ -3637,6 +3468,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     onClick={() => {
                       startUiTransition(() => {
                         setActiveSidebarFilterKey(grp.key);
+                        setPortMasterOpen(false);
                         if (previewTab !== 'library' && previewTab !== 'tools') {
                           setPreviewTab('library');
                         }
@@ -3658,6 +3490,40 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                 ))}
               </div>
             </div>
+
+            {/* Каталог PortMaster: внизу левой колонки, открывается в Библиотеке. */}
+            {/* PortMaster catalog: at the bottom of the left column, opens in the Library. */}
+            <div className="shrink-0 border-t border-slate-200 dark:border-slate-800 pt-2">
+              <button
+                type="button"
+                data-testid="nav-portmaster"
+                onClick={() => {
+                  if (gameDetailOpenRef.current) closeGameDetail();
+                  if (groupPage) setGroupPage(null);
+                  setPreviewTab('library');
+                  setPortMasterOpen(true);
+                  requestAnimationFrame(() => mainScrollRef.current?.scrollTo({ top: 0 }));
+                }}
+                title={t('lib.pm.tip')}
+                aria-current={previewTab === 'library' && portMasterOpen ? 'page' : undefined}
+                className={`aegis-nav-item w-full flex items-center justify-between px-3 h-9 rounded-lg text-[13px] font-semibold transition-colors cursor-pointer ${
+                  previewTab === 'library' && portMasterOpen
+                    ? 'bg-accent-soft text-accent dark:bg-accent-soft-dark dark:text-accent-dark'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <PackageIcon className="w-4 h-4 shrink-0" />
+                  <span className="aegis-nav-label">{t('lib.pm.btn')}</span>
+                </span>
+                <span className="aegis-nav-rail-label" aria-hidden="true">PM</span>
+                {portMasterBuildSlugs.length > 0 && (
+                  <span className="aegis-nav-count text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                    {portMasterBuildSlugs.length}
+                  </span>
+                )}
+              </button>
+            </div>
           </aside>
         )}
 
@@ -3669,8 +3535,46 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           {/* ============================================================ */}
           {/* TAB 1: БИБЛИОТЕКА (Чистое отображение ромов + Открыть/Сохранить БД + «+» в сборку) */}
           {/* ============================================================ */}
-          {previewTab === 'library' && gameDetailOpen && gameView?.detail}
-          {previewTab === 'library' && !(gameDetailOpen && gameView) && groupPageData && (
+          {previewTab === 'library' && portMasterOpen && (
+            <div className="space-y-4" data-testid="library-portmaster">
+              <div className="flex flex-wrap items-center gap-3 pb-2.5 border-b border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setPortMasterOpen(false)}
+                  data-testid="library-portmaster-back"
+                  className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer transition shadow-2xs"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>{t('lib.pm.back')}</span>
+                  <kbd className="ml-1 text-[10px] font-mono text-slate-400 border border-slate-300 dark:border-slate-700 rounded px-1">Esc</kbd>
+                </button>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                    <PackageIcon className="w-5 h-5 text-accent shrink-0" />
+                    <span>{t('lib.pm.title')}</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{t('lib.pm.desc')}</p>
+                </div>
+              </div>
+              <PortMasterTab
+                portMasterBuildSlugs={portMasterBuildSlugs}
+                onToggleBuildPort={handleTogglePortMasterBuild}
+                libraryPortSlugs={libraryPortSlugs}
+                onAddPortToLibrary={handleAddPortMasterToLibrary}
+                installedPorts={installedPorts}
+                onPortInstalled={handlePortMasterInstalled}
+                isNativeDesktopHost={!!isNativeDesktopHost}
+                emulatorCustomPaths={emulatorCustomPaths}
+                libraryPath={effectiveLibraryPath}
+                sourceConfigs={portMasterSourceConfigs}
+                onUpdateSourceConfig={(slug, cfg) => setPortMasterSourceConfigs((prev) => ({ ...prev, [slug]: cfg }))}
+                onCatalogLoaded={setPortMasterCatalog}
+                onAddLog={onAddLog}
+              />
+            </div>
+          )}
+          {previewTab === 'library' && !portMasterOpen && gameDetailOpen && gameView?.detail}
+          {previewTab === 'library' && !portMasterOpen && !(gameDetailOpen && gameView) && groupPageData && (
             <div className="space-y-3.5" data-testid="group-page">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
                 <button
@@ -3721,7 +3625,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               />
             </div>
           )}
-          {previewTab === 'library' && !(gameDetailOpen && gameView) && !groupPageData && (
+          {previewTab === 'library' && !portMasterOpen && !(gameDetailOpen && gameView) && !groupPageData && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-slate-200 dark:border-slate-800">
                 <div>
@@ -3866,6 +3770,8 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       <option value="translation">{t('lib.modFilter.translation')}</option>
                       <option value="hack">{t('lib.modFilter.hack')}</option>
                       <option value="patched">{t('lib.modFilter.patched')}</option>
+                      <option value="dup">{t('lib.dupFilter.dup')}</option>
+                      <option value="junk">{t('lib.dupFilter.junk')}</option>
                     </select>
                   </div>
 
@@ -4020,7 +3926,29 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     <Download className="w-3.5 h-3.5 shrink-0" />
                     <span>{t('lib.saveDb')}</span>
                   </button>
+                  {activeDbEntry && activeDbEntry.id !== 'db_scanned_live' && (
+                    <button
+                      onClick={() => void handleSaveDatabaseAs()}
+                      disabled={activeRunning}
+                      data-db="save-as"
+                      className="h-8 px-2.5 rounded-lg bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition disabled:opacity-50"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                      <span>{t('lib.saveAs')}</span>
+                    </button>
+                  )}
                 </div>
+               </div>
+               {/* Где база: режим данных и путь файла. / Where the database is: data mode and file path. */}
+               <div className="mt-1.5">
+                 <DataLocationInfo
+                   compact
+                   dbPath={
+                     !activeDbEntry || DEMO_DB_IDS.includes(activeDbEntry.id)
+                       ? t('dataloc.demo')
+                       : activeDbEntry.pathHint || undefined
+                   }
+                 />
                </div>
               </div>
 
@@ -4130,7 +4058,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                           className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                         >
                           <Download className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>{t('tools.lib.exportDbXml')}</span>
+                          <span>{t('core.export.btn')}</span>
                         </button>
                       </div>
                     </div>
@@ -4186,11 +4114,11 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                       type="button"
                       onClick={() => setMediaTidyOpen(true)}
                       disabled={activeRunning || mediaRefreshBusy}
-                      title={lang === 'ru' ? 'Перенести все папки media/* Skraper (обложки, фон, карты, картриджи, Steam grid, видео, мануалы…) в images, marquees, videos, manuals под имена ромов. Идёт в фоне.' : 'Move every Skraper media/* folder (covers, fan art, maps, cartridges, Steam grid, videos, manuals…) into images, marquees, videos, manuals named after the ROMs. Runs in the background.'}
+                      title={lang === 'ru' ? 'Перенести медиа из выбранной папки (в т.ч. media/* Skraper: обложки, фон, карты, картриджи, Steam grid, видео, мануалы…) в папку медиа базы по выбранной схеме под имена ромов. Там же — удаление дублей медиа (как 1G1R). Идёт в фоне.' : 'Move media from the chosen folder (incl. Skraper media/*: covers, fan art, maps, cartridges, Steam grid, videos, manuals…) into the library media folder by the chosen layout, named after the ROMs. Also removes media duplicates (1G1R-style). Runs in the background.'}
                       className="w-full bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 px-3 py-2 rounded-lg font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <Wand2 className="w-3.5 h-3.5 shrink-0" />
-                      <span>{lang === 'ru' ? 'Упорядочить медиа…' : 'Tidy media…'}</span>
+                      <span>{lang === 'ru' ? 'Упорядочить медиа и дубли…' : 'Tidy media and duplicates…'}</span>
                     </button>
                     </div>
                     <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{mediaRefreshText('hint')}</p>
@@ -4737,6 +4665,31 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               {/* ======================================================== */}
               {toolsMode === 'combine' && (
                 <div className="space-y-4">
+<ToolWindow tool={hubTool(hubGroupsNow, 'converter')} open={openTool === 'converter'} onClose={closeTool} wide>
+                  {/* Конвертер (раньше шаг «Сборок»): выбрать ромы, затем сменить формат и записать в папку. */}
+                  {/* Converter (was a Builds step): pick ROMs, then change the format and write to a folder. */}
+                  {openTool === 'converter' && (
+                    <SmartBuildsAndConverterTab
+                      variant="converter"
+                      scannedRows={gamesSource}
+                      modeShortCode={modeShortCode}
+                      activeRunning={activeRunning}
+                      isNativeDesktopHost={!!isNativeDesktopHost}
+                      selectedGameId={selectedGameId}
+                      onSelectGameId={setSelectedGameId}
+                      onStartSimulatedTask={startSimulatedProgressTask}
+                      onUpdateLiveProgress={updateLiveTaskProgress}
+                      onAddLog={onAddLog}
+                      portMasterCatalog={portMasterCatalog}
+                      portMasterBuildSlugs={portMasterBuildSlugs}
+                      onRemoveBuildPort={(slug) => setPortMasterBuildSlugs((prev) => prev.filter((x) => x !== slug))}
+                      onSetBuildPortSlugs={setPortMasterBuildSlugs}
+                      portMasterSourceConfigs={portMasterSourceConfigs}
+                      savedBuildsProp={savedBuilds}
+                      onSavedBuildsChanged={handleSavedBuildsChanged}
+                    />
+                  )}
+</ToolWindow>
 <ToolWindow tool={hubTool(hubGroupsNow, 'patcher')} open={openTool === 'patcher'} onClose={closeTool}>
                   <PatcherPanel disabled={activeRunning} />
 </ToolWindow>
@@ -5014,7 +4967,6 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         >
                           <option value="by_console">{t('tools.comb.split.byConsole')}</option>
                           <option value="alphabetical">{t('tools.comb.split.alpha')}</option>
-                          <option value="disc_vs_cartridge">{t('tools.comb.split.discVsCart')}</option>
                           <option value="multidisc_subfolders">{t('tools.comb.split.multiDisc')}</option>
                         </select>
                       </div>
@@ -5121,7 +5073,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         disabled={activeRunning}
                         onClick={() => {
                           if (canRunOps && onMassSplitRoms) {
-                            onMassSplitRoms(massSplitMode);
+                            onMassSplitRoms(massSplitMode, massMatchedGames.map((g) => g.id));
                           } else {
                             startSimulatedProgressTask(
                               `${t('tools.comb.massSplitBtn')} (${massSplitMode})`,
@@ -5169,6 +5121,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               portMasterSourceConfigs={portMasterSourceConfigs}
               savedBuildsProp={savedBuilds}
               onSavedBuildsChanged={handleSavedBuildsChanged}
+              onSelectBuildCard={setSelectedBuildInfo}
             />
           )}
 
@@ -5198,6 +5151,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               onPortInstalled={handlePortMasterInstalled}
               libraryPath={effectiveLibraryPath}
               initialSubTab={envInitialSubTab}
+              onOpenPortMaster={() => {
+                setPreviewTab('library');
+                setPortMasterOpen(true);
+              }}
             />
           )}
         </main>
@@ -5229,6 +5186,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               bufferFolderName={bufferFolderName}
               bufferItemCount={bufferPreviewItems.length}
               savedBuilds={savedBuilds}
+              selectedBuild={previewTab === 'builds' ? selectedBuildInfo : null}
               buildPortCount={portMasterBuildSlugs.length}
               assignedEmulatorCount={Object.keys(starredEmulatorsByConsole || {}).length}
               customExeCount={Object.values(emulatorCustomPaths || {}).filter(Boolean).length}
@@ -5299,6 +5257,14 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           >
             <ScrollText className="w-3.5 h-3.5" />
             <span>{t('header.journal')} ({logs.length})</span>
+            {logErrorCount > 0 && (
+              <span
+                className="ml-0.5 px-1.5 rounded-full bg-rose-600 text-white text-[10px] leading-4 font-bold"
+                title={tf('journal.filter.errors', { count: logErrorCount })}
+              >
+                {logErrorCount}
+              </span>
+            )}
           </button>
 
           {/* STOP is shown only while a task is running, so red keeps meaning "something is happening" */}
@@ -5627,28 +5593,64 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               className={`rounded-xl px-3.5 py-2.5 border text-xs flex items-center justify-between gap-3 ${
                 activeRunning
                   ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-300 dark:border-blue-700 text-blue-950 dark:text-blue-200'
+                  : statusIsError
+                  ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200'
                   : 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
               }`}
             >
               <div className="flex items-center gap-2 min-w-0 font-mono font-bold truncate">
                 {activeRunning ? (
                   <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400 shrink-0" />
+                ) : statusIsError ? (
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
                 ) : (
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                 )}
                 <span className="truncate">
-                  {activeRunning ? `⏳ (${activePct}%): ` : '✔ '}
+                  {activeRunning ? `⏳ (${activePct}%): ` : statusIsError ? '' : '✔ '}
                   {statusLineText}
                 </span>
               </div>
             </div>
 
+            {/* Фильтр «Ошибки»: раньше ошибки терялись среди сотен строк. / An "Errors" filter: errors used to get lost among hundreds of lines. */}
+            <div className="flex items-center gap-2 text-xs">
+              {(['all', 'errors'] as const).map((f) => (
+                <button
+                  key={f}
+                  onClick={() => setLogFilter(f)}
+                  className={`px-3 py-1 rounded-lg font-semibold cursor-pointer transition ${
+                    logFilter === f
+                      ? f === 'errors'
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-accent text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {f === 'all'
+                    ? tf('journal.filter.all', { count: logs.length })
+                    : tf('journal.filter.errors', { count: logErrorCount })}
+                </button>
+              ))}
+            </div>
+
             <div className="font-mono text-xs text-slate-800 dark:text-slate-200 h-80 overflow-y-auto space-y-1.5 bg-slate-50 dark:bg-slate-950 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 select-text">
-              {logs.length === 0 ? (
-                <div className="text-slate-400 py-8 text-center">—</div>
+              {visibleLogs.length === 0 ? (
+                <div className="text-slate-400 py-8 text-center">
+                  {logFilter === 'errors' ? t('journal.noErrors') : '—'}
+                </div>
               ) : (
-                logs.map((line, idx) => (
-                  <div key={idx} className="leading-relaxed border-b border-slate-200/40 dark:border-slate-800/40 pb-1">
+                visibleLogs.map(({ line, level }, idx) => (
+                  <div
+                    key={idx}
+                    className={`leading-relaxed border-b border-slate-200/40 dark:border-slate-800/40 pb-1 ${
+                      level === 'error'
+                        ? 'text-rose-700 dark:text-rose-300 font-semibold'
+                        : level === 'warn'
+                        ? 'text-amber-700 dark:text-amber-300'
+                        : ''
+                    }`}
+                  >
                     {line}
                   </div>
                 ))
@@ -5685,6 +5687,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           onClose={() => setMediaTidyOpen(false)}
           onAddLog={onAddLog}
           onApplied={() => void mediaRefreshRef.current()}
+          rows={activeDbEntry?.rows || []}
         />
       )}
       <MediaTidyRunPanel windowOpen={mediaTidyOpen} onOpen={() => setMediaTidyOpen(true)} />

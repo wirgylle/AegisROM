@@ -3,11 +3,11 @@
 // Раньше скраппер писал одну картинку на слот и больше её не трогал: если первой нашлась
 // неподходящая (например, боксарт PSX-игры в оформлении Genesis), она оставалась навсегда.
 // Теперь каждая найденная картинка сохраняется как версия, получает оценку соответствия,
-// а основной файл (images/<имя>-image.png и т.д.) — это копия выбранной версии.
+// а основной файл в папке вида медиа базы (boxes/<имя>.png, screenshot/, wheels/) — копия выбранной версии.
 //
-// Хранение, рядом с ромами консоли:
-//   <папка консоли>/.aegis-media/versions.json            — манифест
-//   <папка консоли>/.aegis-media/<имя рома>/image-v2.png   — файлы версий
+// Хранение:
+//   единая папка:     base/media-versions/<путь от media>/versions.json и <имя рома>/image-v2.png
+//   отдельные папки:  <папка консоли>/.aegis-media/versions.json и <имя рома>/image-v2.png
 // Папка с точкой: EmulationStation, сборки и поиск медиа её не видят.
 //
 // Правила:
@@ -21,8 +21,8 @@
 //
 // Media versions of a ROM (V1, V2…) and a score of how well an image fits.
 // Every found image is kept as a version with a fit score; the main file is a copy of the
-// chosen version. Storage: <console>/.aegis-media/versions.json and
-// <console>/.aegis-media/<rom stem>/<slot>-vN.<ext>. A user's choice (pinned) is never changed
+// chosen version. Storage: base/media-versions/<path under media>/ in the single folder,
+// <console>/.aegis-media/ with separate folders (versions.json + <rom stem>/<slot>-vN.<ext>). A user's choice (pinned) is never changed
 // by automation. Auto-replace needs a margin of AUTO_REPLACE_MARGIN points; an image that was
 // there before versions gets EXISTING_PRIOR, so it is replaced only when it has a clear defect.
 //
@@ -30,6 +30,7 @@
 
 import { computeCRC32Hex } from './crc32.ts';
 import { imageSizeFromBytes } from './mediaKinds.ts';
+import { serviceDirWithLegacy } from '../core/storage.ts';
 
 export type VersionSlot = 'image' | 'thumb' | 'marquee';
 export const VERSION_SLOTS: readonly VersionSlot[] = ['image', 'thumb', 'marquee'];
@@ -404,11 +405,25 @@ export function safeStemDir(stem: string): string {
 // Работа с папкой (FileSystemDirectoryHandle или NativeDirectoryHandle)
 // Folder operations (FileSystemDirectoryHandle or NativeDirectoryHandle)
 
-/** Где лежит основной файл слота и какие имена проверять. / Where the slot's main file lives. */
-export const PRIMARY_LOCATIONS: Record<VersionSlot, { folder: string; suffixes: string[] }> = {
-  image: { folder: 'images', suffixes: ['-image.png', '-image.jpg', '.png', '.jpg'] },
-  thumb: { folder: 'images', suffixes: ['-thumb.png', '-thumb.jpg'] },
-  marquee: { folder: 'marquees', suffixes: ['-marquee.png', '-marquee.jpg', '.png'] },
+/**
+ * Где лежит основной файл слота. Первое место — раскладка базы по папкам видов (boxes/<ром>.png,
+ * screenshot/, wheels/), туда пишется новый файл; дальше старые места (images/<ром>-image…),
+ * найденный там файл переписывается на месте.
+ * Where the slot's main file lives. First the library kind folders (new files go there), then old places.
+ */
+export const PRIMARY_LOCATIONS: Record<VersionSlot, Array<{ folder: string; suffixes: string[] }>> = {
+  image: [
+    { folder: 'boxes', suffixes: ['.png', '.jpg'] },
+    { folder: 'images', suffixes: ['-image.png', '-image.jpg'] },
+  ],
+  thumb: [
+    { folder: 'screenshot', suffixes: ['.png', '.jpg'] },
+    { folder: 'images', suffixes: ['-thumb.png', '-thumb.jpg'] },
+  ],
+  marquee: [
+    { folder: 'wheels', suffixes: ['.png', '.jpg'] },
+    { folder: 'marquees', suffixes: ['.png', '-marquee.png', '-marquee.jpg'] },
+  ],
 };
 
 async function readText(dir: any, name: string): Promise<string | null> {
@@ -427,9 +442,13 @@ async function writeBytes(dir: any, name: string, data: ArrayBuffer | Uint8Array
   await w.close();
 }
 
+// В единой папке версии лежат в base/media-versions/<путь от media>/, старая .aegis-media
+// переносится туда при первом обращении (ядро путей). Иначе — <папка консоли>/.aegis-media.
+// In the single folder versions live in base/media-versions/<path under media>/; an old
+// .aegis-media moves there on first use. Otherwise <console folder>/.aegis-media.
 async function versionsDir(consoleDir: any, create: boolean): Promise<any | null> {
   try {
-    return await consoleDir.getDirectoryHandle(VERSIONS_DIR, create ? { create: true } : undefined);
+    return await serviceDirWithLegacy(consoleDir, 'media-versions', VERSIONS_DIR, create);
   } catch {
     return null;
   }
@@ -449,20 +468,21 @@ export async function saveManifest(consoleDir: any, m: MediaVersionsManifest): P
 
 /** Основной файл слота: {dir, name} или null. / The slot's main file, or null. */
 export async function findPrimaryFile(consoleDir: any, stem: string, slot: VersionSlot): Promise<{ dir: any; name: string } | null> {
-  const loc = PRIMARY_LOCATIONS[slot];
-  let dir: any;
-  try {
-    dir = await consoleDir.getDirectoryHandle(loc.folder);
-  } catch {
-    return null;
-  }
-  for (const sfx of loc.suffixes) {
+  for (const loc of PRIMARY_LOCATIONS[slot]) {
+    let dir: any;
     try {
-      const name = `${stem}${sfx}`;
-      const fh = await dir.getFileHandle(name);
-      const f = await fh.getFile();
-      if (f.size > 0) return { dir, name };
-    } catch {}
+      dir = await consoleDir.getDirectoryHandle(loc.folder);
+    } catch {
+      continue;
+    }
+    for (const sfx of loc.suffixes) {
+      try {
+        const name = `${stem}${sfx}`;
+        const fh = await dir.getFileHandle(name);
+        const f = await fh.getFile();
+        if (f.size > 0) return { dir, name };
+      } catch {}
+    }
   }
   return null;
 }
@@ -509,7 +529,7 @@ async function writePrimary(consoleDir: any, stem: string, slot: VersionSlot, bu
     await writeBytes(existing.dir, existing.name, buf);
     return;
   }
-  const loc = PRIMARY_LOCATIONS[slot];
+  const loc = PRIMARY_LOCATIONS[slot][0];
   const dir = await consoleDir.getDirectoryHandle(loc.folder, { create: true });
   await writeBytes(dir, `${stem}${loc.suffixes[0]}`, buf);
 }

@@ -76,10 +76,10 @@ test('mediaWriteDirFor: media goes to media/<path under roms/>, never to an old 
   }
 });
 
-test('mediaWriteDirFor without a single folder writes next to the ROM (separate folders)', async () => {
+test('mediaWriteDirFor without a single folder writes to <console>/media (separate folders)', async () => {
   setActiveStorageLayout(null);
   const d = new MemDir('snes');
-  assert.equal(await mediaWriteDirFor(d), d);
+  assert.equal(await mediaWriteDirFor(d), d.entries.get('media'));
   assert.equal(await mediaWriteDirFor(null), null);
 });
 
@@ -185,4 +185,50 @@ test('tidyLayoutRoot: stray root db goes to base/, empty junk folders go, non-em
   assert.equal(res2.movedDb, 'aegisrom_db.from-root.json');
   assert.equal(await fileText(layout.dirs.base, 'aegisrom_db.json'), '{"records":[]}');
   assert.equal(await fileText(layout.dirs.base, 'aegisrom_db.from-root.json'), '{"records":[1]}');
+});
+
+import { normalizeDataMode, pickStartDb } from './dataLocation.ts';
+
+test('dataLocation: режим данных / data mode', () => {
+  assert.equal(normalizeDataMode('portable', true), 'portable');
+  assert.equal(normalizeDataMode('custom', true), 'custom');
+  assert.equal(normalizeDataMode(undefined, true), 'installed');
+  assert.equal(normalizeDataMode('portable', false), 'browser');
+});
+
+test('pickStartDb: своя база важнее демо / own database wins over demo', () => {
+  const demo = [{ id: 'db_master_full', rows: [1, 2] }, { id: 'db_portable_retro', rows: [1] }];
+  assert.equal(pickStartDb(demo, null), 'db_master_full');
+  const withOwn = [...demo, { id: 'db_x', rows: [1] }, { id: 'db_scanned_live', rows: [1, 2, 3] }];
+  assert.equal(pickStartDb(withOwn, null), 'db_scanned_live');
+  assert.equal(pickStartDb(withOwn, 'db_x'), 'db_x');
+  // Последней была демо, но своя есть: открываем свою. / Last was demo but an own one exists.
+  assert.equal(pickStartDb(withOwn, 'db_master_full'), 'db_scanned_live');
+  assert.equal(pickStartDb(withOwn, 'gone'), 'db_scanned_live');
+});
+
+import { serviceDirWithLegacy } from './storage.ts';
+
+test('serviceDirWithLegacy: .aegis-saves из roms/ уезжает в base/saves-history / legacy folder moves to base/', async () => {
+  const { root, layout } = await newLayout();
+  setActiveStorageLayout(layout);
+  try {
+    const snes = await dirAt(root, 'roms/snes');
+    const old = await dirAt(snes, '.aegis-saves/Game');
+    await old.getFileHandle('20261120-131830.srm', { create: true });
+    const hist = await serviceDirWithLegacy(snes, 'saves-history', '.aegis-saves', false);
+    assert.ok(hist);
+    assert.equal(hist, await dirAt(root, 'base/saves-history/snes'));
+    assert.ok((await dirAt(hist, 'Game')).entries.has('20261120-131830.srm'));
+    assert.equal(snes.entries.has('.aegis-saves'), false);
+    // Без старой папки и без create ничего не создаётся. / Nothing created without legacy and create.
+    const nes = await dirAt(root, 'roms/nes');
+    assert.equal(await serviceDirWithLegacy(nes, 'saves-history', '.aegis-saves', false), null);
+  } finally {
+    setActiveStorageLayout(null);
+  }
+  // Вне единой папки — старое место. / Outside the single folder, the old place.
+  const plain = new MemDir('games');
+  const h = await serviceDirWithLegacy(plain, 'media-versions', '.aegis-media', true);
+  assert.equal(h, plain.entries.get('.aegis-media'));
 });

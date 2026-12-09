@@ -6,6 +6,12 @@
 type Dict = Record<string, string>;
 
 const EN: Dict = {
+  'bx.layout.title': 'Media layout on the device:',
+  'bx.layout.es': 'EmulationStation: images/, marquees/, videos/ + gamelist.xml',
+  'bx.layout.covers': 'Covers: covers/ next to the ROMs',
+  'bx.layout.single': 'One picture: Imgs/',
+  'bx.layout.none': 'No media',
+  'bx.layout.profile': 'profile',
   'bx.title': 'Build export settings',
   'bx.summary': '{count} games, about {size}',
   'bx.mediaToggle': 'Copy media with the ROMs',
@@ -28,6 +34,9 @@ const EN: Dict = {
   'bx.log.modeBrowser': 'each file written whole by the browser',
   'bx.prog': 'Export {done}/{total}: {title}',
   'bx.log.progress': 'Done {done} of {total}: copied {copied}, skipped (already there) {skipped}, converted {converted}.',
+  'bx.log.partitionRoot': 'The picked folder «{folder}» is the card partition itself (EASYROMS): consoles go straight into it (psx, gba…), without a nested EASYROMS folder.',
+  'bx.log.strayNested': '⚠ The card has a nested «{folder}» folder left by earlier exports: the console does not see ROMs in it. This export does not touch it; move its contents to the card root or delete it.',
+  'bx.err.convertedMissing': 'the converted file did not appear in the build folder: {file}',
   'bx.log.media': 'Media: {files} files copied, no media found for {missing} games.',
   'bx.log.gamelist': 'gamelist.xml written: {path} ({count} games)',
   'bx.log.gamelistErr': 'Could not write gamelist.xml in {path}: {err}',
@@ -70,6 +79,12 @@ const EN: Dict = {
 };
 
 const RU: Dict = {
+  'bx.layout.title': 'Компоновка медиа на устройстве:',
+  'bx.layout.es': 'EmulationStation: images/, marquees/, videos/ + gamelist.xml',
+  'bx.layout.covers': 'Обложки: covers/ рядом с ромами',
+  'bx.layout.single': 'Одна картинка: Imgs/',
+  'bx.layout.none': 'Без медиа',
+  'bx.layout.profile': 'профиль',
   'bx.title': 'Параметры выгрузки сборки',
   'bx.summary': '{count} игр, примерно {size}',
   'bx.mediaToggle': 'Копировать медиа вместе с ромами',
@@ -92,6 +107,9 @@ const RU: Dict = {
   'bx.log.modeBrowser': 'браузер пишет каждый файл целиком',
   'bx.prog': 'Выгрузка {done}/{total}: {title}',
   'bx.log.progress': 'Готово {done} из {total}: скопировано {copied}, пропущено (уже есть) {skipped}, сконвертировано {converted}.',
+  'bx.log.partitionRoot': 'Выбранная папка «{folder}» — это сам раздел флешки (EASYROMS): консоли пишутся прямо в неё (psx, gba…), без вложенной папки EASYROMS.',
+  'bx.log.strayNested': '⚠ На флешке есть вложенная папка «{folder}» от прошлых выгрузок: ромы в ней консоль не видит. Эта выгрузка её не трогает; перенесите её содержимое в корень флешки или удалите.',
+  'bx.err.convertedMissing': 'сконвертированный файл не появился в папке сборки: {file}',
   'bx.log.media': 'Медиа: скопировано файлов {files}, не найдено у игр: {missing}.',
   'bx.log.gamelist': 'Записан gamelist.xml: {path} (игр: {count})',
   'bx.log.gamelistErr': 'Не удалось записать gamelist.xml в {path}: {err}',

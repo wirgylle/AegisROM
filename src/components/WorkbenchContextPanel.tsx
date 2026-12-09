@@ -1,7 +1,8 @@
 import React from 'react';
-import { Activity, Info, MousePointerClick, Package, Gamepad2, Wrench } from 'lucide-react';
+import { Activity, Info, MousePointerClick, Package, Gamepad2, Wrench, Star, ArrowRight } from 'lucide-react';
 import { useI18n } from '../i18n/translations';
 import type { SavedBuildRecord } from '../types/aegis';
+import type { SelectedBuildInfo } from './SmartBuildsAndConverterTab';
 
 /**
  * Right-hand column for every section except the Library.
@@ -39,6 +40,8 @@ interface WorkbenchContextPanelProps {
   // Builds
   savedBuilds: SavedBuildRecord[];
   buildPortCount: number;
+  /** Карточка сборки, выбранная одним щелчком. / The build card chosen with one click. */
+  selectedBuild?: SelectedBuildInfo | null;
   // Environment
   assignedEmulatorCount: number;
   customExeCount: number;
@@ -172,6 +175,37 @@ export const WorkbenchContextPanel: React.FC<WorkbenchContextPanelProps> = (p) =
             </div>
           ) : (
             <p className="text-xs text-slate-500 dark:text-slate-400">{t('ctx.toolHelpEmpty')}</p>
+          )}
+        </div>
+      )}
+
+      {p.section === 'builds' && (
+        <div className="space-y-2" aria-live="polite" data-ctx-build>
+          <SectionTitle icon={MousePointerClick}>{t('bg.ctx.title')}</SectionTitle>
+          {p.selectedBuild ? (
+            <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3 space-y-2">
+              <div className="flex items-start gap-2">
+                <div className="min-w-0 flex-1 text-sm font-semibold text-slate-900 dark:text-slate-100">{p.selectedBuild.title}</div>
+                {p.selectedBuild.own && (
+                  <span className="shrink-0 flex items-center gap-1 rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">
+                    <Star className="h-3 w-3" />
+                    {t('bg.own')}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">{p.selectedBuild.desc}</p>
+              <Stats rows={p.selectedBuild.stats.map((x) => ({ label: x.label, value: x.value }))} />
+              <button
+                type="button"
+                onClick={p.selectedBuild.onOpen}
+                className="w-full flex items-center justify-center gap-1.5 rounded-lg bg-accent hover:bg-accent-hover text-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
+              >
+                <span>{t('bg.ctx.open')}</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500 dark:text-slate-400">{t('bg.ctx.empty')}</p>
           )}
         </div>
       )}

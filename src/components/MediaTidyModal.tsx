@@ -2,8 +2,10 @@ import React, { useMemo, useState } from 'react';
 import { Check, FolderOpen, Loader2, Square, Wand2, X } from 'lucide-react';
 import { useI18n } from '../i18n/translations';
 import { checkOrRequestHandlePermission, loadDirectoryHandleRecord } from '../utils/persistentHandles';
-import { mediaHomeFor } from '../utils/storageLayout';
+import { mediaTargetForSource } from '../core/mediaTarget';
+import { dirLabel } from '../utils/extrasSort';
 import { type NormAction } from '../utils/mediaNormalize';
+import { MediaDedupSection, type MediaDedupSectionProps } from './MediaDedupSection';
 import { GAME_MEDIA_LABELS, type GameMediaKind } from '../utils/gameMediaKinds';
 import {
   getTidyRun,
@@ -17,21 +19,21 @@ import {
   type TidyRunState,
 } from '../utils/mediaTidyRun';
 
-// Окно «Упорядочить медиа»: план переноса media/* Skraper в раскладку проекта
-// (utils/gameMediaKinds.ts) с переименованием под ром, предпросмотр и применение.
+// Окно «Упорядочить медиа»: план переноса папок видов Skraper в папку медиа базы (папка = вид,
+// имена не меняются) и возврата слитых раньше файлов с суффиксами в папки видов, предпросмотр и применение.
 // Дубли удаляются только по галочке. План и применение идут в фоне (utils/mediaTidyRun.ts):
 // окно можно закрыть, прогресс и «Остановить» остаются в плашке в углу (MediaTidyRunPanel).
-// "Tidy media" window: a plan to move Skraper media/* into the project layout, renamed after the
-// ROM, a preview and apply. Duplicates are deleted only when ticked. Both stages run in the
+// "Tidy media" window: a plan to move Skraper kind folders into the library media folder (folder = kind,
+// names kept) and to return files merged earlier with suffixes to kind folders, a preview and apply. Duplicates are deleted only when ticked. Both stages run in the
 // background: the window can be closed, progress and Stop stay in a corner panel.
 
 // Строки здесь, а не в общих словарях, чтобы не конфликтовать с параллельными ветками.
 // Strings live here, not in the shared dictionaries, to avoid conflicts with parallel branches.
 const STR: Record<'en' | 'ru', Record<string, string>> = {
   en: {
-    title: 'Tidy media (Skraper media/)',
+    title: 'Tidy media and duplicates',
     intro:
-      'Moves every Skraper folder from <console>/media/ into the project layout, renames files after the ROM and updates gamelist.xml: box art → images/<ROM>-image, screenshot → -thumb, mix → -mix, fan art → -fanart, maps → -map, cartridge → -cartridge, its scan → -supporttexture, Steam grid → -steamgrid, wheel → marquees/<ROM>-marquee, marquee → -screenmarquee, video → videos/, manual and tips → manuals/. Nothing changes until you press Apply. It runs in the background: you can close this window and keep working.',
+      'Takes media only from the chosen folder and puts it into the library media folder by the chosen layout (single folder: media/<console path>/<kind>, separate folders: <console>/media/<kind>). The hierarchy is kept as Skraper made it: one folder per kind (boxes, images, screenshot, maps, manuals, videos, wheels, fanart and the rest), file names stay. Files merged earlier into images/, marquees/ or videos/ with a suffix (-image, -thumb, -map, -marquee, -video…) go back to their kind folder under the ROM name: images/<ROM>-map.png → maps/<ROM>.png. If the kind folder already has a different file, it is a conflict and both stay. Nothing is deleted without the tick, nothing changes until you press Apply. It runs in the background: you can close this window and keep working.',
     folder: 'Folder: {name}',
     noFolder: 'No library folder saved yet.',
     pick: 'Choose folder…',
@@ -52,7 +54,7 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     open: 'Open',
     hide: 'Hide',
     none: 'No media/ folders with files to move were found.',
-    sum: 'Move {move} (renamed {renamed}), identical copies {dup}, conflicts {conflict}, left in place {skip}.',
+    sum: 'Move {move} (back to kind folders {renamed}), identical copies {dup}, conflicts {conflict}, left in place {skip}.',
     dupDelete: 'Delete identical copies ({count})',
     dupHint: 'Byte-for-byte equal to the file that stays. Off by default.',
     apply: 'Apply',
@@ -67,11 +69,13 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     'r.unknown': 'unknown media kind',
     'r.extra': 'another version of the same kind, left',
     more: '…and {count} more',
+    dest: 'Media goes to: {path}',
+    skipped: 'Skipped, nowhere to put them by the library layout (console unknown or outside the library): {list}',
   },
   ru: {
-    title: 'Упорядочить медиа (media/ Skraper)',
+    title: 'Упорядочить медиа и дубли',
     intro:
-      'Переносит все папки Skraper из <консоль>/media/ в раскладку проекта, переименовывает под имя рома и обновляет gamelist.xml: обложка → images/<ром>-image, скриншот → -thumb, микс → -mix, фон → -fanart, карты → -map, картридж → -cartridge, его скан → -supporttexture, Steam grid → -steamgrid, wheel → marquees/<ром>-marquee, маркиза → -screenmarquee, видео → videos/, мануал и советы → manuals/. Пока не нажата «Применить», ничего не меняется. Работает в фоне: окно можно закрыть и продолжать работу.',
+      'Берёт медиа только из выбранной папки и кладёт в папку медиа базы по выбранной схеме (единая папка: media/<путь консоли>/<вид>, отдельные папки: <консоль>/media/<вид>). Иерархия как у Skraper: папка на каждый вид (boxes, images, screenshot, maps, manuals, videos, wheels, fanart и остальные), имена файлов не меняются. Файлы, слитые раньше в images/, marquees/ или videos/ с суффиксом (-image, -thumb, -map, -marquee, -video…), возвращаются в папку своего вида под именем рома: images/<ром>-map.png → maps/<ром>.png. Если в папке вида уже другой файл — это конфликт, остаются оба. Без галочки ничего не удаляется, пока не нажата «Применить», ничего не меняется. Работает в фоне: окно можно закрыть и продолжать работу.',
     folder: 'Папка: {name}',
     noFolder: 'Папка библиотеки ещё не выбрана.',
     pick: 'Выбрать папку…',
@@ -92,7 +96,7 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     open: 'Открыть',
     hide: 'Скрыть',
     none: 'Папок media/ с файлами для переноса не найдено.',
-    sum: 'Переместить {move} (с переименованием {renamed}), одинаковых копий {dup}, конфликтов {conflict}, остаётся на месте {skip}.',
+    sum: 'Переместить {move} (возврат в папки видов {renamed}), одинаковых копий {dup}, конфликтов {conflict}, остаётся на месте {skip}.',
     dupDelete: 'Удалить одинаковые копии ({count})',
     dupHint: 'Совпадают байт в байт с файлом, который остаётся. По умолчанию выключено.',
     apply: 'Применить',
@@ -107,6 +111,8 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     'r.unknown': 'неизвестный вид медиа',
     'r.extra': 'ещё одна версия того же вида, остаётся',
     more: '…и ещё {count}',
+    dest: 'Медиа пишется в: {path}',
+    skipped: 'Пропущено, по схеме базы класть некуда (консоль не понять или вне базы): {list}',
   },
 };
 
@@ -137,15 +143,19 @@ interface MediaTidyModalProps {
   onAddLog?: (msg: string) => void;
   /** После применения: перечитать медиа библиотеки. / After apply: reload the library's media. */
   onApplied?: () => void;
+  /** Записи открытой базы для «Дублей медиа». / Open library rows for "Media duplicates". */
+  rows?: MediaDedupSectionProps['rows'];
 }
 
-export const MediaTidyModal: React.FC<MediaTidyModalProps> = ({ onClose, onAddLog, onApplied }) => {
+export const MediaTidyModal: React.FC<MediaTidyModalProps> = ({ onClose, onAddLog, onApplied, rows: dbRows = [] }) => {
   const { s, labels } = useTidyStrings();
   const st = useTidyRun();
   const busy = isTidyBusy(st);
   const plans = st.phase === 'planned' ? st.plans : null;
 
   const [root, setRoot] = useState<any>(null);
+  // Папку выбрали в окне (а не взята библиотека): дубли ищутся только в ней. / Picked here: duplicates only there.
+  const [picked, setPicked] = useState(false);
   const [rootName, setRootName] = useState<string>(st.rootName);
   const [deleteDup, setDeleteDup] = useState(false);
   const [note, setNote] = useState<string>('');
@@ -184,6 +194,7 @@ export const MediaTidyModal: React.FC<MediaTidyModalProps> = ({ onClose, onAddLo
     try {
       const h = await (window as any).showDirectoryPicker({ mode: 'readwrite' });
       setRoot(h);
+      setPicked(true);
       setRootName(h.name);
       resetTidyRun();
       setNote('');
@@ -198,7 +209,16 @@ export const MediaTidyModal: React.FC<MediaTidyModalProps> = ({ onClose, onAddLo
       return;
     }
     // Не ждём: план строится в фоне, окно показывает прогресс. / Not awaited: the plan builds in the background.
-    void startTidyPlan(r, { targetFor: (romDir) => mediaHomeFor(romDir, { create: true }) });
+    // Ядро путей: ищем только в выбранной папке, кладём по схеме базы. / Path core: read the pick, write by the layout.
+    const rootParts = String(r?.path || r?.name || '')
+      .split(/[\\/]+/)
+      .filter((x: string) => x && !/^[a-z]:$/i.test(x));
+    void startTidyPlan(r, {
+      resolve: async (srcRomDir, path) => {
+        const res = await mediaTargetForSource(srcRomDir, [...rootParts, ...String(path || '').split('/').filter(Boolean)]);
+        return 'targetDir' in res ? res : null;
+      },
+    });
   };
 
   const apply = () => {
@@ -319,6 +339,18 @@ export const MediaTidyModal: React.FC<MediaTidyModalProps> = ({ onClose, onAddLo
 
           {note && <p className="text-xs">{note}</p>}
           {plans && plans.length === 0 && <p className="text-xs">{s('none')}</p>}
+          {plans && plans.length > 0 && (
+            <p className="text-[11px] font-mono text-slate-500 break-all" data-testid="media-tidy-dest">
+              {s('dest', {
+                path: Array.from(new Set(plans.map((p) => dirLabel(p.targetDir || p.dir)))).slice(0, 6).join(', '),
+              })}
+            </p>
+          )}
+          {st.phase === 'planned' && st.skipped.length > 0 && (
+            <p className="text-[11px] text-amber-700 dark:text-amber-400 break-all" data-testid="media-tidy-skipped">
+              {s('skipped', { list: st.skipped.slice(0, 8).join(', ') + (st.skipped.length > 8 ? ' …' : '') })}
+            </p>
+          )}
 
           {plans && plans.length > 0 && (
             <>
@@ -371,6 +403,8 @@ export const MediaTidyModal: React.FC<MediaTidyModalProps> = ({ onClose, onAddLo
           )}
 
           {resultText && <p className="text-xs font-semibold" data-testid="media-tidy-result">{resultText}</p>}
+
+          <MediaDedupSection rows={dbRows} pickedRoot={picked ? root : null} onAddLog={onAddLog} onApplied={onApplied} />
         </div>
 
         {plans && plans.length > 0 && (

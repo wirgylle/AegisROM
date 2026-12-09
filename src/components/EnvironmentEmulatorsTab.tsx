@@ -20,7 +20,7 @@ import {
   EXTENDED_CONSOLE_CATALOG,
   type EmulatorOption,
 } from '../data/consoleSteamCatalog';
-import { PortMasterTab, type InstalledPortInfo } from './PortMasterTab';
+import type { InstalledPortInfo } from './PortMasterTab';
 import type { PortInstallResult } from '../utils/portMasterInstall';
 import { ConsoleExtrasPanel } from './ConsoleExtrasPanel';
 import { BiosCenterPanel } from './BiosCenterPanel';
@@ -105,7 +105,9 @@ interface EnvironmentEmulatorsTabProps {
   onUpdatePortMasterSourceConfig?: (slug: string, cfg: PortMasterSourceConfig) => void;
   onPortMasterCatalogLoaded?: (games: PortMasterGame[]) => void;
   /** Какую подвкладку открыть при показе (например, «BIOS» из быстрого теста). */
-  initialSubTab?: 'emulators' | 'bios' | 'portmaster' | 'extras';
+  initialSubTab?: 'emulators' | 'bios' | 'extras';
+  /** Открывает каталог PortMaster в Библиотеке. / Opens the PortMaster catalog in the Library. */
+  onOpenPortMaster?: () => void;
 }
 
 export const EnvironmentEmulatorsTab: React.FC<EnvironmentEmulatorsTabProps> = ({
@@ -126,9 +128,10 @@ export const EnvironmentEmulatorsTab: React.FC<EnvironmentEmulatorsTabProps> = (
   onUpdatePortMasterSourceConfig,
   onPortMasterCatalogLoaded,
   initialSubTab = 'emulators',
+  onOpenPortMaster,
 }) => {
   const { t, tf } = useI18n();
-  const [envSubTab, setEnvSubTab] = useState<'emulators' | 'bios' | 'portmaster' | 'extras'>(initialSubTab);
+  const [envSubTab, setEnvSubTab] = useState<'emulators' | 'bios' | 'extras'>(initialSubTab);
   const [detectedPaths, setDetectedPaths] = useState<Record<string, string>>({});
   const [installedCores, setInstalledCores] = useState<string[]>([]);
   const [scanChecked, setScanChecked] = useState<boolean>(false);
@@ -335,23 +338,6 @@ export const EnvironmentEmulatorsTab: React.FC<EnvironmentEmulatorsTabProps> = (
             </button>
             <button
               type="button"
-              onClick={() => setEnvSubTab('portmaster')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
-                envSubTab === 'portmaster'
-                  ? 'bg-indigo-600 text-white shadow-2xs'
-                  : 'text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100/70 dark:hover:bg-indigo-950/60'
-              }`}
-            >
-              <Package className="w-3.5 h-3.5" />
-              <span>{t('env.tab.portmaster')}</span>
-              {portMasterBuildSlugs.length > 0 && (
-                <span className="px-1.5 py-0.2 rounded bg-emerald-500 text-white font-mono text-[10px]">
-                  {portMasterBuildSlugs.length}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
               onClick={() => setEnvSubTab('extras')}
               data-tool="env.extras"
               className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
@@ -388,22 +374,6 @@ export const EnvironmentEmulatorsTab: React.FC<EnvironmentEmulatorsTabProps> = (
         <BiosCenterPanel onAddLog={onAddLog} />
       ) : envSubTab === 'extras' ? (
         <ConsoleExtrasPanel onAddLog={onAddLog} />
-      ) : envSubTab === 'portmaster' ? (
-        <PortMasterTab
-          portMasterBuildSlugs={portMasterBuildSlugs}
-          onToggleBuildPort={(port) => onToggleBuildPort?.(port)}
-          libraryPortSlugs={libraryPortSlugs}
-          onAddPortToLibrary={onAddPortToLibrary}
-          installedPorts={installedPorts}
-          onPortInstalled={onPortInstalled}
-          isNativeDesktopHost={isNativeDesktopHost}
-          emulatorCustomPaths={emulatorCustomPaths}
-          libraryPath={libraryPath}
-          sourceConfigs={portMasterSourceConfigs}
-          onUpdateSourceConfig={(slug, cfg) => onUpdatePortMasterSourceConfig?.(slug, cfg)}
-          onCatalogLoaded={onPortMasterCatalogLoaded}
-          onAddLog={onAddLog}
-        />
       ) : (
         <>
       {/* Honest Host Environment Status Banner */}
@@ -513,7 +483,8 @@ export const EnvironmentEmulatorsTab: React.FC<EnvironmentEmulatorsTabProps> = (
               </a>
               <button
                 type="button"
-                onClick={() => setEnvSubTab('portmaster')}
+                onClick={() => onOpenPortMaster?.()}
+                title={t('env.pm.movedHint')}
                 className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 px-3.5 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer"
               >
                 <span>{t('env.pmOpenCatalogBtn')}</span>

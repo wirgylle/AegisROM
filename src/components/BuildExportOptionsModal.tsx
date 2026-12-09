@@ -45,7 +45,8 @@ export const BuildExportOptionsModal: React.FC<BuildExportOptionsModalProps> = (
     ...initial,
     mediaKinds: { ...initial.mediaKinds },
   }));
-  const mediaSupported = mediaLayout !== 'none';
+  const layoutNow: MediaLayout = opts.mediaLayout || mediaLayout;
+  const mediaSupported = layoutNow !== 'none';
   const [mediaStat, setMediaStat] = useState<{ found: number; total: number } | null>(null);
   useEffect(() => {
     if (!checkMedia || !mediaSupported) return;
@@ -131,6 +132,23 @@ export const BuildExportOptionsModal: React.FC<BuildExportOptionsModalProps> = (
             </div>
           )}
 
+          {/* Компоновка медиа на устройстве (решение №7). / The device media layout. */}
+          <div className="flex items-center gap-2 text-xs" data-bx="media-layout">
+            <span className="font-semibold">{t('bx.layout.title')}</span>
+            <select
+              value={layoutNow}
+              onChange={(e) => setOpts((prev) => ({ ...prev, mediaLayout: e.target.value as MediaLayout }))}
+              className="h-7 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-md px-2 font-semibold"
+            >
+              {(['es', 'covers', 'single', 'none'] as MediaLayout[]).map((l) => (
+                <option key={l} value={l}>
+                  {t(`bx.layout.${l}`)}
+                  {l === mediaLayout ? ` · ${t('bx.layout.profile')}` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {mediaSupported ? (
             <div className="space-y-2">
               <label className="flex items-start gap-2 cursor-pointer font-semibold text-sm">
@@ -155,7 +173,7 @@ export const BuildExportOptionsModal: React.FC<BuildExportOptionsModalProps> = (
                     <span>{t(`bx.kind.${k}`)}</span>
                   </label>
                 ))}
-                {mediaLayout === 'single' && (
+                {layoutNow === 'single' && (
                   <p className="text-amber-600 dark:text-amber-400">{t('bx.singleNote')}</p>
                 )}
               </div>

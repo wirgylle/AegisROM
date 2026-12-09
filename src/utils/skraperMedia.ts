@@ -11,8 +11,9 @@
 // are configurable in Skraper, so they are recognized from a dictionary. Some folders (fanart,
 // maps, support, manuals) are not covers: their images must not become a cover or screenshot.
 //
-// Модуль без импортов, чтобы тесты шли через `node --test`.
-// No imports, so tests run with `node --test`.
+// Импорт только diskFile.ts (без зависимостей), чтобы тесты шли через `node --test`.
+// Only diskFile.ts (dependency-free) is imported, so tests run with `node --test`.
+import { copyFileHandle } from './diskFile.ts';
 
 /** Папки-контейнеры: внутри лежат папки по видам медиа. / Container folders holding per-kind folders. */
 export const MEDIA_CONTAINER_DIRS = new Set(['media', 'downloaded_media']);
@@ -221,11 +222,7 @@ export async function renameRomMediaInContainers(parentDir: RenameDir, oldBase: 
     }
     for (const [from, to] of pairs) {
       try {
-        const src = await (await d.getFileHandle(from)).getFile();
-        const dst = await d.getFileHandle(to, { create: true });
-        const w = await dst.createWritable();
-        await w.write(src);
-        await w.close();
+        await copyFileHandle(await d.getFileHandle(from), d, to);
         if (from.toLowerCase() !== to.toLowerCase()) await d.removeEntry(from);
         done++;
       } catch {}

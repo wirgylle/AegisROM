@@ -1,5 +1,15 @@
 import { pickerStartIn } from '../utils/storageLayout';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import type { LucideIcon } from 'lucide-react';
+import {
+  BuildArt,
+  BuildsGallery,
+  imageFileToCoverDataUrl,
+  type BuildCard,
+  type BuildCardStat,
+  type BuildCardTone,
+  type BuildSection,
+} from './BuildsGallery';
 import {
   Sparkles,
   Eye,
@@ -28,6 +38,11 @@ import {
   GitCompare,
   Wrench,
   OctagonX,
+  ArrowLeft,
+  ChevronRight,
+  ImagePlus,
+  Star,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { BuildBiosStrip } from './BuildBiosStrip';
 import { findPreparedCopy } from '../utils/romActions';
@@ -78,6 +93,7 @@ import {
 } from '../utils/syncAndBuildsStorage';
 import { BuildExportOptionsModal } from './BuildExportOptionsModal';
 import { WifiTransferModal } from './WifiTransferModal';
+import { SaveSyncModal } from './SaveSyncModal';
 import { buildRomSubfolder, joinLocalPath, rememberLastBuildFolder } from '../utils/wifiTransfer';
 import {
   DirCache,
@@ -145,6 +161,7 @@ import {
 } from '../utils/buildUpdate';
 import { BuildUpdateModal, type BuildUpdateScanResult } from './BuildUpdateModal';
 import { isNativeFsEnabled, nativeCopyFile } from '../utils/nativeFs';
+import { devicePartitionDir, openBuildRoot } from '../utils/deviceRoot';
 import { TOOLS_CHANGED_EVENT, fetchToolsStatus, normalizeToolsStatus, type ToolsStatus } from '../utils/toolsDir';
 
 /**
@@ -200,6 +217,18 @@ interface SmartBuildsAndConverterTabProps {
   portMasterSourceConfigs?: Record<string, PortMasterSourceConfig>;
   savedBuildsProp?: SavedBuildRecord[];
   onSavedBuildsChanged?: (next: SavedBuildRecord[]) => void;
+  /** builds: раздел «Сборки»; converter: Конвертер в Инструментах. / builds: the Builds section; converter: Tools. */
+  variant?: 'builds' | 'converter';
+  /** Выбранная карточка сборки для правой колонки. / The chosen build card for the right column. */
+  onSelectBuildCard?: (info: SelectedBuildInfo | null) => void;
+}
+
+export interface SelectedBuildInfo {
+  title: string;
+  desc: string;
+  own: boolean;
+  stats: BuildCardStat[];
+  onOpen: () => void;
 }
 
 // Extracts uncompressed (ZIP Method 0 / Store) entries from native chdman extractcd response
@@ -259,13 +288,22 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
   portMasterSourceConfigs = {},
   savedBuildsProp,
   onSavedBuildsChanged,
+  variant = 'builds',
+  onSelectBuildCard,
 }) => {
   const { t, tf, locale } = useI18n();
 
-  // 4 Sub-views inside Builds:
+  // Виды раздела: галерея боксартов, страница готовой или своей сборки, конструктор, запись.
+  // В Инструментах (variant="converter") только конструктор и запись.
+  // Section views: box art gallery, a ready-made or own build page, the builder, writing.
+  // In Tools (variant="converter") only the builder and writing.
+  const isConverter = variant === 'converter';
   const [buildsSubTab, setBuildsSubTab] = useState<
-    'presets' | 'custom_filter' | 'converter_export' | 'saved_builds'
-  >('presets');
+    'gallery' | 'preset_detail' | 'saved_detail' | 'custom_filter' | 'converter_export'
+  >(isConverter ? 'custom_filter' : 'gallery');
+  const [openPresetId, setOpenPresetId] = useState<string | null>(null);
+  const [openSavedId, setOpenSavedId] = useState<string | null>(null);
+  const [selectedCardKey, setSelectedCardKey] = useState<string | null>(null);
 
   const [savedBuilds, setSavedBuildsState] = useState<SavedBuildRecord[]>(() =>
     savedBuildsProp && savedBuildsProp.length > 0 ? savedBuildsProp : loadSavedBuildsLocal()
@@ -313,7 +351,8 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
   // Own library only: Builds counters match the Library (B4/Q5).
   // Built-in examples are shown only while the library is empty.
   const allEnrichedGames: EnrichedBuildGame[] = useMemo(() => {
-    const baseList = scannedRows.length > 0 ? scannedRows : BUILTIN_EXTENDED_GAMES;
+    // Без библиотеки — пусто, без выдуманных игр (решение №16). / No library: empty, no made-up games.
+    const baseList = scannedRows;
     return baseList.map(enrichGameForBuild);
   }, [scannedRows]);
 
@@ -709,6 +748,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
   // Заливка по Wi-Fi: окно и папка последней выгруженной сборки (если путь известен).
   // Wi-Fi upload: the window and the folder of the last exported build (when the path is known).
   const [wifiOpen, setWifiOpen] = useState(false);
+  const [saveSyncOpen, setSaveSyncOpen] = useState(false);
   const [wifiBuildDir, setWifiBuildDir] = useState('');
 
   // Строка плана выгрузки для игры под профиль и форматы (то же для обновления сборки).
@@ -946,7 +986,8 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
     const layout = profileMediaLayout(prof.mediaFolders);
     const wantMedia = opts.includeMedia && layout !== 'none';
     const wantGamelist = opts.writeGamelist && prof.gamelistFormat === 'emulationstation_xml';
-    const card = new CardFolderReader(root);
+    // Те же правила корня, что и при записи. / The same root rules as when writing.
+    const card = new CardFolderReader((await openBuildRoot(root, prof.id, { keepNested: true })).root);
     const mediaIndex = new MediaSourceIndex();
     const index = indexLibrary(allEnrichedGames);
     const matched = new Set<string>();
@@ -1188,6 +1229,12 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
       return;
     }
 
+    // Выбран сам раздел флешки (E:\ с psx, bios…): пути «EASYROMS/…» ведут в него, без вложенной EASYROMS.
+    // The card partition itself was picked (E:\ with psx, bios…): "EASYROMS/…" paths lead into it, no nested EASYROMS.
+    const pickedRootHandle = targetRootHandle;
+    const buildRoot = await openBuildRoot(pickedRootHandle, selectedProfile.id, { keepNested: Boolean(update) });
+    targetRootHandle = buildRoot.root;
+
     const startedAt = Date.now();
     let realConvertedCount = 0;
     let realCopiedCount = 0;
@@ -1209,7 +1256,8 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
     // Папки, медиа и gamelist.xml / Folders, media and gamelist.xml
     const dirCache = new DirCache(targetRootHandle);
     const mediaIndex = new MediaSourceIndex();
-    const mediaLayout = profileMediaLayout(selectedProfile.mediaFolders);
+    // Компоновка из окна выгрузки, иначе профиля (решение №7). / The layout from the export window, else the profile's.
+    const mediaLayout = opts.mediaLayout || profileMediaLayout(selectedProfile.mediaFolders);
     const wantMedia = opts.includeMedia && mediaLayout !== 'none';
     const wantGamelist = opts.writeGamelist && selectedProfile.gamelistFormat === 'emulationstation_xml';
     const gamelistByFolder = new Map<string, BuildGamelistGame[]>();
@@ -1317,6 +1365,8 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
     );
     if (plan.chdmanMissing > 0) onAddLog?.(tf('bq.log.noChdman', { count: plan.chdmanMissing }));
     if (resumeKnown > 0) onAddLog?.(tf('bq.log.resume', { count: resumeKnown }));
+    if (buildRoot.isPartition) onAddLog?.(tf('bx.log.partitionRoot', { folder: pickedRootHandle.name || '' }));
+    if (buildRoot.strayNested) onAddLog?.(tf('bx.log.strayNested', { folder: buildRoot.strayNested }));
     onAddLog?.(
       tf('bx.log.mode', {
         n: concurrency,
@@ -1821,10 +1871,13 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
             if (outMode === 'disk') {
               await resp.json().catch(() => null);
               let outBytes = 0;
+              const mainName = item.targetExt === '.bin+.cue' ? `${stemWithRegion}.bin` : singleOutName;
               try {
-                const mainName = item.targetExt === '.bin+.cue' ? `${stemWithRegion}.bin` : singleOutName;
                 outBytes = (await (await destDirHandle.getFileHandle(mainName)).getFile()).size || 0;
               } catch {}
+              // Готовый файл должен быть в папке сборки, иначе это ошибка, а не «сконвертировано».
+              // The finished file must be in the build folder, otherwise it is an error, not "converted".
+              if (outBytes <= 0) throw new Error(tf('bx.err.convertedMissing', { file: `${destFolderRelPath}/${mainName}` }));
               realConvertedCount++;
               onAddLog?.(
                 tf('builds.conv.chdmanDone', {
@@ -2131,8 +2184,9 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
       biosDone = true;
       if (!copyBiosToBuild || update || conversionPlanRows.length === 0) return;
       try {
+        // BIOS в тот же раздел, что и ромы (для R36S — внутрь EASYROMS). / BIOS go to the same partition as the ROMs (EASYROMS for R36S).
         const bios = await copyBiosIntoBuild(
-          targetRootHandle,
+          await devicePartitionDir(buildRoot),
           selectedProfile.id,
           conversionPlanRows.map((r) => r.game.consoleShort)
         );
@@ -2251,7 +2305,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
           selectedProfile.id
         );
         const portsRootSegs = portsRoot.split('/').filter(Boolean);
-        let portsRootHandle = targetRootHandle;
+        let portsRootHandle = await devicePartitionDir(buildRoot);
         for (const seg of portsRootSegs) {
           portsRootHandle = await portsRootHandle.getDirectoryHandle(seg, { create: true });
         }
@@ -2290,7 +2344,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
 
         const pmReadmeLines: string[] = [
           '==================================================================',
-          `AegisROM v0.7.3 (Beta) — PortMaster (${selectedProfile.shortName})`,
+          `AegisROM v0.7.4 (Beta) — PortMaster (${selectedProfile.shortName})`,
           '==================================================================',
           consoleLaunchNote,
           '',
@@ -2545,7 +2599,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
       // Only Go-backed folders have a disk path: then offer the Wi-Fi upload right away.
       const rootPath = typeof targetRootHandle?.path === 'string' && targetRootHandle.__aegisNativeFs ? targetRootHandle.path : '';
       if (rootPath) {
-        const dir = joinLocalPath(rootPath, buildRomSubfolder(selectedProfile.id));
+        const dir = buildRoot.isPartition ? rootPath : joinLocalPath(rootPath, buildRomSubfolder(selectedProfile.id));
         rememberLastBuildFolder(dir);
         setWifiBuildDir(dir);
       }
@@ -2573,7 +2627,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
       '@echo off',
       'chcp 65001 >nul',
       'echo ============================================================================',
-      'echo  AegisROM v0.7.3 (Beta) - Real Build Converter & Folder Hierarchy Export',
+      'echo  AegisROM v0.7.4 (Beta) - Real Build Converter & Folder Hierarchy Export',
       `echo  Build: ${customBuildName} (${conversionPlanRows.length})`,
       `echo  Target: ${selectedProfile.name}`,
       'echo  NOTE: Never performs fake extension renaming!',
@@ -2678,79 +2732,239 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
     return THEMATIC_BUILD_PRESETS.filter((p) => p.category === presetCategoryFilter);
   }, [presetCategoryFilter]);
 
+  // ==========================================================================
+  // ГАЛЕРЕЯ СБОРОК: карточки, выбор, страницы / BUILDS GALLERY: cards, selection, pages
+  // ==========================================================================
+  const coverInputRef = useRef<HTMLInputElement>(null);
+  const openPreset = openPresetId ? THEMATIC_BUILD_PRESETS.find((p) => p.id === openPresetId) || null : null;
+  const openSaved = openSavedId ? savedBuilds.find((b) => b.id === openSavedId) || null : null;
+
+  const presetMatch = (preset: ThematicBuildPreset) => {
+    const tier = presetCapacityOverrides[preset.id] ?? flashCapacityTier;
+    const budget = tier === flashCapacityTier ? activeFlashBudget : calculateFlashDriveNetBudget(tier);
+    return fitGamesToFlashCapacity(allEnrichedGames.filter(preset.filterFn), budget.netAvailableMB);
+  };
+  const sizeLabel = (mb: number) =>
+    mb >= 1024 ? `${(mb / 1024).toFixed(1)} ${t('builds.flash.gbSuffix')}` : `${Math.round(mb)} ${t('builds.flash.mbSuffix')}`;
+  const PRESET_LOOK: Record<ThematicBuildPreset['category'], { icon: LucideIcon; tone: BuildCardTone }> = {
+    age: { icon: ShieldAlert, tone: 'emerald' },
+    mood_audience: { icon: Heart, tone: 'rose' },
+    genre: { icon: Flame, tone: 'amber' },
+    bitness: { icon: Gamepad2, tone: 'blue' },
+    status: { icon: Wrench, tone: 'slate' },
+  };
+
+  const presetCard = (preset: ThematicBuildPreset): BuildCard => {
+    const games = presetMatch(preset);
+    const mb = games.reduce((a, g) => a + g.sizeMB, 0);
+    const look = PRESET_LOOK[preset.category] || PRESET_LOOK.genre;
+    return {
+      key: `preset:${preset.id}`,
+      kind: 'preset',
+      title: t(`preset.${preset.id}.title`, preset.title),
+      desc: t(`preset.${preset.id}.sub`, preset.subtitle),
+      badge: t(`preset.${preset.id}.badge`, preset.badgeText),
+      icon: look.icon,
+      tone: look.tone,
+      covers: games.map((g) => g.boxArtUrl || '').filter(Boolean).slice(0, 4),
+      count: games.length,
+      stats: [
+        { label: t('bg.stat.games'), value: String(games.length) },
+        { label: t('bg.stat.size'), value: sizeLabel(mb) },
+        { label: t('bg.stat.kind'), value: localizePresetCategory(preset.categoryLabel, t) },
+      ],
+    };
+  };
+
+  const savedCard = (b: SavedBuildRecord): BuildCard => {
+    const pending = buildUpdateHints.get(b.id) || 0;
+    const byId = new Map(allEnrichedGames.map((g) => [g.id, g] as const));
+    const covers = b.items
+      .map((it) => byId.get(it.gameId)?.boxArtUrl || '')
+      .filter(Boolean)
+      .slice(0, 4);
+    return {
+      key: `saved:${b.id}`,
+      kind: 'saved',
+      title: b.name,
+      desc: tf('bg.saved.desc', {
+        device: t(`profile.${b.targetProfileId}.short`, b.targetProfileName),
+        date: new Date(b.updatedAt).toLocaleDateString(locale),
+      }),
+      badge: t(`profile.${b.targetProfileId}.short`, b.targetProfileName),
+      icon: Package,
+      tone: 'indigo',
+      own: true,
+      coverDataUrl: b.coverDataUrl,
+      covers,
+      count: b.items.length,
+      note: pending > 0 ? tf('builds.saved.updatesBadge', { count: pending }) : undefined,
+      stats: [
+        { label: t('bg.stat.games'), value: String(b.items.length) },
+        { label: t('bg.stat.updated'), value: new Date(b.updatedAt).toLocaleDateString(locale) },
+        { label: t('bg.stat.ports'), value: String(b.portMasterSlugs?.length || 0) },
+      ],
+    };
+  };
+
+  const gallerySections: BuildSection[] = useMemo(
+    () =>
+      isConverter
+        ? []
+        : [
+            { id: 'own', title: t('bg.own.title'), desc: t('bg.own.desc'), cards: savedBuilds.map(savedCard) },
+            { id: 'presets', title: t('bg.presets.title'), desc: t('bg.presets.desc'), cards: visiblePresets.map(presetCard) },
+          ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isConverter, savedBuilds, visiblePresets, allEnrichedGames, flashCapacityTier, presetCapacityOverrides, buildUpdateHints, locale]
+  );
+
+  const allCards = useMemo(() => gallerySections.flatMap((s) => s.cards), [gallerySections]);
+  const selectedCard = selectedCardKey ? allCards.find((c) => c.key === selectedCardKey) || null : null;
+
+  const openCard = (card: BuildCard) => {
+    setSelectedCardKey(card.key);
+    const id = card.key.slice(card.key.indexOf(':') + 1);
+    if (card.kind === 'preset') {
+      setOpenPresetId(id);
+      setBuildsSubTab('preset_detail');
+    } else if (card.kind === 'saved') {
+      setOpenSavedId(id);
+      setBuildsSubTab('saved_detail');
+    }
+  };
+  const selectCard = (card: BuildCard) => setSelectedCardKey(card.key);
+  const openBuilder = () => {
+    setQueuedGameIds([]);
+    setCheckedCandidateIds({});
+    setCustomBuildName(tf('builds.saved.defaultName', { profile: t(`profile.${selectedProfile.id}.short`, selectedProfile.shortName) }));
+    setBuildsSubTab('custom_filter');
+  };
+  const backToGallery = () => {
+    setBuildsSubTab(isConverter ? 'custom_filter' : 'gallery');
+    setOpenPresetId(null);
+    setOpenSavedId(null);
+  };
+
+  // Правая колонка: описание выбранной сборки. / Right column: the chosen build's description.
+  useEffect(() => {
+    if (!onSelectBuildCard) return;
+    if (isConverter || buildsSubTab !== 'gallery' || !selectedCard) {
+      onSelectBuildCard(null);
+      return;
+    }
+    onSelectBuildCard({
+      title: selectedCard.title,
+      desc: selectedCard.desc,
+      own: !!selectedCard.own,
+      stats: selectedCard.stats,
+      onOpen: () => openCard(selectedCard),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedCard, buildsSubTab, isConverter]);
+  useEffect(() => () => onSelectBuildCard?.(null), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Esc на странице сборки возвращает к галерее, если поверх нет окна. / Esc on a build page goes back.
+  useEffect(() => {
+    if (isConverter || buildsSubTab === 'gallery') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.querySelector('[aria-modal="true"]:not([hidden])')) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
+      backToGallery();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buildsSubTab, isConverter]);
+
+  const pageTitle =
+    buildsSubTab === 'preset_detail' && openPreset
+      ? t(`preset.${openPreset.id}.title`, openPreset.title)
+      : buildsSubTab === 'saved_detail' && openSaved
+      ? openSaved.name
+      : buildsSubTab === 'converter_export'
+      ? t('bg.page.write')
+      : t('bg.page.builder');
+  // Задание на выгрузку видно там, где его собирают. / The export queue shows where it is built.
+  const showStaging =
+    isConverter || buildsSubTab === 'custom_filter' || buildsSubTab === 'converter_export' || buildsSubTab === 'preset_detail';
+
+
   return (
     <div className="space-y-4">
       {/* ================================================================== */}
-      {/* HEADER & 3-STEP WORKFLOW NAVIGATION BAR                            */}
+      {/* ЗАГОЛОВОК: «← Сборки» на страницах, шаги в Конвертере / HEADER    */}
       {/* ================================================================== */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 dark:border-slate-800 pb-3">
-        <div>
-          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            {t('builds.headerTitle')}
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            {t('builds.headerSubtitle')}
-          </p>
-        </div>
-
-        {/* 4 Mode Switcher Pills */}
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+        {isConverter ? (
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl" role="tablist">
+            {(
+              [
+                ['custom_filter', t('conv.step.pick'), Filter],
+                ['converter_export', tf('conv.step.run', { count: queuedGames.length }), Cpu],
+              ] as const
+            ).map(([id, label, Icon], i) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={buildsSubTab === id}
+                data-conv-step={id}
+                onClick={() => setBuildsSubTab(id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                  buildsSubTab === id
+                    ? 'bg-blue-600 text-white shadow-2xs'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700'
+                }`}
+              >
+                <span className="font-mono">{i + 1}.</span>
+                <Icon className="w-3.5 h-3.5" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        ) : buildsSubTab === 'gallery' ? (
+          <div>
+            <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100">{t('nav.builds')}</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{t('bg.subtitle')}</p>
+          </div>
+        ) : (
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={backToGallery}
+              data-builds-back
+              className="flex items-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              <span>{t('nav.builds')}</span>
+              <kbd className="ml-1 rounded border border-slate-300 dark:border-slate-600 px-1 font-sans text-[10px] font-medium text-slate-500 dark:text-slate-400">Esc</kbd>
+            </button>
+            <nav aria-label={t('hub.crumbs')} className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400">
+              <button type="button" onClick={backToGallery} className="font-semibold text-accent dark:text-accent-dark hover:underline cursor-pointer">
+                {t('nav.builds')}
+              </button>
+              <ChevronRight className="h-3.5 w-3.5" />
+              <span className="truncate text-slate-800 dark:text-slate-200">{pageTitle}</span>
+            </nav>
+          </div>
+        )}
+        {!isConverter && buildsSubTab === 'converter_export' && (
           <button
-            onClick={() => setBuildsSubTab('presets')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
-              buildsSubTab === 'presets'
-                ? 'bg-blue-600 text-white shadow-2xs'
-                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>{tf('builds.subtab.presets', { count: THEMATIC_BUILD_PRESETS.length })}</span>
-          </button>
-
-          <button
+            type="button"
             onClick={() => setBuildsSubTab('custom_filter')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
-              buildsSubTab === 'custom_filter'
-                ? 'bg-blue-600 text-white shadow-2xs'
-                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700'
-            }`}
+            className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer flex items-center gap-1.5"
           >
             <Filter className="w-3.5 h-3.5" />
-            <span>{t('builds.subtab.custom')}</span>
+            <span>{t('bg.toBuilder')}</span>
           </button>
-
-          <button
-            onClick={() => setBuildsSubTab('converter_export')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
-              buildsSubTab === 'converter_export'
-                ? 'bg-emerald-600 text-white shadow-2xs'
-                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700'
-            }`}
-          >
-            <Cpu className="w-3.5 h-3.5" />
-            <span>
-              {tf('builds.subtab.converter', {
-                count: `${queuedGames.length}${queuedPortMasterGames.length > 0 ? ` + ${queuedPortMasterGames.length} PM` : ''}`,
-              })}
-            </span>
-          </button>
-
-          <button
-            onClick={() => setBuildsSubTab('saved_builds')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
-              buildsSubTab === 'saved_builds'
-                ? 'bg-indigo-600 text-white shadow-2xs'
-                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700'
-            }`}
-          >
-            <History className="w-3.5 h-3.5" />
-            <span>{tf('builds.subtab.saved', { count: savedBuilds.length })}</span>
-          </button>
-        </div>
+        )}
       </div>
-
       {/* Моё устройство: на чём будете играть. Наверху, потому что от него зависят папки и форматы. */}
       {/* My device: what you will play on. On top because folders and formats depend on it. */}
+      {buildsSubTab !== 'saved_detail' && (
       <div
         data-builds-device
         className="flex flex-wrap items-center gap-2 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 rounded-xl p-3 text-xs"
@@ -2775,10 +2989,12 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
           ))}
         </select>
       </div>
+      )}
 
       {/* ================================================================== */}
       {/* FLASH DRIVE CAPACITY FILTER & CALCULATOR (16/32/64/128/256 GB)      */}
       {/* ================================================================== */}
+      {!isConverter && buildsSubTab !== 'saved_detail' && (
       <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-2 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100">
@@ -2842,6 +3058,9 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
           </div>
         )}
       </div>
+      )}
+      {showStaging && (
+      <>
 
       {/* ================================================================== */}
       {/* PERSISTENT STAGING QUEUE BANNER                                    */}
@@ -2905,47 +3124,64 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
         </div>
       </div>
 
+      </>
+      )}
+      {/* ================================================================== */}
+      {/* ГАЛЕРЕЯ СБОРОК БОКСАРТАМИ / BUILDS GALLERY AS BOX ART              */}
+      {/* ================================================================== */}
+      {buildsSubTab === 'gallery' && (
+        <BuildsGallery
+          sections={gallerySections}
+          selectedKey={selectedCardKey}
+          onSelect={selectCard}
+          onOpen={openCard}
+          plusSectionId="own"
+          onCreate={openBuilder}
+          sectionToolbar={{
+            presets: (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { id: 'all', label: tf('builds.cat.all', { count: THEMATIC_BUILD_PRESETS.length }), icon: Layers },
+                    { id: 'age', label: t('builds.cat.age'), icon: ShieldAlert },
+                    {
+                      id: 'mood_audience',
+                      label: t('builds.cat.mood'),
+                      icon: Heart,
+                    },
+                    { id: 'genre', label: t('builds.cat.genre'), icon: Flame },
+                    { id: 'bitness', label: t('builds.cat.bitness'), icon: Gamepad2 },
+                    { id: 'status', label: t('builds.cat.status'), icon: Wrench },
+                  ].map((cat) => {
+                    const Icon = cat.icon;
+                    const active = presetCategoryFilter === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        onClick={() => setPresetCategoryFilter(cat.id as any)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                          active
+                            ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{cat.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+            ),
+          }}
+        />
+      )}
       {/* ================================================================== */}
       {/* SUB-TAB 1: 13 READY-MADE THEMATIC PRESETS                          */}
       {/* ================================================================== */}
-      {buildsSubTab === 'presets' && (
+      {buildsSubTab === 'preset_detail' && openPreset && (
         <div className="space-y-3.5">
-          {/* Category Filter Bar */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {[
-              { id: 'all', label: tf('builds.cat.all', { count: THEMATIC_BUILD_PRESETS.length }), icon: Layers },
-              { id: 'age', label: t('builds.cat.age'), icon: ShieldAlert },
-              {
-                id: 'mood_audience',
-                label: t('builds.cat.mood'),
-                icon: Heart,
-              },
-              { id: 'genre', label: t('builds.cat.genre'), icon: Flame },
-              { id: 'bitness', label: t('builds.cat.bitness'), icon: Gamepad2 },
-              { id: 'status', label: t('builds.cat.status'), icon: Wrench },
-            ].map((cat) => {
-              const Icon = cat.icon;
-              const active = presetCategoryFilter === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  onClick={() => setPresetCategoryFilter(cat.id as any)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
-                    active
-                      ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{cat.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
           {/* Presets Grid */}
           <div className="grid grid-cols-1 gap-3">
-            {visiblePresets.map((preset) => {
+            {[openPreset].map((preset) => {
               const rawMatchedGames = allEnrichedGames.filter(preset.filterFn);
               const effectivePresetTier =
                 presetCapacityOverrides[preset.id] ?? flashCapacityTier;
@@ -3013,16 +3249,23 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
                       </div>
                     </div>
 
-                    <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      {t(`preset.${preset.id}.title`, preset.title)}
+                    <div className="flex items-start gap-4">
+                      <div className="w-28 shrink-0">
+                        <BuildArt card={presetCard(preset)} />
+                      </div>
+                      <div className="min-w-0 space-y-1.5">
+                        <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
+                          {t(`preset.${preset.id}.title`, preset.title)}
+                        </h2>
+                        <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                          {t(`preset.${preset.id}.sub`, preset.subtitle)}
+                        </p>
+                      </div>
                     </div>
-                    <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                      {t(`preset.${preset.id}.sub`, preset.subtitle)}
-                    </p>
 
                     {/* Preview Game Chips (Clicking any chip previews cover + video in right Inspector!) */}
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      {matchedGames.slice(0, 6).map((mg) => (
+                      {matchedGames.slice(0, 40).map((mg) => (
                         <button
                           key={mg.id}
                           type="button"
@@ -3081,6 +3324,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
       {buildsSubTab === 'custom_filter' && (
         <div className="space-y-3.5">
           {/* AUTO-BUILDER BANNER */}
+          {!isConverter && (
           <div className="bg-amber-50/80 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800/80 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5 text-xs">
             <div className="space-y-0.5 min-w-0">
               <div className="font-semibold text-amber-950 dark:text-amber-200 flex items-center gap-1.5">
@@ -3125,6 +3369,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
               </button>
             </div>
           </div>
+          )}
 
           {/* Multi-Filter Control Box */}
           <div className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-3">
@@ -3604,6 +3849,15 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
                   <Wifi className="w-3.5 h-3.5" />
                   <span>{t('wifi.btn')}</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSaveSyncOpen(true)}
+                  className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-emerald-400 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                  <span>{t('ssync.btn')}</span>
+                </button>
               </div>
               {wifiBuildDir && !activeRunning && (
                 <div className="w-full flex flex-wrap items-center gap-2 text-xs text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl px-3 py-2">
@@ -3818,154 +4072,195 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
       )}
 
       {/* ================================================================== */}
-      {/* SUB-TAB 4: SAVED BUILDS & SYNC WITH LIBRARY                        */}
+      {/* СВОЯ СБОРКА: название, заставка, все действия / OWN BUILD PAGE     */}
       {/* ================================================================== */}
-      {buildsSubTab === 'saved_builds' && (
-        <div className="space-y-3.5 text-xs">
-          <div className="p-3.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 flex flex-wrap items-center justify-between gap-2.5">
-            <div className="space-y-0.5 max-w-2xl">
-              <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                <History className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                <span>{t('builds.saved.sectionTitle')}</span>
-              </div>
-              <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                {t('builds.saved.sectionDesc')}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleSaveBuildSnapshotClick}
-              disabled={queuedGames.length === 0 && queuedPortMasterGames.length === 0}
-              className="bg-accent hover:bg-accent-hover text-white px-3.5 py-2 rounded-xl font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>{t('builds.saved.saveCurrentBtn')}</span>
-            </button>
-          </div>
-
-          {savedBuilds.length === 0 ? (
-            <div className="py-12 text-center border border-dashed border-slate-300 dark:border-slate-700 rounded-xl text-slate-500 space-y-2">
-              <History className="w-8 h-8 mx-auto text-slate-400" />
-              <div className="font-bold text-slate-700 dark:text-slate-300">
-                {t('builds.saved.emptyHeading')}
-              </div>
-              <div className="text-[11px]">
-                {t('builds.saved.emptySub')}
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {savedBuilds.map((build) => {
-                const pendingCount = buildUpdateHints.get(build.id) || 0;
-                return (
-                  <div
-                    key={build.id}
-                    className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3"
+      {buildsSubTab === 'saved_detail' && openSaved && (() => {
+        const build = openSaved;
+        const pendingCount = buildUpdateHints.get(build.id) || 0;
+        return (
+          <div className="space-y-4 text-xs" data-saved-build={build.id}>
+            <div className="flex flex-col sm:flex-row items-start gap-4 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <div className="w-36 shrink-0 space-y-2">
+                <BuildArt card={savedCard(build)} />
+                <input
+                  ref={coverInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!f) return;
+                    try {
+                      const coverDataUrl = await imageFileToCoverDataUrl(f);
+                      await updateSavedBuild(build, { coverDataUrl });
+                      onAddLog?.(tf('bg.cover.setLog', { name: build.name }));
+                    } catch {
+                      onAddLog?.(t('bg.cover.badFile'));
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  data-build-cover-pick
+                  onClick={() => coverInputRef.current?.click()}
+                  className="w-full px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-semibold whitespace-nowrap cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  <span>{t('bg.cover.pick')}</span>
+                </button>
+                {build.coverDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => void updateSavedBuild(build, { coverDataUrl: undefined })}
+                    className="w-full px-2.5 py-1 rounded-lg text-slate-500 hover:text-rose-600 font-semibold cursor-pointer"
                   >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                            {build.name}
-                          </span>
-                          <span className="px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 font-bold text-[10px]">
-                            {t(`profile.${build.targetProfileId}.short`, build.targetProfileName)}
-                          </span>
-                          {pendingCount > 0 ? (
-                            <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-900 dark:text-amber-300 font-bold text-[10px]">
-                              {tf('builds.saved.updatesBadge', { count: pendingCount })}
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 font-bold text-[10px]">
-                              {t('builds.saved.syncedBadge')}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] font-mono text-slate-500">
-                          {tf('builds.saved.syncGamesCount', {
-                            games: build.items.length,
-                            pm: build.portMasterSlugs?.length || 0,
-                          })}
-                          {build.exportFolderName
-                            ? tf('builds.saved.folderLabel', { folder: build.exportFolderName })
-                            : ''}
-                          {tf('builds.saved.syncUpdatedAt', {
-                            date: new Date(build.updatedAt).toLocaleString(locale),
-                          })}
-                        </div>
-                      </div>
+                    {t('bg.cover.reset')}
+                  </button>
+                )}
+              </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setViewBuildId(build.id)}
-                          className="px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 font-bold flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>{t('builds.view.openBtn')}</span>
-                        </button>
+              <div className="min-w-0 flex-1 space-y-3">
+                <div className="space-y-1">
+                  <label htmlFor="own-build-name" className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    {t('bg.nameLabel')}
+                  </label>
+                  <input
+                    id="own-build-name"
+                    key={build.id}
+                    defaultValue={build.name}
+                    data-build-name
+                    onBlur={(e) => {
+                      const name = e.target.value.trim();
+                      if (name && name !== build.name) {
+                        void updateSavedBuild(build, { name });
+                        onAddLog?.(tf('bg.renamedLog', { from: build.name, to: name }));
+                      } else if (!name) e.target.value = build.name;
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                      if (e.key === 'Escape') {
+                        (e.target as HTMLInputElement).value = build.name;
+                        (e.target as HTMLInputElement).blur();
+                        e.preventDefault();
+                      }
+                    }}
+                    className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-lg font-semibold text-slate-900 dark:text-slate-100"
+                  />
+                </div>
 
-                        <button
-                          type="button"
-                          onClick={() => handleLoadSavedBuild(build)}
-                          className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold cursor-pointer"
-                        >
-                          {t('builds.saved.openInBuilderBtn')}
-                        </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-bold text-[10px] flex items-center gap-1">
+                    <Star className="w-3 h-3" />
+                    {t('bg.own')}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 font-bold text-[10px]">
+                    {t(`profile.${build.targetProfileId}.short`, build.targetProfileName)}
+                  </span>
+                  {pendingCount > 0 ? (
+                    <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-900 dark:text-amber-300 font-bold text-[10px]">
+                      {tf('builds.saved.updatesBadge', { count: pendingCount })}
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 font-bold text-[10px]">
+                      {t('builds.saved.syncedBadge')}
+                    </span>
+                  )}
+                </div>
 
-                        <button
-                          type="button"
-                          onClick={() => setUpdateModalBuild(build)}
-                          disabled={exportRunning}
-                          title={t('bu.openTip')}
-                          className={`px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer ${
-                            pendingCount > 0
-                              ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 shadow-2xs'
-                              : 'bg-emerald-600 text-white'
-                          }`}
-                        >
-                          <GitCompare className="w-3.5 h-3.5" />
-                          <span>
-                            {t('bu.openBtn')}
-                            {pendingCount > 0 ? ` (${pendingCount})` : ''}
-                          </span>
-                        </button>
+                <div className="text-[11px] font-mono text-slate-500">
+                  {tf('builds.saved.syncGamesCount', {
+                    games: build.items.length,
+                    pm: build.portMasterSlugs?.length || 0,
+                  })}
+                  {build.exportFolderName ? tf('builds.saved.folderLabel', { folder: build.exportFolderName }) : ''}
+                  {tf('builds.saved.syncUpdatedAt', { date: new Date(build.updatedAt).toLocaleString(locale) })}
+                </div>
 
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteSavedBuild(build.id)}
-                          title={t('builds.saved.deleteTip')}
-                          className="p-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-rose-600 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Preview paths inside this build */}
-                    <div className="flex flex-wrap gap-1.5">
-                      {build.items.slice(0, 6).map((it, idx) => (
-                        <span
-                          key={`${it.gameId}_${idx}`}
-                          className="px-2 py-0.5 rounded bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-[10px] text-slate-600 dark:text-slate-300"
-                          title={tf('builds.conv.pathTooltip', { path: it.targetPath })}
-                        >
-                          {it.targetPath}
-                        </span>
-                      ))}
-                      {build.items.length > 6 && (
-                        <span className="px-2 py-0.5 text-[10px] font-mono text-slate-400">
-                          {tf('builds.saved.moreItems', { count: build.items.length - 6 })}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-build-write
+                    onClick={() => handleLoadSavedBuild(build)}
+                    className="bg-accent hover:bg-accent-hover text-white px-3.5 py-1.5 rounded-lg font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <FolderOutput className="w-3.5 h-3.5" />
+                    <span>{t('bg.writeBtn')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewBuildId(build.id)}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>{t('builds.view.openBtn')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleLoadSavedBuild(build);
+                      setBuildsSubTab('custom_filter');
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Filter className="w-3.5 h-3.5" />
+                    <span>{t('builds.saved.openInBuilderBtn')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUpdateModalBuild(build)}
+                    disabled={exportRunning}
+                    title={t('bu.openTip')}
+                    className={`px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
+                      pendingCount > 0 ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 shadow-2xs' : 'bg-emerald-600 text-white'
+                    }`}
+                  >
+                    <GitCompare className="w-3.5 h-3.5" />
+                    <span>
+                      {t('bu.openBtn')}
+                      {pendingCount > 0 ? ` (${pendingCount})` : ''}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleDeleteSavedBuild(build.id);
+                      backToGallery();
+                    }}
+                    title={t('builds.saved.deleteTip')}
+                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-rose-600 cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{t('bg.deleteBtn')}</span>
+                  </button>
+                </div>
+              </div>
             </div>
-          )}
-        </div>
-      )}
+
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                {tf('bg.itemsTitle', { count: build.items.length })}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {build.items.slice(0, 60).map((it, idx) => (
+                  <span
+                    key={`${it.gameId}_${idx}`}
+                    className="px-2 py-0.5 rounded bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-[10px] text-slate-600 dark:text-slate-300"
+                    title={tf('builds.conv.pathTooltip', { path: it.targetPath })}
+                  >
+                    {it.targetPath}
+                  </span>
+                ))}
+                {build.items.length > 60 && (
+                  <span className="px-2 py-0.5 text-[10px] font-mono text-slate-400">
+                    {tf('builds.saved.moreItems', { count: build.items.length - 60 })}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       <BuildContentsModal
         build={viewBuild}
@@ -3995,6 +4290,13 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
         isOpen={wifiOpen}
         onClose={() => setWifiOpen(false)}
         initialLocalDir={wifiBuildDir || undefined}
+        onAddLog={onAddLog}
+      />
+
+      <SaveSyncModal
+        isOpen={saveSyncOpen}
+        onClose={() => setSaveSyncOpen(false)}
+        initialRoot={wifiBuildDir || undefined}
         onAddLog={onAddLog}
       />
 

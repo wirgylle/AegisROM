@@ -53,7 +53,7 @@ function domError(name: string, message?: string): Error {
 }
 
 /** Операции, которые можно повторить без вреда. / Operations that are safe to resend. */
-const RETRY_SAFE = new Set(['stat', 'list', 'read', 'write', 'mkdir', 'copy', 'roots']);
+const RETRY_SAFE = new Set(['stat', 'list', 'read', 'write', 'mkdir', 'copy', 'roots', 'crc']);
 const RETRY_DELAYS_MS = [300, 1200, 3000];
 
 /** Путь из строки запроса — для понятной ошибки. / The path from the query, for a readable error. */
@@ -470,6 +470,28 @@ export class NativeFileHandle extends NativeHandle {
 }
 
 /**
+ * CRC32 рома для скана, посчитанный Go прямо с диска (с кешем по пути, размеру и дате).
+ * В окно не уходят байты рома: раньше скан большой базы гнал через окно гигабайты и висел.
+ * null: файл не из нативной прослойки или Go не ответил — считать по-старому.
+ * A ROM's scan CRC32 computed by Go straight from disk (cached by path, size and date).
+ * No ROM bytes go to the window: a scan of a big library used to push gigabytes through it and hang.
+ * null: not a native-layer file or Go did not answer, so compute it the old way.
+ */
+export async function nativeScanCrc(
+  file: unknown,
+  limit: number,
+  kind: '' | 'nes' | 'snes'
+): Promise<{ crc: string; headerless: string } | null> {
+  const path = nativePathOf(file);
+  if (!path) return null;
+  try {
+    const data = await call(`crc?path=${qp(path)}&limit=${Math.max(1, Math.floor(limit))}${kind ? `&kind=${kind}` : ''}`);
+    if (typeof data?.crc === 'string' && typeof data?.headerless === 'string') return { crc: data.crc, headerless: data.headerless };
+  } catch {}
+  return null;
+}
+
+/**
  * Файл для скана: в своём окне — LazyFile без загрузки байтов, иначе обычный getFile().
  * Скан держит найденные файлы до конца сеанса; если каждый ром и каждую картинку читать целиком,
  * десятки тысяч файлов забивают хранилище Blob окна, и дальше любой запрос к Go падает с «Failed to fetch».
@@ -578,8 +600,15 @@ function installGlobals(): void {
   // Blob URLs cannot point at a lazily read file: hand out the read URL instead (supports Range for <video>).
   const origCreate = URL.createObjectURL.bind(URL);
   const origRevoke = URL.revokeObjectURL.bind(URL);
-  URL.createObjectURL = ((obj: any) =>
-    isLazyBlob(obj) ? nativeReadUrl(obj.__aegisPath) : origCreate(obj)) as typeof URL.createObjectURL;
+  // Целый файл с диска (getFile) — тоже ссылка на Go: blob:-ссылку редко отзывают, и она держит файл в
+  // хранилище Blob окна до закрытия (так копились сотни ГБ в blob_storage).
+  // A whole file from disk (getFile) also gets a Go URL: blob: URLs are rarely revoked and keep the file
+  // in the window's Blob storage until it closes (that is how blob_storage grew to hundreds of GB).
+  URL.createObjectURL = ((obj: any) => {
+    if (isLazyBlob(obj)) return nativeReadUrl(obj.__aegisPath);
+    const path = nativePathOf(obj);
+    return path ? nativeReadUrl(path) : origCreate(obj);
+  }) as typeof URL.createObjectURL;
   URL.revokeObjectURL = ((url: string) => {
     if (typeof url === 'string' && url.startsWith(`${API}/read`)) return;
     origRevoke(url);

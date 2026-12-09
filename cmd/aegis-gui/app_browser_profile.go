@@ -4,6 +4,7 @@
 package main
 
 import (
+	"aegisgui/aegisapi"
 	"bytes"
 	"encoding/json"
 	"os"
@@ -43,6 +44,8 @@ func appBrowserArgs(appURL, profileDir string) []string {
 // File System Access grants) are kept untouched; only the listed values are
 // overwritten. If Preferences cannot be parsed, it is left as is.
 func prepareAppBrowserProfile(profileDir string) {
+	// Остатки Blob прошлых запусков Edge --app. / Blob leftovers of earlier Edge --app runs.
+	aegisapi.ClearWebViewBlobStorage(profileDir)
 	defaultDir := filepath.Join(profileDir, "Default")
 	if err := os.MkdirAll(defaultDir, 0755); err != nil {
 		return

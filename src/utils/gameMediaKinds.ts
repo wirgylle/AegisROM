@@ -6,7 +6,14 @@
 // boxes, fanart, images, manuals, maps, screenmarquee, screenshot, steamgrid, support,
 // supporttexture, tipsandtricks, videos, wheels. Имена настраиваются, поэтому словарь шире.
 //
-// Раскладка проекта (после «Упорядочить медиа»), в духе Batocera:
+// Раскладка базы (решение Valentin, 2026-12-08): папка = вид, имя = имя рома, как у Skraper.
+// <папка медиа рома>/boxes/<ром>.png, fanart/, images/ (микс), screenshot/, maps/ (<ром>-map2 для
+// второй карты), wheels/, screenmarquee/, steamgrid/, support/, supporttexture/, tipsandtricks/,
+// videos/, manuals/ и т. д. (KIND_DIR). Слияние в images/marquees и суффиксы — только в выгрузке сборки.
+// Library layout (Valentin, 2026-12-08): folder = kind, name = ROM name, like Skraper (KIND_DIR).
+// Merging into images/marquees with suffixes happens only in the build export.
+//
+// Старая раскладка проекта (до PR #149, читается; «Упорядочить медиа» возвращает её в папки видов):
 //   images/<ром>-image   боксарт            images/<ром>-thumb       скриншот
 //   images/<ром>-title   титульный экран    images/<ром>-mix         основное изображение (микс)
 //   images/<ром>-box3d   3D-коробка         images/<ром>-boxback     задник коробки
@@ -251,7 +258,7 @@ const SUFFIX_KIND: Array<[RegExp, GameMediaKind]> = [
   [/[-_](cartridge|support)$/i, 'support'],
   [/[-_](boxback|box2dback)$/i, 'boxback'],
   [/[-_](box3d)$/i, 'box3d'],
-  [/[-_](map|maps)$/i, 'map'],
+  [/[-_](map|maps)\d*$/i, 'map'],
   [/[-_](bezel)$/i, 'bezel'],
   [/[-_](tips|tipsandtricks)$/i, 'tips'],
   [/[-_ ](manual)$/i, 'manual'],
@@ -268,6 +275,24 @@ export const extOfName = (name: string): string => {
   return i < 0 ? '' : name.slice(i).toLowerCase();
 };
 const stemOfName = (name: string) => name.replace(/\.[^/.]+$/, '');
+
+const HACK_SUBDIR_RE = /^(hackroms|hacks?)$/;
+
+/**
+ * Снимает хвост, который Skraper дописывает к имени: « <md5>» (32 или 40 hex) — так он различает
+ * файлы разных дампов одной игры («Adventure Island (USA) EA6ABF29….pdf»).
+ * Strips the tail Skraper appends to names: " <md5>" (32 or 40 hex), used to tell apart files of
+ * different dumps of one game.
+ */
+export function stripScraperHash(stem: string): string {
+  return stem.replace(/\s+(?:[0-9a-f]{40}|[0-9a-f]{32})$/i, '').trim();
+}
+
+/** Номер карты из имени Skraper («Игра_map002») или 0. / Map number from a Skraper name or 0. */
+export function mapIndexOf(fileName: string): number {
+  const m = stripScraperHash(stemOfName(fileName).trim()).match(/[-_]maps?(\d+)$/i);
+  return m ? Number(m[1]) || 0 : 0;
+}
 
 /** Расширение подходит виду. / The extension fits the kind. */
 export function extFitsKind(kind: GameMediaKind, ext: string): boolean {
@@ -310,11 +335,14 @@ export interface ClassifiedGameMedia {
 export function classifyGameMediaFile(fileName: string, dirPath?: string): ClassifiedGameMedia | null {
   const ext = extOfName(fileName);
   if (!ext) return null;
-  const base = stemOfName(fileName).trim();
+  const base = stripScraperHash(stemOfName(fileName).trim());
   const parts = String(dirPath || '')
     .split(/[\\/]/)
     .filter(Boolean)
     .map((p) => p.toLowerCase());
+  // Skraper кладёт медиа хаков в media/<вид>/hackroms/: вид решает папка выше.
+  // Skraper puts hack media into media/<kind>/hackroms/: the folder above decides the kind.
+  while (parts.length > 1 && HACK_SUBDIR_RE.test(parts[parts.length - 1])) parts.pop();
   const dir = parts[parts.length - 1] || '';
   // media/images — папка Skraper (микс), а images/ рядом с ромами — раскладка проекта.
   // media/images is a Skraper folder (mix), images/ next to the ROMs is the project layout.
@@ -345,8 +373,10 @@ export function classifyGameMediaFile(fileName: string, dirPath?: string): Class
   } else if (layout && dir === 'manuals' && DOC_EXTS.has(ext)) {
     kind = 'manual';
   } else if (layout && dir === 'images' && IMAGE_EXTS.has(ext)) {
-    // images/Игра.png без суффикса: обложка по старой раскладке. / Plain images/Game.png: the cover.
-    kind = 'boxart';
+    // images/Игра.png без суффикса — микс Skraper (папка images раскладки базы). Обложкой он всё равно
+    // станет, если нет boxes/. / Plain images/Game.png is the Skraper mix (the library images folder);
+    // it still serves as the cover when there is no boxes/.
+    kind = 'image';
   } else if (layout && dir === 'marquees' && IMAGE_EXTS.has(ext)) {
     kind = 'marquee';
   } else {
@@ -362,48 +392,35 @@ export function isNonCoverMediaFile(fileName: string, dirPath?: string): boolean
   return Boolean(c && NON_COVER_KINDS.has(c.kind));
 }
 
+/** Вид → папка в папке медиа базы (имена Skraper). / Kind → folder in the library media folder (Skraper names). */
+export const KIND_DIR: Readonly<Record<GameMediaKind, string>> = {
+  boxart: 'boxes',
+  box3d: 'box3d',
+  boxback: 'boxback',
+  image: 'images',
+  snap: 'screenshot',
+  title: 'titlescreens',
+  marquee: 'wheels',
+  screenmarquee: 'screenmarquee',
+  steamgrid: 'steamgrid',
+  fanart: 'fanart',
+  support: 'support',
+  supporttexture: 'supporttexture',
+  map: 'maps',
+  bezel: 'bezels',
+  video: 'videos',
+  manual: 'manuals',
+  tips: 'tipsandtricks',
+};
+
 /**
- * Куда «Упорядочить медиа» кладёт файл вида kind для рома romStem (путь от папки консоли).
- * Where "Tidy media" puts a file of this kind for the ROM (path from the console folder).
+ * Куда положить файл вида kind для рома romStem (путь от папки медиа рома): <папка вида>/<ром>.<расш>.
+ * mapIndex > 1 — вторая и дальше карта: maps/<ром>-map2.png.
+ * Where a file of this kind goes for the ROM (path from the ROM media folder): <kind folder>/<rom>.<ext>.
  */
-export function gameMediaTargetPath(kind: GameMediaKind, romStem: string, ext: string): string {
-  const img = (suffix: string) => `images/${romStem}-${suffix}${ext}`;
-  switch (kind) {
-    case 'boxart':
-      return img('image');
-    case 'snap':
-      return img('thumb');
-    case 'title':
-      return img('title');
-    case 'image':
-      return img('mix');
-    case 'box3d':
-      return img('box3d');
-    case 'boxback':
-      return img('boxback');
-    case 'fanart':
-      return img('fanart');
-    case 'support':
-      return img('cartridge');
-    case 'supporttexture':
-      return img('supporttexture');
-    case 'steamgrid':
-      return img('steamgrid');
-    case 'bezel':
-      return img('bezel');
-    case 'marquee':
-      return `marquees/${romStem}-marquee${ext}`;
-    case 'screenmarquee':
-      return `marquees/${romStem}-screenmarquee${ext}`;
-    case 'video':
-      return `videos/${romStem}-video${ext}`;
-    case 'manual':
-      return `manuals/${romStem}${ext}`;
-    case 'map':
-      return IMAGE_EXTS.has(ext) ? img('map') : `manuals/${romStem}-map${ext}`;
-    case 'tips':
-      return IMAGE_EXTS.has(ext) ? img('tips') : `manuals/${romStem}-tips${ext}`;
-  }
+export function gameMediaTargetPath(kind: GameMediaKind, romStem: string, ext: string, mapIndex = 0): string {
+  const n = kind === 'map' && mapIndex > 1 ? `-map${mapIndex}` : '';
+  return `${KIND_DIR[kind]}/${romStem}${n}${ext}`;
 }
 
 /**
@@ -463,7 +480,8 @@ export async function listGameMediaInDir<F = File>(
     for await (const e of dir.values()) {
       if (e.kind !== 'directory') continue;
       const low = String(e.name).toLowerCase();
-      if (LAYOUT_MEDIA_DIRS.has(low)) folders.push({ handle: e, rel: e.name });
+      // Старая раскладка и папки видов прямо в папке медиа (boxes/, maps/…). / Legacy layout and kind folders.
+      if (LAYOUT_MEDIA_DIRS.has(low) || GAME_MEDIA_DIR_KIND[low]) folders.push({ handle: e, rel: e.name });
       else if (GAME_MEDIA_CONTAINERS.includes(low)) {
         try {
           for await (const sub of e.values()) {
@@ -482,7 +500,7 @@ export async function listGameMediaInDir<F = File>(
         const c = classifyGameMediaFile(e.name, f.rel);
         if (!c || !mediaStemMatches(c.stem, romStems)) continue;
         try {
-          out.push({ kind: c.kind, name: e.name, rel: `${f.rel}/${e.name}`, file: await e.getFile() });
+          out.push({ kind: c.kind, name: e.name, rel: `${f.rel}/${e.name}`, file: typeof e.getLazyFile === 'function' ? await e.getLazyFile() : await e.getFile() });
         } catch {}
       }
     } catch {}

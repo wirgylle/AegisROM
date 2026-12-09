@@ -51,6 +51,8 @@ var gameMediaDirKind = map[string]string{
 	"tipsandtricks": "tips", "tips-and-tricks": "tips", "tips": "tips",
 }
 
+var scraperHashRe = regexp.MustCompile(`(?i)\s+(?:[0-9a-f]{40}|[0-9a-f]{32})$`)
+
 var gameMediaSuffix = []struct {
 	re   *regexp.Regexp
 	kind string
@@ -62,7 +64,7 @@ var gameMediaSuffix = []struct {
 	{regexp.MustCompile(`(?i)[-_](cartridge|support)$`), "support"},
 	{regexp.MustCompile(`(?i)[-_](boxback|box2dback)$`), "boxback"},
 	{regexp.MustCompile(`(?i)[-_](box3d)$`), "box3d"},
-	{regexp.MustCompile(`(?i)[-_](map|maps)$`), "map"},
+	{regexp.MustCompile(`(?i)[-_](map|maps)\d*$`), "map"},
 	{regexp.MustCompile(`(?i)[-_](bezel)$`), "bezel"},
 	{regexp.MustCompile(`(?i)[-_](tips|tipsandtricks)$`), "tips"},
 	{regexp.MustCompile(`(?i)[-_ ](manual)$`), "manual"},
@@ -110,6 +112,9 @@ func ClassifyGameMedia(fileName, dirPath string) (kind, stem string) {
 		return "", ""
 	}
 	base := strings.TrimSpace(strings.TrimSuffix(fileName, filepath.Ext(fileName)))
+	// Хеш Skraper в конце имени (« <md5>») не часть имени рома, как stripScraperHash во фронте.
+	// Skraper's trailing " <md5>" is not part of the ROM name, as stripScraperHash in the frontend.
+	base = strings.TrimSpace(scraperHashRe.ReplaceAllString(base, ""))
 	parts := strings.FieldsFunc(strings.ToLower(dirPath), func(r rune) bool { return r == '/' || r == '\\' })
 	dir := ""
 	if len(parts) > 0 {
@@ -140,7 +145,9 @@ func ClassifyGameMedia(fileName, dirPath string) (kind, stem string) {
 	case layout && dir == "manuals" && ext == ".pdf":
 		kind = "manual"
 	case layout && dir == "images" && gmImageExts[ext]:
-		kind = "boxart"
+		// Без суффикса — микс Skraper (папка images раскладки базы), как в gameMediaKinds.ts.
+		// Plain name: the Skraper mix (the library images folder), as in gameMediaKinds.ts.
+		kind = "image"
 	case layout && dir == "marquees" && gmImageExts[ext]:
 		kind = "marquee"
 	}
@@ -203,6 +210,15 @@ func gameMediaBases(romPath string) ([]string, []string) {
 		if filepath.Base(dir) == stem {
 			// Многодисковая игра в своей папке: медиа лежит у консоли. / A multi-disc game folder: media sits at the console.
 			bases = append(bases, filepath.Dir(m))
+		}
+	}
+	// «Отдельные папки»: медиа вложенной папки рома (hackroms, папка многодисковой игры) лежит в
+	// <консоль>/media/<имя папки> (ядро путей, separateMediaHome в src/core/storage.ts).
+	// Separate folders: a nested ROM folder's media sits in <console>/media/<folder name>.
+	if parent := filepath.Dir(dir); parent != dir {
+		cand := filepath.Join(parent, "media", filepath.Base(dir))
+		if st, err := os.Stat(cand); err == nil && st.IsDir() {
+			bases = append(bases, cand)
 		}
 	}
 	return bases, []string{stem, filepath.Base(dir)}

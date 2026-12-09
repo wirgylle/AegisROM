@@ -809,6 +809,9 @@ func BuildComparisonKey(cleanTitle string) string {
 			words[i] = d
 		}
 	}
+	// «Final Fantasy VII - Disc 1», «… CD1»: номер диска не часть названия (та же чистка в App.tsx).
+	// A disc number is not part of the title (same cleanup in App.tsx).
+	words = stripDiscWords(words)
 
 	noiseWords := map[string]bool{
 		"the": true, "and": true, "version": true, "edition": true,

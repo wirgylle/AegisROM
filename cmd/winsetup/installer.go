@@ -410,7 +410,7 @@ func ShowNativeSetupWindow(writeExePayload func(destExe string) error, iconBytes
 
 	hInst, _, _ := procGetModuleHandleW.Call(0)
 	hCursor, _, _ := procLoadCursorW.Call(0, 32512)
-	hAppIcon, _, _ := procLoadIconW.Call(hInst, 1)
+	hAppIcon, _, _ := procLoadIconW.Call(hInst, 3) // RT_GROUP_ICON ID 3 (cmd/gen-rsrc)
 	hBgBrush, _, _ := procCreateSolidBrush.Call(0x00F8F5F3)
 	hWhiteBrush, _, _ := procCreateSolidBrush.Call(0x00FFFFFF)
 
