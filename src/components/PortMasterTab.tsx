@@ -20,7 +20,6 @@ import {
 import type { PortMasterGame, PortMasterSourceConfig } from '../types/aegis';
 import {
   getConsolePortMasterGuides,
-  inferPortMasterPcTestPlan,
 } from '../utils/portMasterEngine';
 import { useI18n } from '../i18n/translations';
 import {
@@ -29,6 +28,10 @@ import {
   type PortInstallProgress,
   type PortInstallResult,
 } from '../utils/portMasterInstall';
+import { layoutDir, parentDirOf } from '../core/storage';
+import { isLayoutWrapperName } from '../utils/catalogLayout';
+import { DEFAULT_CONSOLE_DIR_ALIASES } from '../utils/extrasSort';
+import { portsParentFor } from '../utils/portsFolder';
 import {
   checkOrRequestHandlePermission,
   loadDirectoryHandleRecord,
@@ -55,6 +58,10 @@ interface PortMasterTabProps {
   onUpdateSourceConfig: (slug: string, cfg: PortMasterSourceConfig) => void;
   onCatalogLoaded?: (games: PortMasterGame[]) => void;
   onAddLog?: (msg: string) => void;
+  /** Запуск установленного порта на ПК. / Run an installed port on the PC. */
+  onRunPort?: (port: PortMasterGame, info: InstalledPortInfo) => void;
+  /** «Порядок в папке портов». / "Tidy the ports folder". */
+  onTidyPorts?: () => void;
 }
 
 const PAGE_SIZE = 30;
@@ -73,6 +80,8 @@ export const PortMasterTab: React.FC<PortMasterTabProps> = ({
   onUpdateSourceConfig,
   onCatalogLoaded,
   onAddLog,
+  onRunPort,
+  onTidyPorts,
 }) => {
   const { t, tf, locale } = useI18n();
   const [games, setGames] = useState<PortMasterGame[]>([]);
@@ -93,9 +102,6 @@ export const PortMasterTab: React.FC<PortMasterTabProps> = ({
 
   const [guidePort, setGuidePort] = useState<PortMasterGame | null>(null);
   const [guideConsoleIdx, setGuideConsoleIdx] = useState<number>(0);
-  const [pcTestPort, setPcTestPort] = useState<PortMasterGame | null>(null);
-  const [pcTestStatus, setPcTestStatus] = useState<string>('');
-  const [isRunningPcTest, setIsRunningPcTest] = useState<boolean>(false);
 
   const fallbackFolderInputRef = useRef<HTMLInputElement | null>(null);
   const pendingFallbackSlugRef = useRef<string | null>(null);
@@ -232,19 +238,29 @@ export const PortMasterTab: React.FC<PortMasterTabProps> = ({
       return next;
     });
 
-  // Папка библиотеки: сохранённая (library_root / scan_root) или выбранная сейчас.
-  // Library folder: the saved one (library_root / scan_root) or one picked now.
+  // Корень ромов для ports/ (решение Valentin 2026-12-09): единая папка — её roms/, отдельные папки —
+  // папка библиотеки. Папку консоли (psx), base/ или ports/ не берём: поднимаемся к родителю, а если
+  // это нельзя (браузер) — просим выбрать корень библиотеки. Последнюю сканированную папку не берём.
+  // The ROM root for ports/: the single folder's roms/, or the library folder. Never a console folder,
+  // base/ or ports/: go up to the parent or ask for the library root. Never the last scanned folder.
   const resolveLibraryRoot = async (): Promise<any | null> => {
-    for (const key of ['library_root', 'scan_root']) {
-      const rec = await loadDirectoryHandleRecord(key);
-      if (!rec?.handle) continue;
-      const perm = await checkOrRequestHandlePermission(rec.handle, 'readwrite', true);
-      if (perm === 'granted') return rec.handle;
+    const deps = {
+      layoutRoms: layoutDir('roms'),
+      isConsoleName: (n: string) => Boolean(DEFAULT_CONSOLE_DIR_ALIASES[n]) || isLayoutWrapperName(n),
+      parentOf: parentDirOf,
+    };
+    if (deps.layoutRoms) return deps.layoutRoms;
+    const rec = await loadDirectoryHandleRecord('library_root');
+    if (rec?.handle && (await checkOrRequestHandlePermission(rec.handle, 'readwrite', true)) === 'granted') {
+      const root = await portsParentFor(rec.handle, deps);
+      if (root) return root;
     }
     const win = window as any;
     if (typeof win.showDirectoryPicker !== 'function') return null;
+    onAddLog?.(`📁 ${t('pm.install.pickRootLog')}`);
     try {
-      return await win.showDirectoryPicker({ mode: 'readwrite' });
+      const picked = await win.showDirectoryPicker({ mode: 'readwrite' });
+      return await portsParentFor(picked, deps);
     } catch {
       return null;
     }
@@ -390,83 +406,6 @@ export const PortMasterTab: React.FC<PortMasterTabProps> = ({
     () => (guidePort ? getConsolePortMasterGuides(guidePort, tf) : []),
     [guidePort, tf]
   );
-  const pcTestPlan = useMemo(
-    () => (pcTestPort ? inferPortMasterPcTestPlan(pcTestPort, tf) : null),
-    [pcTestPort, tf]
-  );
-
-  const downloadTextFile = (filename: string, text: string) => {
-    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 3000);
-  };
-
-  const handleDownloadPcTestScripts = (port: PortMasterGame) => {
-    const plan = inferPortMasterPcTestPlan(port, tf);
-    downloadTextFile(`Test_PortMaster_${port.slug}.cmd`, plan.cmdScript);
-    downloadTextFile(`test_portmaster_${port.slug}.sh`, plan.wslScript);
-    setPcTestStatus(`✔ ${tf('pm.scriptsDownloadedStatus', { slug: port.slug })}`);
-    onAddLog?.(
-      `📜 ${tf('pm.scriptsDownloadedLog', {
-        title: port.title,
-        emu: plan.emulatorDisplayName,
-      })}`
-    );
-  };
-
-  const handleLaunchPcTestNative = async (port: PortMasterGame) => {
-    const plan = inferPortMasterPcTestPlan(port, tf);
-    if (!isNativeDesktopHost) {
-      handleDownloadPcTestScripts(port);
-      return;
-    }
-    setIsRunningPcTest(true);
-    setPcTestStatus('');
-    const customExe = emulatorCustomPaths[plan.recommendedEmulatorId] || '';
-    const shName = port.items.find((i) => i.toLowerCase().endsWith('.sh')) || `${port.slug}.sh`;
-    const localSrc = sourceConfigs[port.slug]?.localPathLabel || '';
-    onAddLog?.(
-      `🧪 ${tf('pm.nativeStartLog', { title: port.title, emu: plan.emulatorDisplayName })}`
-    );
-    try {
-      const resp = await fetch('/api/native/emulators/launch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          consoleCode: 'ports',
-          emulatorId: plan.recommendedEmulatorId,
-          exePath: customExe,
-          coreFile: '',
-          romFileName: shName,
-          relativePath: localSrc || `ports/${shName}`,
-          libraryPath,
-          sdCardPath: '',
-          isRetroArch: plan.recommendedEmulatorId === 'portmaster_retroarch',
-        }),
-      });
-      const data = await resp.json();
-      if (data && data.ok) {
-        const okMsg = `✔ ${tf('pm.nativeOkStatus', { pid: data.pid, cmd: data.commandLine })}`;
-        setPcTestStatus(okMsg);
-        onAddLog?.(okMsg);
-      } else {
-        const errMsg = data?.error || t('pm.nativeRunnerMissing');
-        setPcTestStatus(`⚠ ${errMsg}`);
-        onAddLog?.(`⚠ PortMaster "${port.title}": ${errMsg}`);
-      }
-    } catch (err) {
-      setPcTestStatus(`⛔ ${tf('pm.nativeErrPrefix', { err: String(err) })}`);
-    } finally {
-      setIsRunningPcTest(false);
-    }
-  };
-
   return (
     <div className="space-y-3.5 text-xs">
       <input
@@ -503,6 +442,17 @@ export const PortMasterTab: React.FC<PortMasterTabProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onTidyPorts && (
+            <button
+              type="button"
+              onClick={onTidyPorts}
+              data-testid="pm-tidy-ports"
+              className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 px-3.5 py-2 rounded-xl font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+              <span>{t('pt.button')}</span>
+            </button>
+          )}
           <a
             href="https://portmaster.games/games.html"
             target="_blank"
@@ -831,18 +781,19 @@ export const PortMasterTab: React.FC<PortMasterTabProps> = ({
                         <span>{t('pm.guideBtn')}</span>
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPcTestPort(port);
-                          setPcTestStatus('');
-                        }}
-                        title={t('pm.pcTestTip')}
-                        className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 font-bold text-[11px] flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Monitor className="w-3.5 h-3.5" />
-                        <span>🧪 {t('pm.pcTestBtn')}</span>
-                      </button>
+                      {/* Запуск на ПК — только у установленного порта: Godot/LÖVE или объяснение (PortLaunchDialog).
+                          Run on the PC: only for an installed port, Godot/LÖVE or an explanation. */}
+                      {onRunPort && installedPorts[port.slug] && (
+                        <button
+                          type="button"
+                          onClick={() => onRunPort(port, installedPorts[port.slug])}
+                          data-testid="pm-run-on-pc"
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 font-bold text-[11px] flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Monitor className="w-3.5 h-3.5" />
+                          <span>{t('pl.button')}</span>
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -1015,107 +966,6 @@ export const PortMasterTab: React.FC<PortMasterTabProps> = ({
         </div>
       )}
 
-      {/* PC Test Runner Modal for PortMaster */}
-      {pcTestPort && pcTestPlan && (
-        <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-2xl max-w-2xl w-full max-h-[88vh] flex flex-col shadow-2xl overflow-hidden text-xs">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-emerald-50/60 dark:bg-emerald-950/30">
-              <div className="min-w-0">
-                <div className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                  {t('pm.pcModal.title')} · {pcTestPort.slug}
-                </div>
-                <h4 className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
-                  {pcTestPort.title}
-                </h4>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPcTestPort(null)}
-                className="p-1.5 rounded-lg bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-5 space-y-4">
-              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-semibold text-slate-900 dark:text-slate-100">
-                    {t('pm.pcModal.engineLabel')} {pcTestPlan.engineName}
-                  </div>
-                  <span
-                    className={`px-2 py-0.5 rounded font-mono font-bold text-[10px] ${
-                      pcTestPlan.canRunWithoutArmLinux
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-indigo-600 text-white'
-                    }`}
-                  >
-                    {pcTestPlan.canRunWithoutArmLinux
-                      ? `✔ ${t('pm.pcModal.nativeWinBadge')}`
-                      : `🐧 ${t('pm.pcModal.wslBadge')}`}
-                  </span>
-                </div>
-                <div className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                  {pcTestPlan.explanation}
-                </div>
-                <div className="font-mono text-[11px] text-blue-700 dark:text-blue-400">
-                  {t('pm.pcModal.recommendedRuntime')} <strong>{pcTestPlan.emulatorDisplayName}</strong>
-                  {emulatorCustomPaths[pcTestPlan.recommendedEmulatorId]
-                    ? ` (${emulatorCustomPaths[pcTestPlan.recommendedEmulatorId]})`
-                    : ''}
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="font-semibold text-slate-800 dark:text-slate-200">
-                  {t('pm.pcModal.shPreview')}
-                </div>
-                <pre className="p-3 rounded-xl bg-slate-950 text-emerald-300 font-mono text-[11px] whitespace-pre-wrap overflow-x-auto leading-relaxed">
-                  {pcTestPlan.wslScript}
-                </pre>
-              </div>
-
-              {pcTestStatus && (
-                <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200 font-bold">
-                  {pcTestStatus}
-                </div>
-              )}
-            </div>
-
-            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                {isNativeDesktopHost && (
-                  <button
-                    type="button"
-                    disabled={isRunningPcTest}
-                    onClick={() => handleLaunchPcTestNative(pcTestPort)}
-                    className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 px-4 py-2 rounded-xl font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>{isRunningPcTest ? t('pm.pcModal.runningNative') : `▶ ${t('pm.pcModal.runNativeBtn')}`}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => handleDownloadPcTestScripts(pcTestPort)}
-                  className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 px-4 py-2 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>📜 {t('pm.pcModal.downloadScriptsBtn')}</span>
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setPcTestPort(null)}
-                className="px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200 font-bold cursor-pointer"
-              >
-                {t('pm.close')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

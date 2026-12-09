@@ -154,7 +154,8 @@ import {
 } from '../utils/scrapeOptions';
 import { describeScope, type ScopeOperation } from '../utils/operationScope';
 import { markProcessed } from '../utils/operationScopeStore';
-import { inferPortMasterPcTestPlan } from '../utils/portMasterEngine';
+import { PortLaunchDialog, type PortLaunchTarget } from './PortLaunchDialog';
+import { PortsTidyModal, type PortsTidyApi } from './PortsTidyModal';
 import {
   SUPPORTED_LANGUAGES,
   useI18n,
@@ -460,6 +461,8 @@ interface FigmaConceptStudioProps {
   romActions?: RomActionsApi;
   /** Удаление игр: из базы или насовсем с файлами. / Deleting games: from the database or for good with files. */
   romDelete?: RomDeleteApi;
+  /** «Порядок в папке портов». / "Tidy the ports folder". */
+  portsTidy?: PortsTidyApi;
   /** Редактор: записать gamelist.xml в папках этих ромов. / Editor: write gamelist.xml in these ROMs' folders. */
   onEditorWriteGamelist?: (targetIds: string[]) => void;
   /** Редактор: скраппер только для этих ромов. / Editor: run the scraper for these ROMs only. */
@@ -528,6 +531,12 @@ interface FigmaConceptStudioProps {
 
 const EMPTY_ROWS: UnifiedGameRow[] = [];
 
+/** Строка базы — порт PortMaster. / A library row is a PortMaster port. */
+function isPortRow(g: { consoleShort?: string; portMasterSlug?: string }): boolean {
+  const c = String(g.consoleShort || '').toUpperCase();
+  return c === 'PORTS' || c === 'PORTMASTER' || Boolean(g.portMasterSlug);
+}
+
 export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   navigateRequest,
   onOpenSetupWizard,
@@ -594,6 +603,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   onMassMoveRoms,
   romActions,
   romDelete,
+  portsTidy,
   onEditorWriteGamelist,
   onEditorScrapeMedia,
   onMassSplitRoms,
@@ -1026,7 +1036,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     size: port.readyToRun ? t('app.port.rtrSize') : t('app.port.dataSize'),
     crc32: port.md5 ? port.md5.slice(0, 8).toUpperCase() : 'PORTMAST',
     serial: `PM-${port.slug.toUpperCase().slice(0, 12)}`,
-    emulator: port.readyToRun ? 'PortMaster (PC / Box64 / LÖVE) ★' : 'PortMaster (WSL2 / PC) ★',
+    emulator: 'PortMaster ★',
     status: port.readyToRun ? t('app.port.rtrStatus') : t('app.port.needsDataStatus'),
     boxArtUrl: port.coverUrl,
     sourceExt: '.sh',
@@ -2065,6 +2075,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   // Каталог PortMaster в Библиотеке (раньше вкладка «Эмуляторов и BIOS»), кнопка внизу левой колонки.
   // The PortMaster catalog in the Library (was an Emulators & BIOS tab), button at the bottom of the left column.
   const [portMasterOpen, setPortMasterOpen] = useState(false);
+  // Окно «Запуск на ПК» для порта и «Порядок в папке портов». / The port PC launch and ports tidy windows.
+  const [portLaunch, setPortLaunch] = useState<PortLaunchTarget | null>(null);
+  const [portsTidyOpen, setPortsTidyOpen] = useState(false);
   useEffect(() => {
     if (previewTab !== 'library') setPortMasterOpen(false);
   }, [previewTab]);
@@ -2513,6 +2526,16 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         : null;
 
     const handleLaunchGame = async () => {
+      // Порт PortMaster: не эмулятор и не «укажите файл», а окно запуска на ПК (Godot/LÖVE или объяснение).
+      // A PortMaster port: no emulator and no file picker, the PC launch window instead.
+      if (isPortRow(selectedGame)) {
+        setPortLaunch({
+          title: selectedGame.title,
+          relativePath: selectedGame.relativePath || `ports/${selectedGame.oldFile}`,
+          romFileName: selectedGame.oldFile,
+        });
+        return;
+      }
       const targetRom = activeDiscObj
         ? activeDiscObj.cleanFile || activeDiscObj.oldFile
         : hasMultiDisc && selectedGame.m3uFileName
@@ -3104,68 +3127,25 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           )
         }
         portExtra={
-          (selectedGame.consoleShort.toUpperCase() === 'PORTS' ||
-            selectedGame.consoleShort.toUpperCase() === 'PORTMASTER') && (() => {
-            const slugGuess =
-              selectedGame.portMasterSlug ||
-              selectedGame.oldFile.replace(/\.sh$/i, '').replace(/\s+/g, '');
-            const pcPlan = inferPortMasterPcTestPlan(
-              {
-                slug: slugGuess,
-                title: selectedGame.title,
-                runtime: [],
-                requirements: [],
-                instructionsRaw: selectedGame.status,
-                requiredDataTargetPath: selectedGame.portMasterDataPath || `ports/${slugGuess}`,
-                items: [selectedGame.oldFile || `${slugGuess}.sh`],
-              },
-              tf
-            );
-            return (
-              <div className="bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3 space-y-2 text-xs">
-                <div className="font-semibold text-emerald-900 dark:text-emerald-200">
-                  🧪 {t('insp.pmTestTitle')} {pcPlan.emulatorDisplayName}
-                </div>
-                <div className="text-[11px] text-emerald-800 dark:text-emerald-300 leading-relaxed">
-                  {pcPlan.explanation}
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const blob = new Blob([pcPlan.cmdScript], {
-                        type: 'text/plain;charset=utf-8',
-                      });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = `Test_Port_${slugGuess}.cmd`;
-                      document.body.appendChild(a);
-                      a.click();
-                      a.remove();
-                      setTimeout(() => URL.revokeObjectURL(url), 2500);
-                      onAddLog?.(
-                        `🧪 ${tf('insp.pcTestDownloadedLog', {
-                          title: selectedGame.title,
-                          emu: pcPlan.emulatorDisplayName,
-                        })}`
-                      );
-                    }}
-                    className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 px-2.5 py-1.5 rounded-lg font-bold text-[11px] cursor-pointer"
-                  >
-                    📜 {t('insp.pmDownloadCmd')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewTab('env')}
-                    className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 font-bold text-[11px] cursor-pointer"
-                  >
-                    🎮 {t('insp.pmOpenEnv')}
-                  </button>
-                </div>
-              </div>
-            );
-          })()
+          isPortRow(selectedGame) && (
+            <div className="bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3 space-y-2 text-xs">
+              <div className="text-[11px] text-emerald-900 dark:text-emerald-200 leading-relaxed">{t('pl.linuxPcHint')}</div>
+              <button
+                type="button"
+                data-testid="port-run-on-pc"
+                onClick={() =>
+                  setPortLaunch({
+                    title: selectedGame.title,
+                    relativePath: selectedGame.relativePath || `ports/${selectedGame.oldFile}`,
+                    romFileName: selectedGame.oldFile,
+                  })
+                }
+                className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 px-2.5 py-1.5 rounded-lg font-bold text-[11px] cursor-pointer"
+              >
+                ▶ {t('pl.button')}
+              </button>
+            </div>
+          )
         }
         saves={
           <div className="space-y-3">
@@ -3570,6 +3550,14 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                 onUpdateSourceConfig={(slug, cfg) => setPortMasterSourceConfigs((prev) => ({ ...prev, [slug]: cfg }))}
                 onCatalogLoaded={setPortMasterCatalog}
                 onAddLog={onAddLog}
+                onRunPort={(port, info) =>
+                  setPortLaunch({
+                    title: port.title,
+                    relativePath: info.relativePath,
+                    romFileName: info.relativePath.split('/').pop() || `${port.slug}.sh`,
+                  })
+                }
+                onTidyPorts={portsTidy ? () => setPortsTidyOpen(true) : undefined}
               />
             </div>
           )}
@@ -5416,6 +5404,19 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         />
       )}
 
+      {portLaunch && (
+        <PortLaunchDialog
+          target={portLaunch}
+          isNative={!!isNativeDesktopHost}
+          libraryPath={effectiveLibraryPath}
+          onClose={() => setPortLaunch(null)}
+          onAddLog={onAddLog}
+          onEmulatorPathSaved={(id, exe) =>
+            onUpdateEmulatorConfig?.({ ...emulatorCustomPaths, [id]: exe }, starredEmulatorsByConsole)
+          }
+        />
+      )}
+      {portsTidy && portsTidyOpen && <PortsTidyModal api={portsTidy} onClose={() => setPortsTidyOpen(false)} />}
       {romDelete && deleteSnap && (
         <RomDeleteModal
           rows={deleteSnap.rows}
