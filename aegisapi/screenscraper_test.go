@@ -17,7 +17,14 @@ func fakeScreenScraper(t *testing.T) *[]url.Values {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		calls = append(calls, q)
-		if q.Get("sspassword") != "secret" {
+		guest := q.Get("ssid") == "" && q.Get("sspassword") == ""
+		if guest && q.Get("devid") != "" && strings.HasSuffix(r.URL.Path, "/jeuInfos.php") && q.Get("romnom") == "busy.nes" {
+			// API закрыт для незарегистрированных. / API closed for non-members.
+			w.WriteHeader(401)
+			_, _ = w.Write([]byte("API closed for non-registered members"))
+			return
+		}
+		if !(guest && q.Get("devid") != "" && strings.HasSuffix(r.URL.Path, "/jeuInfos.php")) && q.Get("sspassword") != "secret" {
 			w.WriteHeader(403)
 			_, _ = w.Write([]byte("Erreur de login"))
 			return
@@ -189,5 +196,57 @@ func TestScreenScraperQuota(t *testing.T) {
 	}
 	if strings.Contains(fmt.Sprint(out), "secret") {
 		t.Fatalf("quota leaks password: %v", out)
+	}
+}
+
+// Без логина: запросы без ssid/sspassword, 401 (API закрыт для гостей) — как лимит.
+// Guest mode: requests carry no ssid/sspassword; 401 (closed for guests) counts as a limit.
+func TestScreenScraperGuestMode(t *testing.T) {
+	calls := fakeScreenScraper(t)
+	dir := t.TempDir()
+	mux := http.NewServeMux()
+	registerScreenScraperRoutes(mux, dir, func() {})
+
+	// Ключа программы нет (не вшит, не введён) — без логина тоже нельзя. / No software key: guest refused too.
+	if out := ssPost(t, mux, "/api/screenscraper/config", `{"guest":true}`); out["ok"] != false || out["code"] != "no-dev-key" {
+		t.Fatalf("guest without key: %v", out)
+	}
+	out := ssPost(t, mux, "/api/screenscraper/config", `{"guest":true,"devId":"d","devPassword":"dp","user":"val","password":"secret"}`)
+	if out["ok"] != true || out["mode"] != "guest" {
+		t.Fatalf("guest config: %v", out)
+	}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screenscraper/quota", nil))
+	if !strings.Contains(rec.Body.String(), `"mode":"guest"`) || !strings.Contains(rec.Body.String(), `"ok":true`) {
+		t.Fatalf("guest quota: %s", rec.Body.String())
+	}
+	out = ssPost(t, mux, "/api/screenscraper/lookup", `{"items":[
+		{"id":"a","libretroSystem":"Nintendo - Nintendo Entertainment System","romName":"001.nes"},
+		{"id":"b","libretroSystem":"Nintendo - Nintendo Entertainment System","romName":"busy.nes"},
+		{"id":"c","libretroSystem":"Nintendo - Nintendo Entertainment System","romName":"never.nes"}]}`)
+	res := out["results"].([]any)
+	if res[0].(map[string]any)["matched"] != true {
+		t.Fatalf("guest lookup: %v", res[0])
+	}
+	if out["stop"] != ssMissLimit || len(res) != 2 {
+		t.Fatalf("401 must stop as limit: %v", out)
+	}
+	for _, q := range *calls {
+		if q.Get("ssid") != "" || q.Get("sspassword") != "" {
+			t.Fatalf("guest request carries login: %v", q)
+		}
+	}
+}
+
+// Со вшитым ключом без логина хватает одной галочки. / With a built-in key, guest needs nothing else.
+func TestScreenScraperGuestBuiltinKey(t *testing.T) {
+	fakeScreenScraper(t)
+	oldID, oldPw := ssBuiltinDevID, ssBuiltinDevPassword
+	ssBuiltinDevID, ssBuiltinDevPassword = "d", "dp"
+	t.Cleanup(func() { ssBuiltinDevID, ssBuiltinDevPassword = oldID, oldPw })
+	mux := http.NewServeMux()
+	registerScreenScraperRoutes(mux, t.TempDir(), func() {})
+	if out := ssPost(t, mux, "/api/screenscraper/config", `{"guest":true}`); out["ok"] != true {
+		t.Fatalf("guest with built-in key: %v", out)
 	}
 }

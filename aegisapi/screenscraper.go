@@ -27,6 +27,21 @@ import (
 // and size, not only by title. No keys are embedded: the API needs developer credentials
 // (devid/devpassword, issued on the ScreenScraper forum) and a user account. The user enters them,
 // they live in <appDir>/screenscraper.json (0600) and are never sent back to the browser.
+//
+// Режимы (2026-12-09). По API v2 ключ программы (devid/devpassword) нужен всегда, учётка
+// пользователя (ssid/sspassword) — нет. Поэтому:
+//   - «без логина» (Guest): только ключ программы. ScreenScraper считает запросы гостевыми:
+//     дневной лимит ниже, чем у учётки, а при нагрузке API закрывается для незарегистрированных
+//     (ответ 401). Так работают EmulationStation/ArkOS на R36S: ключ вшит в их сборку.
+//   - «с логином»: ключ программы + логин/пароль screenscraper.fr — лимиты учётки.
+//   - «свой ключ разработчика»: devid/devpassword пользователя вместо вшитого, с логином или без.
+// Без ключа программы (не вшит и не введён) ни один режим не работает — это ограничение API.
+//
+// Modes. API v2 always needs the software key (devid/devpassword); the user account (ssid/sspassword)
+// is optional. "No login" (Guest): software key only, guest quota (lower than an account's), and the
+// API may close for non-members under load (401). "Login": key + screenscraper.fr account. "Own dev
+// key": the user's devid/devpassword instead of the built-in one. Without any software key nothing
+// works: that is how the API is built.
 
 // screenScraperAPIBase можно подменить в тестах. / Overridable in tests.
 var screenScraperAPIBase = "https://api.screenscraper.fr/api2"
@@ -99,6 +114,8 @@ type ssCredentials struct {
 	DevPassword string `json:"devPassword"`
 	User        string `json:"user"`
 	Password    string `json:"password"`
+	// Guest — без логина: только ключ программы. / Guest: software key only, no user account.
+	Guest bool `json:"guest,omitempty"`
 	// MaxPerMin — лимит запросов в минуту из ответа ssuserInfos (0 — неизвестен).
 	MaxPerMin int `json:"maxPerMin,omitempty"`
 }
@@ -111,11 +128,22 @@ func (c ssCredentials) devKey() (string, string) {
 	return ssBuiltinDevID, ssBuiltinDevPassword
 }
 
-// configured: нужны логин и пароль; ключ разработчика — только если он не вшит в сборку.
-// configured: login and password; a developer key only when none is built in.
+// configured: ключ программы есть, и выбран режим без логина либо введены логин и пароль.
+// configured: a software key exists, and either guest mode or a login and password.
 func (c ssCredentials) configured() bool {
 	id, pw := c.devKey()
-	return id != "" && pw != "" && c.User != "" && c.Password != ""
+	if id == "" || pw == "" {
+		return false
+	}
+	return c.Guest || (c.User != "" && c.Password != "")
+}
+
+// mode для окна: guest | login. / Mode for the UI.
+func (c ssCredentials) mode() string {
+	if c.Guest {
+		return "guest"
+	}
+	return "login"
 }
 
 func (c ssCredentials) authParams() url.Values {
@@ -124,8 +152,11 @@ func (c ssCredentials) authParams() url.Values {
 	v.Set("devid", id)
 	v.Set("devpassword", pw)
 	v.Set("softname", screenScraperSoftName)
-	v.Set("ssid", c.User)
-	v.Set("sspassword", c.Password)
+	// Без логина ssid/sspassword не передаются: запрос гостевой. / Guest requests carry no ssid.
+	if !c.Guest && c.User != "" {
+		v.Set("ssid", c.User)
+		v.Set("sspassword", c.Password)
+	}
 	v.Set("output", "json")
 	return v
 }
@@ -225,9 +256,11 @@ func (e ssHTTPError) reasonCode() string {
 	switch e.code {
 	case 404:
 		return aegiscore.MissNotInDB
-	case 401, 403, 423, 426:
+	case 403, 423, 426:
 		return ssMissAuth
-	case 429, 430, 431:
+	// 401 — API закрыт для незарегистрированных из-за нагрузки: временно, как лимит.
+	// 401: API closed for non-members under load: temporary, like a quota.
+	case 401, 429, 430, 431:
 		return ssMissLimit
 	}
 	return aegiscore.MissNetwork
@@ -533,7 +566,7 @@ func registerScreenScraperRoutes(mux *http.ServeMux, appDir string, touch func()
 		case http.MethodGet:
 			c := ss.get()
 			writeJSON(w, map[string]any{
-				"configured": c.configured(), "user": c.User, "hasDevKey": c.DevID != "",
+				"configured": c.configured(), "user": c.User, "hasDevKey": c.DevID != "", "mode": c.mode(),
 				// builtinDevKey=true — форме нужны только логин и пароль. / The form needs login and password only.
 				"builtinDevKey": ssHasBuiltinDevKey(),
 			})
@@ -548,6 +581,10 @@ func registerScreenScraperRoutes(mux *http.ServeMux, appDir string, touch func()
 			}
 			old := ss.get()
 			in.DevID, in.User = strings.TrimSpace(in.DevID), strings.TrimSpace(in.User)
+			if in.Guest {
+				// Без логина: логин и пароль не храним. / Guest: no login kept.
+				in.User, in.Password = "", ""
+			}
 			// Пустой пароль/ключ в форме — оставить сохранённый. / Empty secret in the form keeps the stored one.
 			if in.DevPassword == "" {
 				in.DevPassword = old.DevPassword
@@ -558,12 +595,23 @@ func registerScreenScraperRoutes(mux *http.ServeMux, appDir string, touch func()
 			if in.DevID == "" {
 				in.DevID = old.DevID
 			}
-			if in.User == "" || in.Password == "" {
-				writeJSON(w, map[string]any{"ok": false, "error": "нужны логин и пароль ScreenScraper / ScreenScraper login and password are required"})
+			if !in.Guest && (in.User == "" || in.Password == "") {
+				writeJSON(w, map[string]any{"ok": false, "error": "нужны логин и пароль ScreenScraper или режим «без логина» / ScreenScraper login and password are required, or choose \"no login\""})
 				return
 			}
 			if !in.configured() {
-				writeJSON(w, map[string]any{"ok": false, "error": "в этой сборке нет ключа разработчика: укажите devid и devpassword в «Дополнительно» / this build has no developer key: enter devid and devpassword under Advanced"})
+				writeJSON(w, map[string]any{"ok": false, "code": "no-dev-key", "error": "в этой сборке нет ключа программы ScreenScraper: без него API не отвечает ни с логином, ни без. Укажите devid и devpassword в «Свой ключ разработчика» / this build has no ScreenScraper software key: the API answers neither with nor without a login. Enter devid and devpassword under Own developer key"})
+				return
+			}
+			if in.Guest {
+				// Гостю ssuserInfos не отвечает: проверка будет на первом поиске.
+				// ssuserInfos needs an account: a guest is checked on the first lookup.
+				in.MaxPerMin = 0
+				if err := ss.save(in); err != nil {
+					writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+					return
+				}
+				writeJSON(w, map[string]any{"ok": true, "configured": true, "mode": "guest"})
 				return
 			}
 			info, err := ss.checkUser(in)
@@ -576,7 +624,7 @@ func registerScreenScraperRoutes(mux *http.ServeMux, appDir string, touch func()
 				writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
 				return
 			}
-			writeJSON(w, map[string]any{"ok": true, "configured": true, "user": in.User, "info": info})
+			writeJSON(w, map[string]any{"ok": true, "configured": true, "mode": "login", "user": in.User, "info": info})
 		default:
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
@@ -590,7 +638,12 @@ func registerScreenScraperRoutes(mux *http.ServeMux, appDir string, touch func()
 		touch()
 		c := ss.get()
 		if !c.configured() {
-			writeJSON(w, map[string]any{"ok": false, "configured": false})
+			writeJSON(w, map[string]any{"ok": false, "configured": false, "builtinDevKey": ssHasBuiltinDevKey()})
+			return
+		}
+		if c.Guest {
+			// Гостевой лимит сервер не сообщает. / The guest quota is not reported.
+			writeJSON(w, map[string]any{"ok": true, "configured": true, "mode": "guest"})
 			return
 		}
 		info, err := ss.checkUser(c)

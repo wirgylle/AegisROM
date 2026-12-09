@@ -14,6 +14,8 @@ interface SsConfig {
   hasDevKey?: boolean;
   // Ключ разработчика вшит в сборку: нужны только логин и пароль. / Built-in dev key: login and password only.
   builtinDevKey?: boolean;
+  // guest — без логина (только ключ программы), login — с учётной записью. / guest: no login.
+  mode?: 'guest' | 'login';
 }
 
 export function ScreenScraperPanel({ disabled }: { disabled?: boolean }) {
@@ -27,6 +29,7 @@ export function ScreenScraperPanel({ disabled }: { disabled?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
+  const [mode, setMode] = useState<'guest' | 'login'>('login');
 
   const refresh = useCallback(async () => {
     try {
@@ -35,6 +38,7 @@ export function ScreenScraperPanel({ disabled }: { disabled?: boolean }) {
       setCfg(c);
       setUnavailable(false);
       if (c.user) setUser(c.user);
+      if (c.configured && c.mode) setMode(c.mode);
     } catch {
       setUnavailable(true);
     }
@@ -52,7 +56,7 @@ export function ScreenScraperPanel({ disabled }: { disabled?: boolean }) {
       const res = await fetch('/api/screenscraper/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ devId, devPassword, user, password }),
+        body: JSON.stringify({ devId, devPassword, user: mode === 'guest' ? '' : user, password: mode === 'guest' ? '' : password, guest: mode === 'guest' }),
       });
       const out = await res.json();
       if (!out.ok) {
@@ -63,7 +67,9 @@ export function ScreenScraperPanel({ disabled }: { disabled?: boolean }) {
       setPassword('');
       const q = out.info;
       setInfo(
-        q && q.maxRequestsPerDay > 0
+        out.mode === 'guest'
+          ? t('tools.ss.guestSaved')
+          : q && q.maxRequestsPerDay > 0
           ? `${t('tools.ss.saved')} ${tf('tools.ss.quota', { today: q.requestsToday, max: q.maxRequestsPerDay })}`
           : t('tools.ss.saved')
       );
@@ -107,13 +113,30 @@ export function ScreenScraperPanel({ disabled }: { disabled?: boolean }) {
         <span className="font-bold text-slate-800 dark:text-slate-100">{t('tools.ss.title')}</span>
         {cfg && (
           <span className={saved ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}>
-            {saved ? tf('tools.ss.connected', { user: cfg.user || '' }) : t('tools.ss.notConnected')}
+            {saved
+              ? cfg.mode === 'guest'
+                ? t('tools.ss.connectedGuest')
+                : tf('tools.ss.connected', { user: cfg.user || '' })
+              : t('tools.ss.notConnected')}
           </span>
         )}
       </div>
       <p className="text-slate-500 dark:text-slate-400">{t('tools.ss.desc')}</p>
       <p className="text-slate-500 dark:text-slate-400">{t('tools.ss.pace')}</p>
-      <p className="text-slate-500 dark:text-slate-400">{t(needDevKey ? 'tools.ss.needDevKey' : 'tools.ss.loginOnly')}</p>
+      {needDevKey && !cfg?.hasDevKey && <p className="text-amber-700 dark:text-amber-400">{t('tools.ss.needDevKey')}</p>}
+      <fieldset className="space-y-1" data-testid="ss-mode">
+        <legend className="text-slate-600 dark:text-slate-300 font-semibold">{t('tools.ss.mode')}</legend>
+        {(['guest', 'login'] as const).map((m) => (
+          <label key={m} className="flex items-start gap-2 cursor-pointer">
+            <input type="radio" name="ss-mode" checked={mode === m} onChange={() => setMode(m)} className="mt-0.5" />
+            <span>
+              <span className="font-semibold text-slate-800 dark:text-slate-100">{t(`tools.ss.mode.${m}`)}</span>
+              <span className="block text-slate-500 dark:text-slate-400">{t(`tools.ss.mode.${m}Hint`)}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      {mode === 'login' && (
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <label className="space-y-0.5">
           <span className="text-slate-600 dark:text-slate-300">{t('tools.ss.user')}</span>
@@ -131,6 +154,7 @@ export function ScreenScraperPanel({ disabled }: { disabled?: boolean }) {
           />
         </label>
       </div>
+      )}
       {!needDevKey && (
         <button
           type="button"

@@ -143,3 +143,71 @@ test('applyMediaDedup: корзина через пути, ошибка корз
   assert.equal(res.failed, sel.length);
   assert.ok(await has(u.root, 'media/psx/images/Tekken 3 (USA)-image.png'));
 });
+
+// Похожие видео: mario.mp4 и mario-video.mp4 с разными байтами и почти той же длительностью.
+// Similar videos: mario.mp4 and mario-video.mp4 with other bytes and nearly the same duration.
+import { fakeMp4 } from './videoDuration.fixture.ts';
+
+async function putBytes(root: MemDir, path: string, body: Uint8Array) {
+  const parts = path.split('/');
+  const name = parts.pop()!;
+  let d = root;
+  for (const p of parts) d = await d.getDirectoryHandle(p, { create: true });
+  const f = await d.getFileHandle(name, { create: true });
+  const w = await f.createWritable();
+  await w.write(body);
+  await w.close();
+}
+
+test('planMediaDedup: похожие видео по длительности, на месте остаётся', async () => {
+  const root = new MemDir('Roms');
+  await put(root, 'snes/Super Mario World (USA).sfc', 'rom');
+  await putBytes(root, 'snes/media/videos/Super Mario World (USA).mp4', fakeMp4(30, 100));
+  await putBytes(root, 'snes/media/videos/Super Mario World (USA)-video.mp4', fakeMp4(31.5, 120));
+  // Другое видео (трейлер на 2 минуты) — не похоже, остаётся «другой версией». / A 2-minute trailer is not similar.
+  await putBytes(root, 'snes/videos/Super Mario World (USA)-video.mp4', fakeMp4(120, 50));
+  const games = dedupGamesFromRows([{ id: 'smw', relativePath: 'snes/Super Mario World (USA).sfc' }], consoleOf);
+  const media = async () => (await (await root.getDirectoryHandle('snes')).getDirectoryHandle('media')) as any;
+  const run = (tol: number) =>
+    planMediaDedup({
+      roots: [{ dir: root as any, label: 'Roms', pathParts: ['Roms'] }],
+      games,
+      homeDirFor: media,
+      consoleOfDirName: consoleOf,
+      videoToleranceSec: tol,
+    });
+  const plan = await run(3);
+  const by = new Map(plan.items.map((i) => [i.file.display, i]));
+  const sim = by.get('Roms/snes/media/videos/Super Mario World (USA)-video.mp4');
+  assert.equal(sim?.reason, 'video');
+  assert.equal(sim?.keep.display, 'Roms/snes/media/videos/Super Mario World (USA).mp4');
+  assert.equal(sim?.file.duration, 31.5);
+  assert.equal(by.get('Roms/snes/videos/Super Mario World (USA)-video.mp4')?.reason, 'version');
+  assert.ok(!by.has('Roms/snes/media/videos/Super Mario World (USA).mp4'));
+  // Галочка «похожие видео» и снятие пункта. / The "similar videos" tick and unticking an item.
+  assert.equal(selectDedupItems(plan, { versions: false, unknown: false }).length, 1);
+  assert.equal(selectDedupItems(plan, { versions: false, unknown: false, videos: false }).length, 0);
+  assert.equal(selectDedupItems(plan, { versions: false, unknown: false, skip: new Set([sim!]) }).length, 0);
+  // Допуск 1 с — уже не похожи. / With 1 s tolerance they are not similar.
+  const strict = await run(1);
+  assert.ok(!strict.items.some((i) => i.reason === 'video'));
+});
+
+test('planMediaDedup: похожие видео без своего места — остаётся самое длинное', async () => {
+  const root = new MemDir('Roms');
+  await put(root, 'gba/Metroid Fusion (USA).gba', 'rom');
+  await putBytes(root, 'gba/videos/Metroid Fusion (USA).mp4', fakeMp4(29, 10));
+  await putBytes(root, 'gba/videos/Metroid Fusion (USA)-video.mp4', fakeMp4(30, 20));
+  const games = dedupGamesFromRows([{ id: 'mf', relativePath: 'gba/Metroid Fusion (USA).gba' }], consoleOf);
+  const plan = await planMediaDedup({
+    roots: [{ dir: root as any, label: 'Roms', pathParts: ['Roms'] }],
+    games,
+    homeDirFor: async () => null,
+    consoleOfDirName: consoleOf,
+    videoToleranceSec: 3,
+  });
+  assert.equal(plan.items.length, 1);
+  assert.equal(plan.items[0].reason, 'video');
+  assert.equal(plan.items[0].file.name, 'Metroid Fusion (USA).mp4');
+  assert.equal(plan.items[0].keep.name, 'Metroid Fusion (USA)-video.mp4');
+});

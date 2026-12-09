@@ -94,7 +94,7 @@ Tools are in three sections: **Library** (your main collection), **Flash drive /
 
 **Covers & videos (scraper).**
 - What to do: choose what to run on, which kinds to download (box art, screenshot, logo, video) and the order of sources.
-- Sources, top to bottom: a ready folder of another program (Skraper, ES-DE, Batocera, RetroBat), Libretro (free, no account, no video), ScreenScraper (login and password from screenscraper.fr, daily limit). If a source finds nothing, the next one is tried.
+- Sources, top to bottom: a ready folder of another program (Skraper, ES-DE, Batocera, RetroBat), Libretro (free, no account, no video), ScreenScraper (without login with the guest daily limit, or with a screenscraper.fr login and your account limit). If a source finds nothing, the next one is tried.
 - What you get: files in the media folder of your storage layout and a summary: how many were written, how many had nothing new, where writing failed and why.
 
 **Media in folders.**
@@ -106,6 +106,8 @@ Tools are in three sections: **Library** (your main collection), **Flash drive /
 - What you get: every file sorted by kind (media, saves, cheats, patches, hacks, BIOS) with counts and sizes, linked to library ROMs, plus a list of what could not be linked. After a preview, the chosen kinds are copied or moved into the library layout.
 
 **ScreenScraper.** Enter your screenscraper.fr login and password here. The scraper asks it when a game is missing in Libretro.
+- Modes: **without login** (guest: the daily limit is lower than with an account, and under load ScreenScraper closes the API to guests; the run then stops and the next source takes over), **with login and password**, and **own developer key** (devid/devpassword).
+- The ScreenScraper API needs a software key (devid) in every mode, also without login. Handhelds (R36S with EmulationStation) work without login because the key is built into their software. If this build has no key, the window says so: enter your own or use the Skraper folder and Libretro.
 
 ### Library: Checks & titles
 
@@ -131,6 +133,8 @@ Tools are in three sections: **Library** (your main collection), **Flash drive /
 **Sort into folders.** Sorts the library into console folders by the chosen scheme: catalog mode, region priority, renaming and scraping after sorting. Shows what will change first.
 
 **Clean up leftovers.** Removes only **media duplicates**: files that exactly match a file in the library media folder but lie elsewhere (for example an old `images` folder next to ROMs), and empty media folders next to ROMs. Kind folders inside `media/` are never touched. Files without a copy stay; move them with "Organize media". Removed files go to the Recycle Bin.
+
+**Media duplicates** (Tools → Media → "Organize media and duplicates"). One copy of every media kind stays per game: the one at its place. Identical copies (same bytes) go into the plan. **Similar videos**: videos of one game with different names (`mario.mp4` and `mario-video.mp4`) whose bytes differ but whose duration differs by at most the set number of seconds (3 by default, 0 turns it off). Duration is read from the file header for MP4, M4V, MOV and AVI; WebM and MKV are compared only as exact copies. The copy at its place stays, otherwise the longest one; every similar video can be unticked in the plan. Removed files go to the Recycle Bin.
 
 ### Flash drive / Folder
 

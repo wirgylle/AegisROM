@@ -6,6 +6,7 @@ import { getActiveStorageLayout, mediaMirrorDirFor } from '../core/storage';
 import { isNativeFsEnabled } from '../utils/nativeFs';
 import { formatBytes } from '../utils/romDelete';
 import { dedupGamesFromRows, selectDedupItems, type DedupFile, type DedupGame, type DedupItem } from '../utils/mediaDedup';
+import { formatDuration } from '../utils/videoDuration';
 import { getDedupRun, isDedupBusy, resetDedupRun, startDedupApply, startDedupPlan, stopDedupRun, useDedupRun } from '../utils/mediaDedupRun';
 
 // Раздел «Дубли медиа» в окне «Упорядочить медиа»: как 1G1R — план (что остаётся, что удаляется),
@@ -25,7 +26,7 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     compare: 'Comparing files {done} of {total}',
     stop: 'Stop',
     none: 'No duplicates found ({scanned} media files looked at).',
-    sum: 'Media files {scanned}, groups of identical files {groups}. To delete: identical {same} ({bytes}), other versions {version}, not from the library {unknown}. Kept out of place {kept}.',
+    sum: 'Media files {scanned}, groups of identical files {groups}. To delete: identical {same} ({bytes}), similar videos {video}, other versions {version}, not from the library {unknown}. Kept out of place {kept}.',
     same: 'identical to',
     version: 'another version; stays',
     keep: 'stays',
@@ -41,6 +42,11 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     stopped: 'Stopped.',
     error: 'Error: {err}',
     more: '…and {count} more',
+    similar: 'similar video to',
+    tol: 'Similar videos: duration differs by at most {input} s (0 = off)',
+    tolHint: 'For videos of one game with different names (mario.mp4 and mario-video.mp4) whose bytes differ. Duration is read from the file header: MP4, M4V, MOV, AVI. WebM and MKV are compared only as exact copies.',
+    optVideos: 'Delete similar videos ({count})',
+    optVideosHint: 'Not identical files: check the list and untick what you want to keep. The copy at its place stays, otherwise the longest one.',
   },
   ru: {
     title: 'Дубли медиа (как 1G1R)',
@@ -54,7 +60,7 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     compare: 'Сравниваю файлы {done} из {total}',
     stop: 'Остановить',
     none: 'Дублей нет (просмотрено файлов медиа: {scanned}).',
-    sum: 'Файлов медиа {scanned}, групп одинаковых {groups}. К удалению: одинаковых {same} ({bytes}), других версий {version}, не из базы {unknown}. Остаётся не на своём месте {kept}.',
+    sum: 'Файлов медиа {scanned}, групп одинаковых {groups}. К удалению: одинаковых {same} ({bytes}), похожих видео {video}, других версий {version}, не из базы {unknown}. Остаётся не на своём месте {kept}.',
     same: 'копия',
     version: 'другая версия, на месте уже',
     keep: 'остаётся',
@@ -70,10 +76,16 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     stopped: 'Остановлено.',
     error: 'Ошибка: {err}',
     more: '…и ещё {count}',
+    similar: 'похожее видео, остаётся',
+    tol: 'Похожие видео: длительность отличается не больше чем на {input} с (0 = не искать)',
+    tolHint: 'Для видео одной игры с разными именами (mario.mp4 и mario-video.mp4), у которых байты не совпадают. Длительность читается из заголовка файла: MP4, M4V, MOV, AVI. WebM и MKV сравниваются только как точные копии.',
+    optVideos: 'Удалить похожие видео ({count})',
+    optVideosHint: 'Это не точные копии: проверьте список и снимите галочки с тех, что хотите оставить. Остаётся копия на своём месте, иначе самая длинная.',
   },
 };
 
 const LIST_LIMIT = 300;
+const TOL_KEY = 'aegis.mediaDedup.videoTolSec';
 
 export interface MediaDedupSectionProps {
   /** Записи открытой базы. / Rows of the open library. */
@@ -117,6 +129,17 @@ export const MediaDedupSection: React.FC<MediaDedupSectionProps> = ({ rows, pick
   const busy = isDedupBusy(st);
   const [versions, setVersions] = useState(false);
   const [unknown, setUnknown] = useState(false);
+  const [videos, setVideos] = useState(true);
+  const [skip, setSkip] = useState<Set<DedupItem>>(() => new Set());
+  const [tol, setTol] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem(TOL_KEY);
+      const v = Number(raw);
+      return raw !== null && Number.isFinite(v) && v >= 0 ? v : 3;
+    } catch {
+      return 3;
+    }
+  });
   const [note, setNote] = useState('');
   const [trashMode, setTrashMode] = useState<boolean | null>(null);
   const plan = st.phase === 'planned' ? st.plan : null;
@@ -129,15 +152,18 @@ export const MediaDedupSection: React.FC<MediaDedupSectionProps> = ({ rows, pick
       sameBytes: sameKnown.reduce((n, i) => n + i.file.size, 0),
       version: items.filter((i) => i.reason === 'version' && i.known).length,
       unknown: items.filter((i) => !i.known).length,
+      video: items.filter((i) => i.reason === 'video').length,
     };
   }, [plan]);
-  const chosen: DedupItem[] = useMemo(() => (plan ? selectDedupItems(plan, { versions, unknown }) : []), [plan, versions, unknown]);
+  const chosen: DedupItem[] = useMemo(() => (plan ? selectDedupItems(plan, { versions, unknown, videos, skip }) : []), [plan, versions, unknown, videos, skip]);
+  const videoItems = useMemo(() => (plan?.items || []).filter((i) => i.reason === 'video'), [plan]);
   const chosenBytes = chosen.reduce((n, i) => n + i.file.size, 0);
 
   const where = pickedRoot ? String(pickedRoot.path || pickedRoot.name || '') : s('scopeLib');
 
   const buildPlan = async () => {
     setNote('');
+    setSkip(new Set());
     const res = getLibraryResolvers();
     const romsRoot = res?.romsRoot() || null;
     if (!res || !romsRoot || rows.length === 0) {
@@ -184,7 +210,7 @@ export const MediaDedupSection: React.FC<MediaDedupSectionProps> = ({ rows, pick
       return p;
     };
     void probeTrash().then(setTrashMode);
-    void startDedupPlan({ roots, games, homeDirFor, consoleOfDirName: res.consoleOfDirName });
+    void startDedupPlan({ roots, games, homeDirFor, consoleOfDirName: res.consoleOfDirName, videoToleranceSec: tol });
   };
 
   const apply = async () => {
@@ -212,7 +238,19 @@ export const MediaDedupSection: React.FC<MediaDedupSectionProps> = ({ rows, pick
   };
 
   const describe = (i: DedupItem) =>
-    i.reason === 'same' ? `${s('same')} ${i.keep.display}` : `${s('version')} ${i.keep.display}`;
+    i.reason === 'same'
+      ? `${s('same')} ${i.keep.display}`
+      : i.reason === 'video'
+      ? `${formatDuration(i.file.duration)} · ${s('similar')} ${i.keep.display} (${formatDuration(i.keep.duration)})`
+      : `${s('version')} ${i.keep.display}`;
+  const toggleSkip = (i: DedupItem) =>
+    setSkip((prev) => {
+      const next = new Set(prev);
+      if (next.has(i)) next.delete(i);
+      else next.add(i);
+      return next;
+    });
+  const [tolBefore, tolAfter] = s('tol').split('{input}');
 
   return (
     <section className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-3" data-testid="media-dedup">
@@ -246,6 +284,28 @@ export const MediaDedupSection: React.FC<MediaDedupSectionProps> = ({ rows, pick
           </button>
         )}
       </div>
+      <label className="block text-xs" title={s('tolHint')}>
+        {tolBefore}
+        <input
+          type="number"
+          min={0}
+          max={60}
+          step={1}
+          value={tol}
+          disabled={busy}
+          data-testid="media-dedup-video-tol"
+          onChange={(e) => {
+            const v = Math.max(0, Math.min(60, Number(e.target.value) || 0));
+            setTol(v);
+            try {
+              localStorage.setItem(TOL_KEY, String(v));
+            } catch {}
+          }}
+          className="mx-1 w-14 h-6 px-1 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs"
+        />
+        {tolAfter}
+        <span className="block text-[11px] text-slate-500 dark:text-slate-400">{s('tolHint')}</span>
+      </label>
       {busy && (
         <p className="text-[11px] font-mono text-slate-500 truncate" data-testid="media-dedup-progress">
           {st.phase === 'applying'
@@ -268,11 +328,12 @@ export const MediaDedupSection: React.FC<MediaDedupSectionProps> = ({ rows, pick
               bytes: formatBytes(counts.sameBytes),
               version: counts.version,
               unknown: counts.unknown,
+              video: counts.video,
               kept: plan.keptOutOfPlace,
             })}
           </p>
           <ul className="text-[11px] font-mono border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-100 dark:divide-slate-800 max-h-[35vh] overflow-y-auto">
-            {plan.items.slice(0, LIST_LIMIT).map((i, k) => {
+            {plan.items.filter((i) => i.reason !== 'video').slice(0, LIST_LIMIT).map((i, k) => {
               const on = chosen.includes(i);
               return (
                 <li key={k} className={'px-2 py-1 break-all ' + (on ? 'text-rose-700 dark:text-rose-400' : 'text-slate-400')}>
@@ -283,6 +344,38 @@ export const MediaDedupSection: React.FC<MediaDedupSectionProps> = ({ rows, pick
             })}
             {plan.items.length > LIST_LIMIT && <li className="px-2 py-1 text-slate-500">{s('more', { count: plan.items.length - LIST_LIMIT })}</li>}
           </ul>
+          {counts.video > 0 && (
+            <div className="space-y-1" data-testid="media-dedup-videos">
+              <label className="flex items-start gap-2 text-xs cursor-pointer">
+                <input type="checkbox" checked={videos} onChange={(e) => setVideos(e.target.checked)} className="mt-0.5" />
+                <span>
+                  {s('optVideos', { count: counts.video })}
+                  <span className="block text-slate-500 dark:text-slate-400">{s('optVideosHint')}</span>
+                </span>
+              </label>
+              <ul className="text-[11px] font-mono border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-100 dark:divide-slate-800 max-h-[30vh] overflow-y-auto">
+                {videoItems.slice(0, LIST_LIMIT).map((i, k) => {
+                  const on = chosen.includes(i);
+                  return (
+                    <li key={k} className="px-2 py-1 break-all">
+                      <label className={'flex items-start gap-2 cursor-pointer ' + (on ? 'text-rose-700 dark:text-rose-400' : 'text-slate-400')}>
+                        <input
+                          type="checkbox"
+                          checked={!skip.has(i)}
+                          disabled={!videos || (!i.known && !unknown)}
+                          onChange={() => toggleSkip(i)}
+                          className="mt-0.5"
+                        />
+                        <span>
+                          {i.file.display} — {describe(i)}
+                        </span>
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
           {counts.version > 0 && (
             <label className="flex items-start gap-2 text-xs cursor-pointer">
               <input type="checkbox" checked={versions} onChange={(e) => setVersions(e.target.checked)} className="mt-0.5" />
