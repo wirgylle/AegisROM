@@ -325,6 +325,7 @@ import {
 } from './utils/romHacks';
 import { computeRomCrc } from './utils/patchRunner';
 import { isPatchFileName, readPatchInfo } from './utils/romPatcher';
+import { AMBIGUOUS_DISC_EXTS, consoleFromRomPath } from './utils/consoleFolder';
 import { runRomCheck, type ChdVerifyAnswer, type NamedBlob, type RomCheckAction, type RomCheckReport, type RomCheckTarget } from './utils/romCheck';
 import { runPool } from './utils/runPool';
 import { nativePathOf, nativeReadUrl, isNativeFsEnabled, getScanFile, isNativeNetworkError, nativeScanCrc } from './utils/nativeFs';
@@ -1501,33 +1502,11 @@ function parseGamelistXmlString(xmlContent: string): Map<string, string> {
   return map;
 }
 
+// Консоль по папке (src/utils/consoleFolder.ts), иначе по расширению.
+// Console from the folder (src/utils/consoleFolder.ts), else from the extension.
 function detectConsoleFromPathAndExt(relPath: string, ext: string): string {
-  const parts = relPath.toLowerCase().split('/');
-  for (let i = parts.length - 2; i >= 0; i--) {
-    const seg = parts[i];
-    if ((seg === 'famicom' || seg === 'fc') && (ext === '.nes' || ext === '.unf' || ext === '.zip')) {
-      return 'famicom';
-    }
-    if (seg === 'fds') return 'fds';
-    if ((seg === 'nes' || seg === 'dendy') && (ext === '.nes' || ext === '.unf' || ext === '.zip')) {
-      return 'nes';
-    }
-    if (['snes', 'sfc', 'superfamicom'].includes(seg)) return 'snes';
-    if (['gba', 'game boy advance', 'gameboy advance'].includes(seg)) return 'gba';
-    if (['gbc', 'game boy color', 'gameboy color'].includes(seg)) return 'gbc';
-    if (['gb', 'game boy', 'gameboy'].includes(seg)) return 'gb';
-    if (['megadrive', 'genesis', 'md'].includes(seg)) return 'genesis';
-    if (['mastersystem', 'sms'].includes(seg)) return 'mastersystem';
-    if (['gamegear', 'gg'].includes(seg)) return 'gamegear';
-    if (['sega32x', '32x'].includes(seg)) return 'sega32x';
-    if (['pcengine', 'pce', 'turbografx', 'tg16'].includes(seg)) return 'pcengine';
-    if (['psx', 'ps1', 'playstation', 'ps'].includes(seg)) return 'psx';
-    if (seg === 'psp') return 'psp';
-    if (['nds', 'ds'].includes(seg)) return 'nds';
-    if (['n64', 'nintendo64'].includes(seg)) return 'n64';
-    if (['arcade', 'mame', 'fbneo', 'neogeo', 'cps'].includes(seg)) return 'arcade';
-    if (['ports', 'portmaster'].includes(seg)) return 'ports';
-  }
+  const byFolder = consoleFromRomPath(relPath, ext);
+  if (byFolder) return byFolder;
   if (ext === '.sh' && relPath.toLowerCase().includes('port')) return 'ports';
   return EXT_TO_DEFAULT_CONSOLE[ext] || 'arcade';
 }
@@ -2063,6 +2042,8 @@ export function App() {
   const stopRequestedRef = useRef<boolean>(false);
   // Сколько файлов BIOS сканер пропустил (не игры). / How many BIOS files the scan skipped (not games).
   const biosSkippedRef = useRef(0);
+  // Образы дисков, консоль которых не понять по папке: папки → число. / Disc images whose folder is not a known console.
+  const unknownDiscFoldersRef = useRef(new Map<string, number>());
   // Системы, для которых в libretro-database нет DAT (не спрашиваем повторно в этой сессии).
   // Systems without a DAT in libretro-database (not asked again this session).
   const libretroDatUnsupportedRef = useRef<Set<string>>(new Set());
@@ -2337,6 +2318,17 @@ export function App() {
 
   // Необработанные ошибки окна раньше уходили только в консоль браузера, и в журнале их не было.
   // Unhandled window errors used to go only to the browser console and never reached the journal.
+  // Образы дисков, у которых консоль взята только по расширению (папка не распознана): подсказка в журнал.
+  // Disc images whose console came only from the extension (folder not recognised): a hint in the journal.
+  const logUnknownDiscFolders = () => {
+    const m = unknownDiscFoldersRef.current;
+    if (m.size === 0) return;
+    let count = 0;
+    for (const n of m.values()) count += n;
+    const dirs = [...m.keys()].slice(0, 5).join(', ') + (m.size > 5 ? ', …' : '');
+    addLog(tf('app.scan.unknownDiscFolderLog', { count, dirs }));
+  };
+
   const addLogRef = useRef(addLog);
   addLogRef.current = addLog;
   useEffect(() => {
@@ -3618,6 +3610,10 @@ export function App() {
     }
 
     const consoleCode = detectConsoleFromPathAndExt(relativePath, payloadExt);
+    if (AMBIGUOUS_DISC_EXTS.has(payloadExt) && !consoleFromRomPath(relativePath, payloadExt)) {
+      const parent = relativePath.replace(/\\/g, '/').split('/').slice(0, -1).join('/') || '/';
+      unknownDiscFoldersRef.current.set(parent, (unknownDiscFoldersRef.current.get(parent) || 0) + 1);
+    }
     const meta = CONSOLE_CATALOG[consoleCode] || CONSOLE_CATALOG.nes;
     const localizedGenShort =
       meta.generationShort === 'Handheld' ? tStatic('cat.portableGen') : meta.generationShort;
@@ -4599,6 +4595,7 @@ export function App() {
     // Пропущенные папки BIOS (для журнала). / Skipped BIOS folders (for the log).
     const biosDirsSkipped: string[] = [];
     biosSkippedRef.current = 0;
+    unknownDiscFoldersRef.current = new Map();
 
     // relPath — путь папки медиа от папки скана (для мануалов). / relPath: the media folder path from the scan folder.
     async function walkMediaFolderHandle(mediaDirHandle: any, relPath: string) {
@@ -4809,6 +4806,7 @@ export function App() {
       if (biosSkippedRef.current > 0) {
         addLog(tf('app.scan.biosFilesSkippedLog', { count: biosSkippedRef.current }));
       }
+      logUnknownDiscFolders();
 
       // Сохранения рядом с ромами: число видов у каждой игры и итог в журнал.
       // Saves next to ROMs: how many kinds each game has, plus a log summary.
@@ -4964,6 +4962,7 @@ export function App() {
     const rawDiscovered: DiscoveredScanEntry[] = [];
     const fallbackPatches: Array<{ file: File; relPath: string }> = [];
     biosSkippedRef.current = 0;
+    unknownDiscFoldersRef.current = new Map();
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       const dot = f.name.lastIndexOf('.');
@@ -5033,6 +5032,7 @@ export function App() {
     if (biosSkippedRef.current > 0) {
       addLog(tf('app.scan.biosFilesSkippedLog', { count: biosSkippedRef.current }));
     }
+    logUnknownDiscFolders();
 
     const deduplicatedIncoming = deduplicateAcrossSubfolders(
       inspected,
