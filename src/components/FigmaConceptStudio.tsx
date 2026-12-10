@@ -2433,7 +2433,15 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   // "Find media in folders": without rescanning ROMs, finds covers, videos and manuals next to the ROMs,
   // including <console>/media/<kind>/ (Skraper layout), and links them to the open database's games.
   const [mediaRefreshBusy, setMediaRefreshBusy] = useState(false);
-  const [mediaTidyOpen, setMediaTidyOpen] = useState(false);
+  // «Разбор и порядок»: «Из другой папки» (разбор доп. файлов) или «Порядок в базе» (упорядочить + дубли).
+  // Решение Valentin 2026-12-10: один инструмент вместо двух. / One tool with two modes instead of two tools.
+  const [extrasMode, setExtrasMode] = useState<'folder' | 'library'>('folder');
+  const openLibraryOrder = useCallback(() => {
+    setPreviewTab('tools');
+    setToolsMode('library');
+    setExtrasMode('library');
+    setOpenTool('extrasSort');
+  }, []);
   const mediaRefreshText = (key: 'button' | 'hint' | 'start' | 'done' | 'noDb', vars: Record<string, number> = {}) => {
     const ru = lang === 'ru';
     const dict = {
@@ -4332,13 +4340,13 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                     </button>
                     <button data-tool="tidyMedia"
                       type="button"
-                      onClick={() => setMediaTidyOpen(true)}
+                      onClick={openLibraryOrder}
                       disabled={activeRunning || mediaRefreshBusy}
-                      title={lang === 'ru' ? 'Перенести медиа из выбранной папки (в т.ч. media/* Skraper: обложки, фон, карты, картриджи, Steam grid, видео, мануалы…) в папку медиа базы по выбранной схеме под имена ромов. Там же — удаление дублей медиа (как 1G1R). Идёт в фоне.' : 'Move media from the chosen folder (incl. Skraper media/*: covers, fan art, maps, cartridges, Steam grid, videos, manuals…) into the library media folder by the chosen layout, named after the ROMs. Also removes media duplicates (1G1R-style). Runs in the background.'}
+                      title={lang === 'ru' ? 'Открывает «Разбор и порядок» в режиме «Порядок в базе»: возврат слитых раньше файлов в папки видов и дубли медиа.' : 'Opens "Sort and tidy" in "Library order" mode: files merged earlier go back to kind folders, plus media duplicates.'}
                       className="w-full bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 px-3 py-2 rounded-lg font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <Wand2 className="w-3.5 h-3.5 shrink-0" />
-                      <span>{lang === 'ru' ? 'Упорядочить медиа и дубли…' : 'Tidy media and duplicates…'}</span>
+                      <span>{lang === 'ru' ? 'Порядок медиа в базе…' : 'Library media order…'}</span>
                     </button>
                     </div>
                     <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{mediaRefreshText('hint')}</p>
@@ -4346,11 +4354,45 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 </ToolWindow>
 
 <ToolWindow tool={hubTool(hubGroupsNow, 'extrasSort')} open={openTool === 'extrasSort'} onClose={closeTool}>
-                  <ExtrasSortPanel
-                    host={extrasSortHost || null}
-                    onAddLog={onAddLog}
-                    onApplied={() => void mediaRefreshRef.current()}
-                  />
+                  <div className="space-y-3">
+                    <div role="tablist" className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 p-0.5 text-xs font-semibold" data-testid="extras-mode">
+                      {(['folder', 'library'] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          role="tab"
+                          aria-selected={extrasMode === m}
+                          data-extras-mode={m}
+                          onClick={() => setExtrasMode(m)}
+                          className={
+                            'h-8 px-3 rounded-md cursor-pointer ' +
+                            (extrasMode === m
+                              ? 'bg-accent text-white'
+                              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800')
+                          }
+                        >
+                          {m === 'folder'
+                            ? lang === 'ru' ? 'Из другой папки' : 'From another folder'
+                            : lang === 'ru' ? 'Порядок в базе' : 'Library order'}
+                        </button>
+                      ))}
+                    </div>
+                    {extrasMode === 'folder' ? (
+                      <ExtrasSortPanel
+                        host={extrasSortHost || null}
+                        onAddLog={onAddLog}
+                        onApplied={() => void mediaRefreshRef.current()}
+                      />
+                    ) : (
+                      <MediaTidyModal
+                        embedded
+                        onClose={closeTool}
+                        onAddLog={onAddLog}
+                        onApplied={() => void mediaRefreshRef.current()}
+                        rows={activeDbEntry?.rows || []}
+                      />
+                    )}
+                  </div>
 </ToolWindow>
 
 <ToolWindow tool={hubTool(hubGroupsNow, 'romCheck')} open={openTool === 'romCheck'} onClose={closeTool}>
@@ -5934,15 +5976,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
 
       {/* «Упорядочить медиа» в фоне: окно и плашка прогресса живут вне вкладки «Инструменты».
           "Tidy media" in the background: the window and progress panel live outside the Tools tab. */}
-      {mediaTidyOpen && (
-        <MediaTidyModal
-          onClose={() => setMediaTidyOpen(false)}
-          onAddLog={onAddLog}
-          onApplied={() => void mediaRefreshRef.current()}
-          rows={activeDbEntry?.rows || []}
-        />
-      )}
-      <MediaTidyRunPanel windowOpen={mediaTidyOpen} onOpen={() => setMediaTidyOpen(true)} />
+      <MediaTidyRunPanel
+        windowOpen={previewTab === 'tools' && openTool === 'extrasSort' && extrasMode === 'library'}
+        onOpen={openLibraryOrder}
+      />
     </div>
   );
 };

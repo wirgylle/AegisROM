@@ -12,7 +12,7 @@
 // No app imports, so tests run with `node --test`.
 
 import { MEDIA_CONTAINER_DIRS } from './skraperMedia.ts';
-import { copyFileHandle, diskSameFile, openLazyFile } from './diskFile.ts';
+import { copyFileHandle, diskIdentical, diskSameFile, diskTrashFile, isDiskHandle, openLazyFile } from './diskFile.ts';
 import { mediaScopeOf } from './scanMediaIndex.ts';
 import {
   GAME_MEDIA_DIR_KIND,
@@ -72,15 +72,68 @@ export interface ConsoleNormPlan {
   direct?: boolean;
 }
 
-/** Одна ли это папка (разные объекты handle'ов). / Same folder (different handle objects). */
+const PROBE_PREFIX = '.aegis-same-probe-';
+
+/**
+ * Проба: пустой файл в a, виден ли он в b. Так узнаём одну папку, даже когда handle'ы разного рода
+ * (нативный из Go и браузерный из IndexedDB) и isSameEntry отвечает «нет». Не удалось записать
+ * пробу — «та же» (ничего не тронем).
+ * A probe: an empty file in a, is it visible in b. Detects one folder even when the handles are of
+ * different kinds and isSameEntry says no. Could not write the probe: "the same" (nothing is touched).
+ */
+async function probeSameDir(a: any, b: any): Promise<boolean> {
+  if (typeof a?.getFileHandle !== 'function' || typeof b?.getFileHandle !== 'function') return true;
+  const name = `${PROBE_PREFIX}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    await a.getFileHandle(name, { create: true });
+  } catch {
+    return true;
+  }
+  let same = false;
+  try {
+    await b.getFileHandle(name);
+    same = true;
+  } catch {}
+  try {
+    await a.removeEntry(name);
+  } catch {}
+  return same;
+}
+
+/**
+ * Одна ли это папка на диске, а не просто «тот же объект handle». Ошибка здесь стоила медиа
+ * Valentin (2026-12-10): папка базы и выбранная папка пришли разными handle'ами, isSameEntry сказал
+ * «нет», и каждый файл стал «одинаковой копией» самого себя — «Удалить одинаковые копии» стёр всё.
+ * Порядок: тот же объект → isSameEntry → путь/os.SameFile через Go → проба файлом.
+ * Is this the same folder on disk, not just the same handle object. Getting this wrong deleted a
+ * user's media: each file became an "identical copy" of itself. Order: same object → isSameEntry →
+ * path/os.SameFile through Go → a probe file.
+ */
 export async function sameDirEntry(a: any, b: any): Promise<boolean> {
   if (a === b) return true;
   if (!a || !b) return false;
   try {
-    return typeof a.isSameEntry === 'function' ? Boolean(await a.isSameEntry(b)) : false;
-  } catch {
-    return false;
-  }
+    if (typeof a.isSameEntry === 'function' && (await a.isSameEntry(b))) return true;
+  } catch {}
+  const disk = await diskIdentical(a, b);
+  if (disk !== null) return disk;
+  return probeSameDir(a, b);
+}
+
+/**
+ * Один ли это файл на диске: файл a в папке aDir и файл b в папке bDir.
+ * Is this one file on disk: file a in folder aDir and file b in folder bDir.
+ */
+export async function sameFileEntry(a: any, aDir: any, b: any, bDir: any): Promise<boolean> {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  try {
+    if (typeof a.isSameEntry === 'function' && (await a.isSameEntry(b))) return true;
+  } catch {}
+  const disk = await diskIdentical(a, b);
+  if (disk !== null) return disk;
+  if (String(a.name).toLowerCase() !== String(b.name).toLowerCase()) return false;
+  return sameDirEntry(aDir, bDir);
 }
 
 const PROJECT_MEDIA_DIRS = new Set(['images', 'marquees', 'videos', 'manuals']);
@@ -218,16 +271,20 @@ export function matchRomStem(mediaStem: string, romStems: string[]): string | nu
   return hits.length === 1 ? hits[0] : null;
 }
 
-async function getPath(dir: NormDir, rel: string): Promise<NormFile | null> {
+async function getPathIn(dir: NormDir, rel: string): Promise<{ file: NormFile; parent: NormDir } | null> {
   const parts = rel.split('/');
   const name = parts.pop()!;
   try {
     let d = dir;
     for (const p of parts) d = await d.getDirectoryHandle(p);
-    return (await d.getFileHandle(name)) as NormFile;
+    return { file: (await d.getFileHandle(name)) as NormFile, parent: d };
   } catch {
     return null;
   }
+}
+
+async function getPath(dir: NormDir, rel: string): Promise<NormFile | null> {
+  return (await getPathIn(dir, rel))?.file || null;
 }
 
 const CMP_CHUNK = 1 << 20;
@@ -339,13 +396,13 @@ export async function planConsoleMedia(
     }
   } catch {}
   let romStems: string[] | null = null;
-  type Cand = { rel: string; to: string; slot: NormSlot; file: NormFile; renamed: boolean };
+  type Cand = { rel: string; to: string; slot: NormSlot; file: NormFile; parent: NormDir; renamed: boolean };
   const groups = new Map<string, Cand[]>(); // путь цели → кандидаты / target path → candidates
   let seen = 0;
   for (const { sub, prefix } of await kindDirsOf(dir, direct, false)) {
     const subLow = sub.name.toLowerCase();
     for await (const f of sub.values()) {
-      if (f.kind !== 'file') continue;
+      if (f.kind !== 'file' || f.name.startsWith(PROBE_PREFIX)) continue;
       checkAbort(signal);
       const rel = `${prefix}/${f.name}`;
       onFile?.(rel);
@@ -375,14 +432,18 @@ export async function planConsoleMedia(
       if (targetIsSource && rel.toLowerCase() === to.toLowerCase()) continue;
       const key = to.toLowerCase();
       const list = groups.get(key) || [];
-      list.push({ rel, to, slot: s.slot, file: f, renamed: merged });
+      list.push({ rel, to, slot: s.slot, file: f, parent: sub, renamed: merged });
       groups.set(key, list);
     }
   }
   for (const list of groups.values()) {
     checkAbort(signal);
     const [first, ...rest] = list;
-    const existing = await getPath(target, first.to);
+    const hit = await getPathIn(target, first.to);
+    const existing = hit?.file || null;
+    // Цель — это сам файл источника (папки совпали, хоть handle'ы и разные): он на месте, его не трогаем.
+    // The target is the source file itself (same folders, different handles): it is in place, left alone.
+    if (hit && (await sameFileEntry(first.file, first.parent, hit.file, hit.parent))) continue;
     if (existing) {
       const same = await sameFileHandles(first.file, existing, signal);
       actions.push(same ? { type: 'duplicate', from: first.rel, to: first.to, slot: first.slot } : { type: 'conflict', from: first.rel, to: first.to, slot: first.slot });
@@ -391,6 +452,8 @@ export async function planConsoleMedia(
     }
     for (const r of rest) {
       checkAbort(signal);
+      // Две папки-источника оказались одной: это тот же файл, а не копия. / Two sources are one folder: the same file.
+      if (await sameFileEntry(first.file, first.parent, r.file, r.parent)) continue;
       if (await sameFileHandles(first.file, r.file, signal)) actions.push({ type: 'duplicate', from: r.rel, to: r.to, slot: r.slot });
       else actions.push({ type: 'conflict', from: r.rel, to: r.to, slot: r.slot });
     }
@@ -588,6 +651,24 @@ export async function applyConsolePlan(
     for (const p of parts) d = await d.getDirectoryHandle(p);
     await d.removeEntry(name);
   };
+  // Одинаковая копия уходит в корзину (своё окно, Edge через Go); без корзины (браузер) — насовсем.
+  // Ошибка корзины — файл остаётся. / An identical copy goes to the Recycle Bin; a trash error keeps it.
+  const dropDuplicate = async (rel: string) => {
+    const src = await getPath(dir, rel);
+    if (!src) throw new Error('missing');
+    if (isDiskHandle(src)) {
+      await diskTrashFile(src);
+      return;
+    }
+    await removeFile(rel);
+  };
+  // Удалять источник можно, только если цель — другой файл на диске. / The source goes only if the target is another file.
+  const isSelf = async (rel: string, to: string): Promise<boolean> => {
+    const a = await getPathIn(dir, rel);
+    const b = await getPathIn(targetRoot, to);
+    if (!a || !b) return false;
+    return sameFileEntry(a.file, a.parent, b.file, b.parent);
+  };
   let step = 0;
   for (const a of plan.actions) {
     // Остановка между файлами: gamelist.xml ниже всё равно правится под уже перенесённое.
@@ -613,8 +694,9 @@ export async function applyConsolePlan(
           busy = (await target.getFileHandle(name)) as NormFile;
         } catch {}
         if (busy) {
+          if (await isSelf(a.from, a.to)) continue;
           if (opts.deleteDuplicates && (await sameFileHandles(src, busy))) {
-            await removeFile(a.from);
+            await dropDuplicate(a.from);
             res.deleted++;
           } else res.failed++;
           continue;
@@ -625,11 +707,17 @@ export async function applyConsolePlan(
         const copied = (await target.getFileHandle(name)) as NormFile;
         const [cs, ss] = await Promise.all([openLazyFile(copied as any), openLazyFile(src as any)]);
         if (cs.size !== ss.size) throw new Error('copy size mismatch');
+        // Копия легла в тот же файл — источник и есть цель, удалять нечего. / The copy landed on the source itself.
+        if (await isSelf(a.from, a.to)) continue;
         await removeFile(a.from);
         rewrites.push({ from: a.from, to: a.to });
         res.moved++;
       } else if (a.type === 'duplicate' && opts.deleteDuplicates) {
-        await removeFile(a.from);
+        // Повторная проверка перед удалением: «копия» не должна быть тем же файлом. / Re-check before deleting.
+        if (await isSelf(a.from, a.to)) continue;
+        const kept = await getPath(targetRoot, a.to);
+        if (!kept) throw new Error('kept copy missing');
+        await dropDuplicate(a.from);
         rewrites.push({ from: a.from, to: a.to });
         res.deleted++;
       }

@@ -100,11 +100,11 @@ Tools are in three sections: **Library** (your main collection), **Flash drive /
 
 **Media in folders.**
 - Finds covers, videos and manuals already on disk (next to ROMs, in Skraper folders) without a new scan.
-- "Tidy" puts them into one folder per kind, like Skraper, and returns files that were merged earlier to their own folders. It runs in the background.
+- "Library media order…" opens "Sort and tidy files" in "Library order" mode.
 
-**Extras sort.**
-- What to do: point it to any folder (an old library, a Skraper or ES-DE folder).
-- What you get: every file sorted by kind (media, saves, cheats, patches, hacks, BIOS) with counts and sizes, linked to library ROMs, plus a list of what could not be linked. After a preview, the chosen kinds are copied or moved into the library layout.
+**Sort and tidy files.** Two modes.
+- **From another folder.** What to do: point it to any folder (an old library, a Skraper or ES-DE folder). What you get: every file sorted by kind (media, saves, cheats, patches, hacks, BIOS) with counts and sizes, linked to library ROMs, plus a list of what could not be linked. After a preview, the chosen kinds are copied or moved into the library layout.
+- **Library order.** Only the library itself, no folder to pick. Files merged earlier into `images/`, `marquees/`, `videos/` with a suffix go back to their kind folders under the ROM name; Skraper media next to the ROMs moves into the library media folder. A file in its place is never touched. Media duplicates are below; identical copies are deleted only when ticked and go to the Recycle Bin. It runs in the background.
 
 **ScreenScraper.** Enter your screenscraper.fr login and password here. The scraper asks it when a game is missing in Libretro.
 - Modes: **without login** (guest: the daily limit is lower than with an account, and under load ScreenScraper closes the API to guests; the run then stops and the next source takes over), **with login and password**, and **own developer key** (devid/devpassword).

@@ -24,7 +24,7 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
   en: {
     title: 'Game media',
     loading: 'Looking for media…',
-    none: 'No extra media found next to the ROM. Run Tools → Library → Tidy media and duplicates… if Skraper put them in media/.',
+    none: 'No extra media found next to the ROM. Open Tools → Sort and tidy files → Library order if Skraper put them in media/.',
     open: 'Open',
     close: 'Close',
     prev: 'Previous',
@@ -34,7 +34,7 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
   ru: {
     title: 'Медиа игры',
     loading: 'Ищу медиа…',
-    none: 'Рядом с ромом других медиа не нашлось. Если Skraper сложил их в media/, запустите Инструменты → Библиотека → «Упорядочить медиа и дубли…».',
+    none: 'Рядом с ромом других медиа не нашлось. Если Skraper сложил их в media/, откройте Инструменты → «Разбор и порядок файлов» → «Порядок в базе».',
     open: 'Открыть',
     close: 'Закрыть',
     prev: 'Предыдущий',
