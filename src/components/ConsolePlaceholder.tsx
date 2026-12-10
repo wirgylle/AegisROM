@@ -316,3 +316,43 @@ export function ConsolePlaceholder({ consoleShort, consoleName, kind, size = 'ca
     </div>
   );
 }
+
+/**
+ * Логотип консоли для списка категорий слева: плашка фиксированной ширины. Светлая — на ней лучше читается
+ * большинство логотипов Carbon (тёмно-синие, красные, чёрные); тёмная — для светло-серых (Wii, Amstrad CPC).
+ * Нет логотипа — короткое имя.
+ * Console logo for the left category list: a fixed-width chip. Light by default (most Carbon logos are navy,
+ * red or black and read best there); dark for light-grey ones (Wii, Amstrad CPC). No logo — the short name.
+ */
+const DARK_CHIP = new Set(['/consoles/wii/logo.svg', '/consoles/amstradcpc/logo.svg']);
+export function ConsoleLogoChip({ consoleShort, className = '' }: { consoleShort: string; className?: string }) {
+  const { logoUrl } = consoleArt(consoleShort);
+  const hue = consoleHue(consoleShort);
+  const label = String(consoleShort || '').toUpperCase() || '?';
+  const vars = { ['--ph-h' as string]: String(hue) } as React.CSSProperties;
+  const dark = !!logoUrl && DARK_CHIP.has(logoUrl);
+  return (
+    <span
+      className={
+        'flex items-center justify-center shrink-0 overflow-hidden rounded-md px-1.5 py-0.5 select-none ring-1 ' +
+        (dark
+          ? 'bg-slate-800 ring-slate-900/20 dark:ring-white/10 '
+          : 'bg-white ring-slate-300 dark:bg-slate-200 dark:ring-white/10 ') +
+        className
+      }
+      style={vars}
+      data-console-chip={label}
+    >
+      <Logo
+        url={logoUrl}
+        label={label}
+        className="h-full w-full"
+        fallback={
+          <span className="max-w-full truncate text-[11px] font-black tracking-[0.1em] leading-none text-[hsl(var(--ph-h)_55%_32%)]">
+            {label}
+          </span>
+        }
+      />
+    </span>
+  );
+}

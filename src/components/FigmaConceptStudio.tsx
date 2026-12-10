@@ -48,6 +48,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { GameInspectorCoverVideo } from './GameInspectorCoverVideo';
+import { ConsoleLogoChip } from './ConsolePlaceholder';
 import { MediaVersionsPanel, type MediaVersionsView } from './MediaVersionsPanel';
 import { GameMediaGallery, type GameMediaItem } from './GameMediaGallery';
 import { GAME_MEDIA_KINDS, GAME_MEDIA_LABELS, type GameMediaKind } from '../utils/gameMediaKinds';
@@ -1790,6 +1791,16 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     return list;
   }, [enrichedGamesSource, sidebarGroupBy, t, activeCollator]);
 
+  // Подсказка с полным названием консоли у списка категорий. position: fixed, чтобы её не обрезал
+  // список с прокруткой. / Full console name tooltip for the category list; fixed so the scrolling list
+  // does not clip it.
+  const [sidebarTip, setSidebarTip] = useState<{ text: string; top: number; left: number } | null>(null);
+  const showSidebarTip = useCallback((el: HTMLElement, text: string) => {
+    const r = el.getBoundingClientRect();
+    setSidebarTip({ text, top: r.top + r.height / 2, left: r.right + 8 });
+  }, []);
+  const hideSidebarTip = useCallback(() => setSidebarTip(null), []);
+
   // Принадлежность к коллекциям и сериям по всей Библиотеке (только когда фильтр включён).
   // Collection and series membership over the whole Library (only while the filter is on).
   // Галочки обновляются сразу, а пересчёт списка идёт следом. / Checkboxes update at once, the list follows.
@@ -3489,7 +3500,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                 ))}
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto space-y-0.5 pr-1">
+              <div className="flex-1 min-h-0 overflow-y-auto space-y-0.5 pr-1" onScroll={sidebarTip ? hideSidebarTip : undefined} data-testid="sidebar-cats">
                 <button
                   onClick={() => {
                     startUiTransition(() => {
@@ -3539,9 +3550,21 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         ? 'bg-accent-soft dark:bg-accent-soft-dark text-accent dark:text-accent-dark font-semibold'
                         : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                     }`}
-                    title={grp.label}
+                    title={sidebarGroupBy === 'console' ? undefined : grp.label}
+                    aria-label={`${grp.label}: ${grp.count}`}
+                    data-sidebar-key={grp.key}
+                    onMouseEnter={sidebarGroupBy === 'console' ? (e) => showSidebarTip(e.currentTarget, grp.label) : undefined}
+                    onMouseLeave={sidebarGroupBy === 'console' ? hideSidebarTip : undefined}
+                    onFocus={sidebarGroupBy === 'console' ? (e) => showSidebarTip(e.currentTarget, grp.label) : undefined}
+                    onBlur={sidebarGroupBy === 'console' ? hideSidebarTip : undefined}
                   >
-                    <span className="truncate">{grp.label}</span>
+                    {sidebarGroupBy === 'console' ? (
+                      // Логотип вместо длинного названия, полное имя — во всплывающей подсказке.
+                      // A logo instead of the long name, the full name is in the hover tooltip.
+                      <ConsoleLogoChip consoleShort={grp.key} className="h-6 w-[112px]" />
+                    ) : (
+                      <span className="truncate">{grp.label}</span>
+                    )}
                     <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums ml-1.5">
                       {grp.count}
                     </span>
@@ -3549,6 +3572,17 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                 ))}
               </div>
             </div>
+
+            {sidebarTip && (
+              <div
+                role="tooltip"
+                data-testid="sidebar-console-tip"
+                className="fixed z-[60] -translate-y-1/2 pointer-events-none max-w-[280px] rounded-md bg-slate-900 dark:bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-white dark:text-slate-900 shadow-lg"
+                style={{ top: sidebarTip.top, left: sidebarTip.left }}
+              >
+                {sidebarTip.text}
+              </div>
+            )}
 
             {/* Каталог PortMaster: внизу левой колонки, открывается в Библиотеке. */}
             {/* PortMaster catalog: at the bottom of the left column, opens in the Library. */}
