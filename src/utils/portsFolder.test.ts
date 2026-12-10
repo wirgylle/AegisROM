@@ -7,6 +7,7 @@ import {
   isPortNoteFile,
   isPortsNonGame,
   planPortsTidy,
+  portLaunchCandidates,
   portsParentFor,
   remapPortRel,
 } from './portsFolder.ts';
@@ -192,4 +193,23 @@ test('applyPortsTidy: разный файл — «оставить оба» ил
   res = await applyPortsTidy(plan, { onConflict: 'leave' });
   assert.equal(res.leftInPlace, 1);
   assert.ok((await list(roms)).includes('psx/ports/twill.sh'));
+});
+
+test('запуск порта: пути-кандидаты скрипта / port launch: script candidates', () => {
+  // Только что установлен в единую папку: путь из установки первым, затем корни. / Saved path first, then roots.
+  const c = portLaunchCandidates({
+    scriptPath: 'H:\\AegisROM\\roms\\ports\\2048 Plus.sh',
+    relativePath: 'ports/2048 Plus.sh',
+    romFileName: '2048 Plus.sh',
+    roots: ['H:\\AegisROM\\roms', 'AegisROM', '', null, 'H:\\AegisROM'],
+  });
+  assert.equal(c[0], 'H:\\AegisROM\\roms\\ports\\2048 Plus.sh');
+  assert.ok(c.includes('H:\\AegisROM\\roms\\ports\\2048 Plus.sh'));
+  assert.ok(!c.some((p) => p.startsWith('AegisROM')), 'имя папки без пути не берём / no bare folder names');
+  assert.equal(new Set(c).size, c.length);
+  // Строка скана с именем корня в пути: ищем от ports/. / A scan row with the root name in front.
+  const s = portLaunchCandidates({ relativePath: 'roms/ports/Game.sh', roots: ['/mnt/lib/roms'] });
+  assert.ok(s.includes('/mnt/lib/roms/ports/Game.sh'));
+  // Без абсолютных корней и путей — пусто (Go ответит not-found со списком). / Nothing absolute → empty.
+  assert.deepEqual(portLaunchCandidates({ relativePath: 'ports/x.sh', roots: ['Library'] }), []);
 });

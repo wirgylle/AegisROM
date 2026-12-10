@@ -75,6 +75,11 @@ Only the core writes. No `images/`, `marquees/`, `videos/` or any media folder i
 Запуск порта на ПК (`aegisapi/portlaunch.go`, `/api/native/ports/launch`): по `GAMEDIR=…/ports/<папка>` в скрипте ищется
 `.pck` (Godot, `--main-pack`) или `.love`/`main.lua` (LÖVE). Нет — ответ «только приставка» и «Открыть папку порта»,
 окна выбора файла нет. Порты PortMaster собраны для ARM Linux, остальные на ПК не запускаются.
+Где ищется скрипт: сначала абсолютный путь, записанный при установке (`portMasterScriptPath`), затем файл скана и
+корни базы (`roms/` единой папки, папка библиотеки, сохранённый корень) — `portLaunchCandidates` (`src/utils/portsFolder.ts`);
+Go добавляет `<библиотека>/<путь из базы>` и `<библиотека>/roms/ports/<скрипт>`. Не нашёл — `not-found` со списком проверенных путей.
+Script lookup: the absolute path saved at install, then the scanned file and library roots; Go adds library-relative paths
+and `<library>/roms/ports/<script>`. Not found → `not-found` with the checked paths.
 
 ### Файл библиотеки (`src/core/libraryFile.ts`)
 

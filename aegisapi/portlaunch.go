@@ -59,7 +59,9 @@ func PortGameDir(shPath string) string {
 	}
 	// Без GAMEDIR: папка с тем же именем, что скрипт (без пробелов и регистра). / Same-name folder.
 	stem := strings.ToLower(strings.TrimSuffix(filepath.Base(shPath), filepath.Ext(shPath)))
-	norm := func(s string) string { return strings.NewReplacer(" ", "", "_", "", "-", "", ".", "").Replace(strings.ToLower(s)) }
+	norm := func(s string) string {
+		return strings.NewReplacer(" ", "", "_", "", "-", "", ".", "").Replace(strings.ToLower(s))
+	}
 	entries, _ := os.ReadDir(portsDir)
 	for _, e := range entries {
 		if e.IsDir() && norm(e.Name()) == norm(stem) {
@@ -117,6 +119,54 @@ func FindPortEngine(shPath string) PortEngine {
 	return res
 }
 
+// PortScriptCandidates — где искать скрипт порта: присланные окном абсолютные пути, затем пути от
+// папки библиотеки (как у ромов) и <библиотека>/roms/ports/<скрипт> (корень единой папки).
+// PortScriptCandidates: absolute paths from the window first, then library-relative ones (as for ROMs)
+// and <library>/roms/ports/<script> (the single-folder root).
+func PortScriptCandidates(paths []string, relativePath, romFileName, libraryPath string) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	add := func(p string) {
+		if p == "" {
+			return
+		}
+		p = filepath.Clean(filepath.FromSlash(p))
+		if !filepath.IsAbs(p) || seen[strings.ToLower(p)] {
+			return
+		}
+		seen[strings.ToLower(p)] = true
+		out = append(out, p)
+	}
+	for _, p := range paths {
+		add(p)
+	}
+	for _, p := range RomPathCandidates("ports", romFileName, relativePath, libraryPath, "") {
+		add(p)
+	}
+	if libraryPath != "" {
+		file := filepath.Base(filepath.FromSlash(romFileName))
+		if file == "." || file == "" || file == string(filepath.Separator) {
+			file = filepath.Base(filepath.FromSlash(relativePath))
+		}
+		if file != "." && file != "" {
+			add(filepath.Join(filepath.FromSlash(libraryPath), "roms", "ports", file))
+		}
+	}
+	return out
+}
+
+// FindPortScript возвращает первый существующий .sh и список проверенных путей.
+// FindPortScript returns the first existing .sh and the checked paths.
+func FindPortScript(paths []string, relativePath, romFileName, libraryPath string) (string, []string) {
+	cands := PortScriptCandidates(paths, relativePath, romFileName, libraryPath)
+	for _, c := range cands {
+		if st, err := os.Stat(c); err == nil && !st.IsDir() && strings.EqualFold(filepath.Ext(c), ".sh") {
+			return c, cands
+		}
+	}
+	return "", cands
+}
+
 func fileSize(p string) int64 {
 	if st, err := os.Stat(p); err == nil {
 		return st.Size()
@@ -163,30 +213,24 @@ func RegisterPortLaunchRoutes(mux *http.ServeMux, touch func(), opts PortLaunchO
 			return
 		}
 		var req struct {
-			Path         string `json:"path"`
-			RelativePath string `json:"relativePath"`
-			RomFileName  string `json:"romFileName"`
-			LibraryPath  string `json:"libraryPath"`
-			DryRun       bool   `json:"dryRun"`
+			Path         string   `json:"path"`
+			Paths        []string `json:"paths"`
+			RelativePath string   `json:"relativePath"`
+			RomFileName  string   `json:"romFileName"`
+			LibraryPath  string   `json:"libraryPath"`
+			DryRun       bool     `json:"dryRun"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		cands := []string{}
+		paths := req.Paths
 		if req.Path != "" {
-			cands = append(cands, filepath.FromSlash(req.Path))
+			paths = append([]string{req.Path}, paths...)
 		}
-		cands = append(cands, RomPathCandidates("ports", req.RomFileName, req.RelativePath, req.LibraryPath, "")...)
-		sh := ""
-		for _, c := range cands {
-			if st, err := os.Stat(c); err == nil && !st.IsDir() && strings.EqualFold(filepath.Ext(c), ".sh") {
-				sh = c
-				break
-			}
-		}
+		sh, checked := FindPortScript(paths, req.RelativePath, req.RomFileName, req.LibraryPath)
 		if sh == "" {
-			portJSON(w, map[string]any{"ok": false, "code": "not-found"})
+			portJSON(w, map[string]any{"ok": false, "code": "not-found", "checked": checked})
 			return
 		}
 		eng := FindPortEngine(sh)

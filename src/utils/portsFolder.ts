@@ -57,6 +57,51 @@ export function isPortNoteFile(name: string): boolean {
 }
 
 /**
+ * Где искать скрипт порта для запуска на ПК: сначала путь, записанный при установке, затем файл из
+ * скана, затем корни базы (roms/ единой папки, папка библиотеки, сохранённый корень) с путём из базы,
+ * с ports/<скрипт> и с roms/ports/<скрипт>. Только абсолютные пути: Go ищет по ним без угадываний
+ * (раньше окно слало имя папки вместо пути, и только что установленный порт «не находился»).
+ * Where to look for a port script for the PC launch: the path saved at install, the scanned file, then
+ * the library roots with the database path, ports/<script> and roms/ports/<script>. Absolute paths only.
+ */
+export function portLaunchCandidates(opts: {
+  scriptPath?: string;
+  filePath?: string;
+  relativePath?: string;
+  romFileName?: string;
+  roots: Array<string | null | undefined>;
+}): string[] {
+  const out: string[] = [];
+  const isAbs = (p: string) => /^([a-zA-Z]:[\\/]|[\\/])/.test(p);
+  const push = (p?: string | null) => {
+    const v = String(p || '').trim();
+    if (v && isAbs(v) && !out.includes(v)) out.push(v);
+  };
+  const join = (dir: string, rel: string) => {
+    const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/';
+    return dir.replace(/[\\/]+$/, '') + sep + segsOf(rel).join(sep);
+  };
+  push(opts.scriptPath);
+  push(opts.filePath);
+  const rel = segsOf(opts.relativePath || '');
+  const file = segsOf(opts.romFileName || '').pop() || rel[rel.length - 1] || '';
+  // Путь из базы от первой папки ports/ (у скана он может начинаться с имени корня). / From the ports/ segment.
+  const pIdx = rel.findIndex((s) => isPortsDirName(s));
+  const fromPorts = pIdx >= 0 ? rel.slice(pIdx).join('/') : '';
+  for (const r of opts.roots) {
+    const root = String(r || '').trim();
+    if (!root || !isAbs(root)) continue;
+    if (rel.length) push(join(root, rel.join('/')));
+    if (fromPorts) push(join(root, fromPorts));
+    if (file) {
+      push(join(root, `${PORTS_DIR}/${file}`));
+      push(join(root, `roms/${PORTS_DIR}/${file}`));
+    }
+  }
+  return out;
+}
+
+/**
  * Корень ромов для папки портов. Единая папка — её roms/. Отдельные папки — папка библиотеки; если
  * сохранённая папка — это папка консоли, ports/ или base/, берём её родителя (в своём окне), иначе
  * null: пусть пользователь выберет корень, а не порт ляжет в psx/ или base/.

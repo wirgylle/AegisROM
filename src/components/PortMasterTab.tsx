@@ -42,6 +42,8 @@ export interface InstalledPortInfo {
   at: string;
   relativePath: string;
   rootName?: string;
+  /** Абсолютный путь скрипта (своё окно). / Absolute script path (native window). */
+  scriptPath?: string;
 }
 
 interface PortMasterTabProps {
