@@ -7,6 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
+
+	"aegisgui/aegiscore"
 )
 
 // Учёт ромов, для которых скраппер не нашёл медиа: <appDir>/scrape-misses.json.
@@ -76,6 +79,13 @@ func (s *scrapeMissStore) apply(set map[string]scrapeMiss, clear []string, clear
 // POST /api/scrape/misses {"set":{key:{…}},"clear":[key],"clearAll":false}
 func registerScrapeMissRoutes(mux *http.ServeMux, appDir string, touch func()) {
 	store := newScrapeMissStore(appDir)
+	// Проверка связи скраппера: GitHub API (и его лимит), raw.githubusercontent.com,
+	// thumbnails.libretro.com, ScreenScraper. Сбрасывает запомненные сбои загрузки списков.
+	// Scraper connection check; also forgets remembered list load failures.
+	mux.HandleFunc("/api/scrape/diag", func(w http.ResponseWriter, r *http.Request) {
+		aegiscore.ResetLibretroFailures()
+		writeJSON(w, map[string]any{"hosts": aegiscore.CheckScrapeHosts(screenScraperAPIBase, 15*time.Second)})
+	})
 	mux.HandleFunc("/api/scrape/misses", func(w http.ResponseWriter, r *http.Request) {
 		touch()
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")

@@ -198,6 +198,7 @@ import {
 } from './utils/portsFolder';
 import type { PortsTidyApi } from './components/PortsTidyModal';
 import { planSources, type ScrapeSourceId, type SourceStatus } from './utils/scrapeSources';
+import { diagVerdictKey, distinctNetworkReasons, fetchScrapeDiag, hostCheckLine } from './utils/scrapeDiag';
 import {
   buildLocalConsoleIndex,
   findConsoleDir,
@@ -9255,6 +9256,7 @@ export function App() {
       const sourceName = (id: ScrapeSourceId) => t(`scrape.src.${id}.name`);
       for (const sk of sourcePlan.skipped) {
         addLog(tf('scrape.src.runSkipped', { name: sourceName(sk.id), state: t(`scrape.src.state.${sk.state}`) }));
+        if (sk.state === 'no-key') addLog(t('scrape.src.ss.noKey'));
       }
       if (sourcePlan.run.length === 0) {
         const msg = t('scrape.src.nothingToRun');
@@ -9554,14 +9556,47 @@ export function App() {
         if (foundNothingNew > 0) addLog(tf('scrape.src.localFoundNothingNew', { count: foundNothingNew }));
       };
 
+      // Ядро AegisROM не ответило (это не интернет): ромам без результата ставим причину,
+      // чтобы они попали в итог, а не пропали из него молча.
+      // The AegisROM core did not answer (not the internet): ROMs with no result get a reason,
+      // so they show up in the summary instead of silently vanishing from it.
+      let coreFailed = false;
+      const markCoreFailure = (src: ScrapeSourceId, list: ScannedRomFile[], err: unknown) => {
+        coreFailed = true;
+        addLog(tf('scrape.err.core', { source: sourceName(src), error: err instanceof Error ? err.message : String(err) }));
+        for (const w of list) {
+          if (!matchMap.has(w.id)) mergeSourceResult({ id: w.id, matched: false, reasonCode: 'network', reason: t('scrape.err.coreRoms') });
+        }
+      };
+
+      // Пачками: раньше все ромы уходили одним запросом на минуты, и любой сбой терял всё.
+      // In chunks: all ROMs used to go in one request lasting minutes, and any failure lost everything.
+      const LIBRETRO_CHUNK = 40;
       const runLibretro = async (list: ScannedRomFile[]) => {
-        const resp = await fetch('/api/r36s/scrape-batch', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ items: list.map((w) => payloadById.get(w.id)).filter(Boolean) }),
-        });
-        const data = await resp.json();
-        for (const res of data.results || []) mergeSourceResult(res);
+        for (let i = 0; i < list.length; i += LIBRETRO_CHUNK) {
+          if (stopRequestedRef.current) break;
+          const part = list.slice(i, i + LIBRETRO_CHUNK);
+          setCurrentActionText(tf('scrape.libretroLooking', { i: Math.min(i + LIBRETRO_CHUNK, list.length), total: list.length }));
+          let resp: Response;
+          try {
+            resp = await fetch('/api/r36s/scrape-batch', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ items: part.map((w) => payloadById.get(w.id)).filter(Boolean) }),
+            });
+          } catch (err) {
+            markCoreFailure('libretro', list.slice(i), err);
+            return;
+          }
+          if (!resp.ok) {
+            addLog(tf('scrape.err.http', { source: sourceName('libretro'), status: resp.status }));
+            markCoreFailure('libretro', part, new Error(`HTTP ${resp.status}`));
+            continue;
+          }
+          const data = await resp.json().catch(() => ({}));
+          for (const res of data.results || []) mergeSourceResult(res);
+          setProgressPct(10 + Math.round(((i + part.length) / list.length) * 20));
+        }
       };
 
       const runScreenScraper = async (ssMisses: ScannedRomFile[]) => {
@@ -9583,7 +9618,8 @@ export function App() {
                   body: JSON.stringify({ items }),
                 })
               ).json();
-            } catch {
+            } catch (err) {
+              markCoreFailure('screenscraper', ssMisses.slice(i), err);
               break;
             }
             for (const res of out?.results || []) mergeSourceResult(res);
@@ -9607,6 +9643,25 @@ export function App() {
           else await runScreenScraper(list);
         } catch (err) {
           addLog(`${sourceName(src)}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+
+      // «Нет связи»: какие именно причины прислали источники, и проверка адресов с этого ПК —
+      // чтобы было видно, интернет это, антивирус, лимит GitHub или само ядро.
+      // "No connection": the exact reasons from the sources, plus a host check from this PC,
+      // so it is clear whether it is the internet, an antivirus, the GitHub quota or the core.
+      const netReasons = distinctNetworkReasons(matchMap.values());
+      if (netReasons.length > 0 && !stopRequestedRef.current) {
+        for (const reason of netReasons) addLog(reason);
+        if (!coreFailed) {
+          setCurrentActionText(t('scrape.diag.start'));
+          addLog(t('scrape.diag.start'));
+          const hosts = await fetchScrapeDiag();
+          if (hosts) {
+            for (const h of hosts) addLog(hostCheckLine(h, tf));
+            const verdict = diagVerdictKey(hosts);
+            if (verdict) addLog(t(verdict));
+          }
         }
       }
 

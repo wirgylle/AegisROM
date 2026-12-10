@@ -638,7 +638,8 @@ func registerScreenScraperRoutes(mux *http.ServeMux, appDir string, touch func()
 		touch()
 		c := ss.get()
 		if !c.configured() {
-			writeJSON(w, map[string]any{"ok": false, "configured": false, "builtinDevKey": ssHasBuiltinDevKey()})
+			id, pw := c.devKey()
+			writeJSON(w, map[string]any{"ok": false, "configured": false, "builtinDevKey": ssHasBuiltinDevKey(), "hasDevKey": id != "" && pw != ""})
 			return
 		}
 		if c.Guest {

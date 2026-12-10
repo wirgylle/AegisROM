@@ -28,12 +28,15 @@ export interface SsQuotaState {
   // Код причины, если проверка не удалась (ss-auth, ss-limit, network). / Reason code if the check failed.
   reasonCode?: string;
   offline?: boolean;
+  // Нет ключа программы (devid): ScreenScraper не пустит ни с логином, ни без.
+  // No program key (devid): ScreenScraper refuses with or without a login.
+  noKey?: boolean;
 }
 
 export async function fetchSsQuota(): Promise<SsQuotaState> {
   try {
     const out = await (await fetch('/api/screenscraper/quota')).json();
-    if (!out.configured) return { configured: false };
+    if (!out.configured) return { configured: false, noKey: out.hasDevKey === false };
     if (!out.ok) return { configured: true, reasonCode: String(out.reasonCode || 'network') };
     return { configured: true, user: out.user, quota: out.info || null, guest: out.mode === 'guest' };
   } catch {
@@ -44,6 +47,7 @@ export async function fetchSsQuota(): Promise<SsQuotaState> {
 export function ssStateOf(s: SsQuotaState | null): SourceState {
   if (!s) return 'ready';
   if (s.offline) return 'offline';
+  if (!s.configured && s.noKey) return 'no-key';
   if (!s.configured || s.reasonCode === 'ss-auth') return 'no-login';
   if (s.reasonCode === 'ss-limit' || ssRequestsLeft(s.quota) === 0) return 'quota';
   return 'ready';
@@ -109,6 +113,7 @@ export function ScrapeSourcesPanel({
     if (!ss) return t('scrape.src.ss.checking');
     const st = ssStateOf(ss);
     if (st === 'offline') return t('scrape.src.offline');
+    if (st === 'no-key') return t('scrape.src.ss.noKey');
     if (st === 'no-login') return t(ss.configured ? 'scrape.src.ss.badLogin' : 'scrape.src.ss.noLogin');
     const left = ssRequestsLeft(ss.quota);
     const q = ss.quota;
@@ -174,7 +179,7 @@ export function ScrapeSourcesPanel({
                       )}
                     </div>
                   )}
-                  {id === 'screenscraper' && st === 'no-login' && onOpenScreenScraper && (
+                  {id === 'screenscraper' && (st === 'no-login' || st === 'no-key') && onOpenScreenScraper && (
                     <button type="button" className={`${btn} mt-1.5`} onClick={onOpenScreenScraper}>
                       {t('scrape.src.ss.setup')}
                     </button>
