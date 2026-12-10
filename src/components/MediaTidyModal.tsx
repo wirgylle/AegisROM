@@ -3,6 +3,7 @@ import { Check, FolderOpen, Loader2, Square, Wand2, X } from 'lucide-react';
 import { useI18n } from '../i18n/translations';
 import { checkOrRequestHandlePermission, loadDirectoryHandleRecord } from '../utils/persistentHandles';
 import { mediaTargetForSource } from '../core/mediaTarget';
+import { getActiveStorageLayout } from '../core/storage';
 import { dirLabel } from '../utils/extrasSort';
 import { type NormAction } from '../utils/mediaNormalize';
 import { MediaDedupSection, type MediaDedupSectionProps } from './MediaDedupSection';
@@ -31,10 +32,12 @@ import {
 // Strings live here, not in the shared dictionaries, to avoid conflicts with parallel branches.
 const STR: Record<'en' | 'ru', Record<string, string>> = {
   en: {
-    title: 'Tidy media and duplicates',
+    title: 'Library media order',
     intro:
       'Takes media only from the chosen folder and puts it into the library media folder by the chosen layout (single folder: media/<console path>/<kind>, separate folders: <console>/media/<kind>). The hierarchy is kept as Skraper made it: one folder per kind (boxes, images, screenshot, maps, manuals, videos, wheels, fanart and the rest), file names stay. Files merged earlier into images/, marquees/ or videos/ with a suffix (-image, -thumb, -map, -marquee, -video…) go back to their kind folder under the ROM name: images/<ROM>-map.png → maps/<ROM>.png. If the kind folder already has a different file, it is a conflict and both stay. Nothing is deleted without the tick, nothing changes until you press Apply. It runs in the background: you can close this window and keep working.',
     folder: 'Folder: {name}',
+    introLibrary:
+      'Tidies the media of the library itself: files merged earlier into images/, marquees/ or videos/ with a suffix (-image, -thumb, -map…) go back to their kind folders under the ROM name, Skraper media next to the ROMs moves into the library media folder. A file already in its place is never touched. Media duplicates are below. To take files from another folder, switch to "From another folder".',
     noFolder: 'No library folder saved yet.',
     pick: 'Choose folder…',
     plan: 'Build the plan',
@@ -45,12 +48,12 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     stopped: 'Stopped. What was already moved stays moved.',
     error: 'Error: {err}',
     kinds: 'By kind:',
-    panelPlan: 'Tidy media: building the plan',
-    panelApply: 'Tidy media: moving files',
-    panelPlanned: 'Tidy media: the plan is ready',
-    panelDone: 'Tidy media: done',
-    panelStopped: 'Tidy media: stopped',
-    panelError: 'Tidy media: error',
+    panelPlan: 'Library media order: building the plan',
+    panelApply: 'Library media order: moving files',
+    panelPlanned: 'Library media order: the plan is ready',
+    panelDone: 'Library media order: done',
+    panelStopped: 'Library media order: stopped',
+    panelError: 'Library media order: error',
     open: 'Open',
     hide: 'Hide',
     none: 'No media/ folders with files to move were found.',
@@ -73,10 +76,12 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     skipped: 'Skipped, nowhere to put them by the library layout (console unknown or outside the library): {list}',
   },
   ru: {
-    title: 'Упорядочить медиа и дубли',
+    title: 'Порядок медиа в базе',
     intro:
       'Берёт медиа только из выбранной папки и кладёт в папку медиа базы по выбранной схеме (единая папка: media/<путь консоли>/<вид>, отдельные папки: <консоль>/media/<вид>). Иерархия как у Skraper: папка на каждый вид (boxes, images, screenshot, maps, manuals, videos, wheels, fanart и остальные), имена файлов не меняются. Файлы, слитые раньше в images/, marquees/ или videos/ с суффиксом (-image, -thumb, -map, -marquee, -video…), возвращаются в папку своего вида под именем рома: images/<ром>-map.png → maps/<ром>.png. Если в папке вида уже другой файл — это конфликт, остаются оба. Без галочки ничего не удаляется, пока не нажата «Применить», ничего не меняется. Работает в фоне: окно можно закрыть и продолжать работу.',
     folder: 'Папка: {name}',
+    introLibrary:
+      'Наводит порядок в медиа самой базы: файлы, слитые раньше в images/, marquees/, videos/ с суффиксом (-image, -thumb, -map…), возвращаются в папки своих видов под именем рома; медиа Skraper рядом с ромами переезжает в папку медиа базы. Файл, который уже на своём месте, не трогается. Ниже — дубли медиа. Чтобы взять файлы из другой папки, переключитесь на «Из другой папки».',
     noFolder: 'Папка библиотеки ещё не выбрана.',
     pick: 'Выбрать папку…',
     plan: 'Построить план',
@@ -87,12 +92,12 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
     stopped: 'Остановлено. Уже перенесённое остаётся на новых местах.',
     error: 'Ошибка: {err}',
     kinds: 'По видам:',
-    panelPlan: 'Упорядочить медиа: строю план',
-    panelApply: 'Упорядочить медиа: переношу файлы',
-    panelPlanned: 'Упорядочить медиа: план готов',
-    panelDone: 'Упорядочить медиа: готово',
-    panelStopped: 'Упорядочить медиа: остановлено',
-    panelError: 'Упорядочить медиа: ошибка',
+    panelPlan: 'Порядок медиа в базе: строю план',
+    panelApply: 'Порядок медиа в базе: переношу файлы',
+    panelPlanned: 'Порядок медиа в базе: план готов',
+    panelDone: 'Порядок медиа в базе: готово',
+    panelStopped: 'Порядок медиа в базе: остановлено',
+    panelError: 'Порядок медиа в базе: ошибка',
     open: 'Открыть',
     hide: 'Скрыть',
     none: 'Папок media/ с файлами для переноса не найдено.',
@@ -145,9 +150,15 @@ interface MediaTidyModalProps {
   onApplied?: () => void;
   /** Записи открытой базы для «Дублей медиа». / Open library rows for "Media duplicates". */
   rows?: MediaDedupSectionProps['rows'];
+  /**
+   * Внутри окна инструмента «Разбор и порядок» (режим «Порядок в базе»): без оверлея и выбора папки,
+   * источник — только база. / Inside the "Sort and tidy" tool ("Library order" mode): no overlay and no
+   * folder picker, the source is the library only.
+   */
+  embedded?: boolean;
 }
 
-export const MediaTidyModal: React.FC<MediaTidyModalProps> = ({ onClose, onAddLog, onApplied, rows: dbRows = [] }) => {
+export const MediaTidyModal: React.FC<MediaTidyModalProps> = ({ onClose, onAddLog, onApplied, rows: dbRows = [], embedded = false }) => {
   const { s, labels } = useTidyStrings();
   const st = useTidyRun();
   const busy = isTidyBusy(st);
@@ -177,6 +188,13 @@ export const MediaTidyModal: React.FC<MediaTidyModalProps> = ({ onClose, onAddLo
 
   const getRoot = async (): Promise<any> => {
     if (root) return root;
+    // «Порядок в базе»: корень единой папки (roms + media), иначе папка библиотеки. / Library order: the single-folder root first.
+    const layoutRoot = getActiveStorageLayout()?.root;
+    if (layoutRoot) {
+      setRoot(layoutRoot);
+      setRootName(layoutRoot.name || '');
+      return layoutRoot;
+    }
     for (const key of ['library_root', 'scan_root']) {
       const rec = await loadDirectoryHandleRecord(key);
       if (!rec?.handle) continue;
@@ -253,39 +271,15 @@ export const MediaTidyModal: React.FC<MediaTidyModalProps> = ({ onClose, onAddLo
       ? s('error', { err: st.error })
       : '';
 
-  return (
-    <div
-      className="fixed inset-0 z-[90] bg-black/60 flex items-stretch sm:items-center justify-center sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label={s('title')}
-      onClick={onClose}
-    >
-      <div
-        className="bg-white dark:bg-slate-900 w-full sm:max-w-3xl h-full sm:h-auto sm:max-h-[88vh] sm:rounded-xl shadow-2xl flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-        data-testid="media-tidy"
-      >
-        <div className="flex items-center gap-2 px-4 py-3 border-b border-slate-200 dark:border-slate-800">
-          <Wand2 className="w-4 h-4 text-slate-500 shrink-0" />
-          <h2 className="flex-1 min-w-0 truncate text-sm font-semibold text-slate-800 dark:text-slate-100">{s('title')}</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            title={busy ? s('background') : s('close')}
-            className="w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 flex items-center justify-center cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
+  const content = (
+    <>
         <div className="px-4 py-3 space-y-3 text-sm text-slate-700 dark:text-slate-200 overflow-y-auto">
-          <p className="text-xs text-slate-500 dark:text-slate-400">{s('intro')}</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">{s(embedded ? 'introLibrary' : 'intro')}</p>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-mono text-slate-600 dark:text-slate-300 truncate max-w-full">
               {rootName ? s('folder', { name: rootName }) : ''}
             </span>
-            {typeof (window as any).showDirectoryPicker === 'function' && (
+            {!embedded && typeof (window as any).showDirectoryPicker === 'function' && (
               <button
                 type="button"
                 onClick={pickFolder}
@@ -316,13 +310,15 @@ export const MediaTidyModal: React.FC<MediaTidyModalProps> = ({ onClose, onAddLo
                   {st.total > 0 && <span className="text-slate-500">{s('progress', { done: st.done, total: st.total })}</span>}
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="h-7 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                  >
-                    {s('background')}
-                  </button>
+                  {!embedded && (
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="h-7 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      {s('background')}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={stopTidyRun}
@@ -420,6 +416,42 @@ export const MediaTidyModal: React.FC<MediaTidyModalProps> = ({ onClose, onAddLo
             </button>
           </div>
         )}
+    </>
+  );
+  if (embedded) {
+    return (
+      <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden" data-testid="media-tidy">
+        {content}
+      </div>
+    );
+  }
+  return (
+    <div
+      className="fixed inset-0 z-[90] bg-black/60 flex items-stretch sm:items-center justify-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={s('title')}
+      onClick={onClose}
+    >
+      <div
+        className="bg-white dark:bg-slate-900 w-full sm:max-w-3xl h-full sm:h-auto sm:max-h-[88vh] sm:rounded-xl shadow-2xl flex flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+        data-testid="media-tidy"
+      >
+        <div className="flex items-center gap-2 px-4 py-3 border-b border-slate-200 dark:border-slate-800">
+          <Wand2 className="w-4 h-4 text-slate-500 shrink-0" />
+          <h2 className="flex-1 min-w-0 truncate text-sm font-semibold text-slate-800 dark:text-slate-100">{s('title')}</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            title={busy ? s('background') : s('close')}
+            className="w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {content}
       </div>
     </div>
   );

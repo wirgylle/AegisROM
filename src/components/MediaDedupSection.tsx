@@ -17,7 +17,7 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
   en: {
     title: 'Media duplicates (1G1R)',
     intro:
-      'For every game in the library and every media kind one copy stays: the one at its place by the chosen layout. Identical copies (same size and same bytes, compared on disk) in the same or neighbouring folders go into the plan. Files of games without a place yet stay (Tidy media moves them). Nothing is deleted until you press Delete.',
+      'For every game in the library and every media kind one copy stays: the one at its place by the chosen layout. Identical copies (same size and same bytes, compared on disk) in the same or neighbouring folders go into the plan. Files of games without a place yet stay (the plan above moves them). Nothing is deleted until you press Delete.',
     scope: 'Where: {where}',
     scopeLib: 'the library (roms and media)',
     noLib: 'Open the library first: the plan needs its games.',
@@ -51,7 +51,7 @@ const STR: Record<'en' | 'ru', Record<string, string>> = {
   ru: {
     title: 'Дубли медиа (как 1G1R)',
     intro:
-      'У каждой игры базы для каждого вида медиа остаётся одна копия: та, что лежит на своём месте по выбранной схеме. Одинаковые копии (размер и байты совпадают, сравнение на диске) в той же или соседних папках попадают в план. Файлы игр, у которых своего места ещё нет, остаются («Упорядочить медиа» перенесёт их). Пока не нажата «Удалить», ничего не удаляется.',
+      'У каждой игры базы для каждого вида медиа остаётся одна копия: та, что лежит на своём месте по выбранной схеме. Одинаковые копии (размер и байты совпадают, сравнение на диске) в той же или соседних папках попадают в план. Файлы игр, у которых своего места ещё нет, остаются (их перенесёт план выше). Пока не нажата «Удалить», ничего не удаляется.',
     scope: 'Где: {where}',
     scopeLib: 'библиотека (roms и media)',
     noLib: 'Сначала откройте библиотеку: плану нужны её игры.',

@@ -87,13 +87,19 @@ const filterOpts = () => [...document.querySelectorAll('[data-testid="library-me
     await p.waitForTimeout(600);
     if (await tab.count()) await tab.click();
   }
+  // «Порядок медиа в базе» открывает «Разбор и порядок файлов» в режиме «Порядок в базе» (PR #171).
+  // "Library media order" opens "Sort and tidy files" in "Library order" mode.
   await p.locator('[data-tool="tidyMedia"]:visible').first().click();
-  await p.locator('[data-testid="media-tidy"] button:has-text("Выбрать папку")').click();
-  await p.waitForTimeout(500);
+  await p.waitForSelector('[data-testid="media-tidy"]', { timeout: 10000 });
+  const shotDir = process.env.SHOTS || '/tmp';
+  await p.screenshot({ path: `${shotDir}/tidy-library-mode.png` });
   await p.click('[data-testid="media-tidy-plan"]');
   await p.waitForSelector('[data-testid="media-tidy-summary"]', { timeout: 20000 });
   console.log('PLAN', await p.locator('[data-testid="media-tidy-summary"]').innerText());
-  const shotDir = process.env.SHOTS || '/tmp';
+  // Галочка «Удалить одинаковые копии», если есть: файлы на своём месте всё равно не удаляются.
+  // Tick "Delete identical copies" if shown: files in place must still survive.
+  const dup = p.locator('[data-testid="media-tidy"] input[type="checkbox"]').first();
+  if (await dup.count()) await dup.check();
   await p.screenshot({ path: `${shotDir}/tidy-restore-plan.png` });
   await p.click('[data-testid="media-tidy-apply"]');
   await p.waitForSelector('[data-testid="media-tidy-result"]', { timeout: 20000 });
