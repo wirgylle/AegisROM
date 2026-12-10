@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type fakeTreeEntry struct {
@@ -70,9 +71,17 @@ func withGitHubServer(t *testing.T, files map[string]string, truncated bool, sta
 	libretroIndexFailures = make(map[string]indexFailure)
 	libretroDiskCacheDir = ""
 	cacheMu.Unlock()
+	// Прямую проверку на raw выключаем: в тестах нет сети. / No network in tests: the raw probe is off.
+	probeMu.Lock()
+	rawDownUntil = time.Now().Add(time.Hour)
+	probeCache = map[string]probeResult{}
+	probeMu.Unlock()
 	t.Cleanup(func() {
 		srv.Close()
 		old.Close()
+		probeMu.Lock()
+		rawDownUntil = time.Time{}
+		probeMu.Unlock()
 		libretroThumbnailsBase, libretroGitHubAPIBase, libretroRawBase, libretroIndexRetryDelay = oBase, oGH, oRaw, oDelay
 		SetLibretroIndexCacheDir("")
 	})
@@ -167,5 +176,61 @@ func TestGitHubRateLimitFallsBackToNetworkReason(t *testing.T) {
 	withGitHubServer(t, nil, false, http.StatusForbidden)
 	if m := MatchLibretroRom(nesSys, "", "Contra", "contra", "USA"); m.ReasonCode != MissNetwork {
 		t.Errorf("%+v", m)
+	}
+}
+
+// Лимит GitHub + старый сервер 404: это «нет связи» с понятной причиной, а не «консоль не поддерживается».
+// GitHub quota + old server 404: a connection problem with a clear reason, not "console unsupported".
+func TestGitHubQuotaAndOldServer404IsNetwork(t *testing.T) {
+	withGitHubServer(t, nil, false, 200)
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Reset", "1900000000")
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer gh.Close()
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotFound) }))
+	defer old.Close()
+	libretroGitHubAPIBase, libretroThumbnailsBase, libretroRawBase = gh.URL, old.URL, ""
+	m := MatchLibretroRom("Sony - PlayStation 2", "Okami (USA)", "Okami", "okami", "USA")
+	if m.ReasonCode != MissNetwork {
+		t.Fatalf("code %+v", m)
+	}
+	if !strings.Contains(m.Reason, "лимит запросов GitHub") || !strings.Contains(m.Reason, "thumbnails.libretro.com") {
+		t.Errorf("reason %q", m.Reason)
+	}
+}
+
+// Список не загрузился, но картинка с точным именем файла есть на raw.githubusercontent.com.
+// The list failed, but an image with the exact file name exists on raw.
+func TestProbeByFileNameWhenIndexDown(t *testing.T) {
+	withGitHubServer(t, nil, false, http.StatusBadGateway)
+	raw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/Named_Boxarts/Okami (USA).png"):
+			_, _ = w.Write([]byte("\x89PNG\r\n\x1a\nfake"))
+		case strings.HasSuffix(r.URL.Path, "/Named_Snaps/Okami (USA).png"):
+			_, _ = w.Write([]byte("Okami (Europe).png"))
+		case strings.HasSuffix(r.URL.Path, "/Named_Snaps/Okami (Europe).png"):
+			_, _ = w.Write([]byte("\x89PNG\r\n\x1a\nfake"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer raw.Close()
+	libretroRawBase = raw.URL
+	ResetLibretroFailures()
+	probeMu.Lock()
+	probeCache = map[string]probeResult{}
+	probeMu.Unlock()
+	m := MatchLibretroRom("Sony - PlayStation 2", "Okami (USA)", "Okami", "okami", "USA")
+	if m.FileName != "Okami (USA)" || m.Probed == nil {
+		t.Fatalf("%+v", m)
+	}
+	if !strings.Contains(m.Probed.BoxArt, "Okami%20%28USA%29.png") || !strings.Contains(m.Probed.Snap, "Okami%20%28Europe%29.png") || m.Probed.Title != "" {
+		t.Errorf("%+v", *m.Probed)
+	}
+	if m2 := MatchLibretroRom("Sony - PlayStation 2", "Unknown Game (USA)", "Unknown Game", "unknowngame", "USA"); m2.ReasonCode != MissNetwork {
+		t.Errorf("%+v", m2)
 	}
 }

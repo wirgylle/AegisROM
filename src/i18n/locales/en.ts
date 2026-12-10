@@ -1250,6 +1250,7 @@ export const EN = {
   'engine.conv.chdExtract': 'Extract .chd ({src} ➔ {dst}) via chdman.exe extractcd',
   'engine.conv.chdCompressMdf': 'Compress Alcohol .mdf+.mds ➔ .chd (pre-normalize to .bin+.cue + chdman.exe createcd)',
   'engine.conv.chdCompressCue': 'Compress {src} set (all tracks) ➔ .chd (v5 LZMA+FLAC) via chdman.exe createcd',
+  'engine.conv.chdCompressDvd': 'Compress DVD image ({src} ➔ .chd) via chdman.exe createdvd (PS2/PSP)',
   'engine.conv.chdCompressIso': 'Compress disc image ({src} ➔ .chd v5 LZMA+FLAC) via chdman.exe createcd',
   'engine.conv.needPsx2Psp': 'Packing EBOOT.PBP requires PSX2PSP (browser keeps original .bin+.cue/.iso cleanly)',
   'engine.conv.needMaxcso': 'Compressing .cso requires maxcso/ciso (without tool, original {src} is preserved)',

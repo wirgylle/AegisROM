@@ -71,6 +71,7 @@ export type SourceState =
   | 'ready'
   | 'no-folder' // local: папка не выбрана / folder not chosen
   | 'no-login' // screenscraper: нет логина / not connected
+  | 'no-key' // screenscraper: в сборке нет ключа программы (devid) / no program key in this build
   | 'quota' // screenscraper: дневной лимит исчерпан / daily quota used up
   | 'offline'; // сервер приложения недоступен / app server unreachable
 

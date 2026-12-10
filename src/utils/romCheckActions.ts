@@ -42,7 +42,7 @@ const extOf = (name: string) => {
 const stemOf = (name: string) => name.replace(/\.[^/.]+$/, '');
 const baseOf = (p: string) => p.replace(/\\/g, '/').split('/').pop() || p;
 
-const CHD_REBUILD_CODES = new Set(['chdOldVersion', 'chdZstd', 'chdCookedTrack', 'chdDvdForCd']);
+const CHD_REBUILD_CODES = new Set(['chdOldVersion', 'chdZstd', 'chdCookedTrack', 'chdDvdForCd', 'chdPs2IsoAsCd', 'chdCdForDvd']);
 const TRACK_EXTS = new Set(['.bin', '.img', '.wav', '.raw', '.iso', '.ogg', '.flac', '.mp3']);
 const DISC_EXTS = ['.chd', '.pbp', '.cue', '.ccd', '.gdi', '.mds', '.iso', '.cso'];
 

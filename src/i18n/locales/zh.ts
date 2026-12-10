@@ -1252,6 +1252,7 @@ export const ZH: TranslationDict = {
   'engine.conv.chdExtract': '通过 chdman.exe extractcd 解压 .chd（{src} ➔ {dst}）',
   'engine.conv.chdCompressMdf': '压缩 .mdf+.mds ➔ .chd（先规范为 .bin+.cue 再调用 chdman.exe createcd）',
   'engine.conv.chdCompressCue': '通过 chdman.exe createcd 将 {src} 全音轨压缩为 .chd (v5 LZMA+FLAC)',
+  'engine.conv.chdCompressDvd': '通过 chdman.exe createdvd 压缩 DVD 镜像（{src} ➔ .chd，PS2/PSP）',
   'engine.conv.chdCompressIso': '通过 chdman.exe 将光盘镜像（{src} ➔ .chd v5 LZMA+FLAC）压缩',
   'engine.conv.needPsx2Psp': '打包 EBOOT.PBP 需 PSX2PSP（浏览器中保持原 .bin+.cue/.iso）',
   'engine.conv.needMaxcso': '压缩 .cso 需 maxcso/ciso（无此工具时保留原版 {src}）',

@@ -215,73 +215,40 @@ func RegisterRoutes(mux *http.ServeMux, o Options) {
 		Start: o.Start,
 	})
 	h("/api/native/emulators/launch", func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			ConsoleCode  string `json:"consoleCode"`
-			EmulatorID   string `json:"emulatorId"`
-			ExePath      string `json:"exePath"`
-			CoreFile     string `json:"coreFile"`
-			RomFileName  string `json:"romFileName"`
-			RelativePath string `json:"relativePath"`
-			LibraryPath  string `json:"libraryPath"`
-			SdCardPath   string `json:"sdCardPath"`
-			IsRetroArch  bool   `json:"isRetroArch"`
-		}
+		var req aegisapi.GameLaunchRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		detected, _ := plat.DetectEmulators(LoadEmulatorConfig(appDir).CustomPaths)
-		// RU: Запускаем только найденный или указанный пользователем эмулятор: путь
-		// из тела запроса принимается, только если он совпадает с одним из них.
-		// EN: Only a detected or user-picked emulator runs: a path from the request
-		// is accepted only when it matches one of them.
-		emu := ""
-		for _, p := range detected {
-			if req.ExePath != "" && filepath.Clean(p) == filepath.Clean(req.ExePath) {
-				emu = p
-			}
-		}
-		if emu == "" && req.EmulatorID != "" {
-			emu = detected[req.EmulatorID]
-		}
-		if emu == "" && req.IsRetroArch {
-			emu = detected["retroarch"]
-		}
-		if emu == "" {
-			writeJSON(w, map[string]any{"ok": false, "error": "Эмулятор не найден на этом Mac. Укажите его во вкладке «4. Среда». / Emulator not found on this Mac. Set it in the Environment tab."})
-			return
-		}
-		rom := ""
-		for _, c := range aegisapi.RomPathCandidates(req.ConsoleCode, req.RomFileName, req.RelativePath, req.LibraryPath, req.SdCardPath) {
-			if isRegularFile(c) {
-				rom = c
-				break
-			}
-		}
-		if rom == "" {
-			rom, _ = o.Dialogs.PickFile("Укажите файл игры / Select the game file: "+req.RomFileName, nil)
-		}
-		if rom == "" || !isRegularFile(rom) {
-			writeJSON(w, map[string]any{"ok": false, "error": "Файл игры не выбран или не найден. / Game file not selected or not found."})
-			return
-		}
-		bin := ExecutablePath(emu)
-		args := plat.LaunchArgs(emu, req.CoreFile, rom, req.IsRetroArch)
-		cmd := exec.Command(bin, args...)
-		cmd.Dir = filepath.Dir(bin)
-		if err := o.Start(cmd); err != nil {
-			writeJSON(w, map[string]any{"ok": false, "error": "Не удалось запустить процесс / Could not start: " + err.Error()})
-			return
-		}
-		pid := 0
-		if cmd.Process != nil {
-			pid = cmd.Process.Pid
-			go func() { _ = cmd.Wait() }()
-		}
-		writeJSON(w, map[string]any{
-			"ok": true, "pid": pid, "exePath": emu, "romPath": rom,
-			"commandLine": fmt.Sprintf("%q %s", bin, strings.Join(args, " ")),
-		})
+		// RU: Ром — по пути из базы; окно выбора файла только по явной просьбе (allowPick).
+		// EN: The ROM comes from the database path; the file dialog only on an explicit ask (allowPick).
+		writeJSON(w, aegisapi.RunGameLaunch(req, aegisapi.GameLaunchDeps{
+			Emulator: func(req aegisapi.GameLaunchRequest) string {
+				detected, _ := plat.DetectEmulators(LoadEmulatorConfig(appDir).CustomPaths)
+				// RU: Запускаем только найденный или указанный пользователем эмулятор: путь
+				// из тела запроса принимается, только если он совпадает с одним из них.
+				// EN: Only a detected or user-picked emulator runs: a path from the request
+				// is accepted only when it matches one of them.
+				for _, p := range detected {
+					if req.ExePath != "" && filepath.Clean(p) == filepath.Clean(req.ExePath) {
+						return p
+					}
+				}
+				if req.EmulatorID != "" && detected[req.EmulatorID] != "" {
+					return detected[req.EmulatorID]
+				}
+				if req.IsRetroArch {
+					return detected["retroarch"]
+				}
+				return ""
+			},
+			Executable: ExecutablePath,
+			Core:       plat.ResolveCore,
+			PickFile: func(title string) (string, error) {
+				return o.Dialogs.PickFile(title, nil)
+			},
+			Start: o.Start,
+		}))
 	})
 }
 

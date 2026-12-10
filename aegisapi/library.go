@@ -265,6 +265,11 @@ func RegisterLibraryRoutes(mux *http.ServeMux, appDir string, touch func()) {
 			// "<title> (USA).png" that is almost always a 404 and replaced a working cover.
 			boxArtURL, snapURL, marqueeURL := aegiscore.LibretroThumbnailURLs(item.LibretroSystem, match.FileName)
 			titleShotURL := aegiscore.LibretroMediaURLs(item.LibretroSystem, match.FileName).Title
+			if p := match.Probed; p != nil {
+				// Список не загрузился, картинки проверены напрямую на GitHub.
+				// The list did not load; images were checked directly on GitHub.
+				boxArtURL, snapURL, marqueeURL, titleShotURL = p.BoxArt, p.Snap, p.Title, p.Title
+			}
 			matchedName := match.FileName
 			canonicalTitle := item.CleanTitle
 			if matchedName != "" {

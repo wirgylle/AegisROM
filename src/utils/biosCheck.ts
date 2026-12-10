@@ -224,3 +224,18 @@ export function biosFilesForConsoles(
   }
   return out;
 }
+
+/**
+ * Путь BIOS внутри папки BIOS устройства. R36S (ArkOS4Clone, ARMSX2): BIOS PS2 лежит прямо в
+ * /roms/bios, эмулятор ищет дамп по содержимому без подпапок, поэтому «pcsx2/bios/…» из своей
+ * папки BIOS кладётся плоско. Остальное как в справочнике.
+ * BIOS path inside the device BIOS folder. R36S (ArkOS4Clone, ARMSX2): the PS2 BIOS sits right in
+ * /roms/bios and the emulator finds the dump by content without subfolders, so "pcsx2/bios/…" from
+ * the user's BIOS folder is written flat. Everything else follows the guide.
+ */
+export function biosDestPathForProfile(profileId: string, item: { to: string; system: string }): string {
+  if (profileId === 'r36s_arkos' && item.system === 'ps2') {
+    return item.to.split('/').filter(Boolean).pop() || item.to;
+  }
+  return item.to;
+}

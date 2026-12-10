@@ -123,6 +123,7 @@ export const BIOS_GUIDE: BiosGuideSystem[] = [
     emulators: [
       { name: 'PCSX2', need: 'required', where: 'Settings → BIOS (Documents/PCSX2/bios)' },
       { name: 'LRPS2 (RetroArch)', need: 'required', where: 'RetroArch: system/pcsx2/bios/' },
+      { name: 'ARMSX2 (ArkOS4Clone, R36S)', need: 'required', where: 'EASYROMS: bios/ (/roms/bios)' },
     ],
     links: [
       { kind: 'dump', label: 'PCSX2: Gathering Files (BIOS dump)', url: 'https://pcsx2.net/docs/setup/gather' },

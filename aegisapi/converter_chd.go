@@ -28,25 +28,41 @@ import (
 
 // CreateCDCHD runs chdman createcd on a prepared input and checks the output.
 // prep (optional) adjusts the command, e.g. to hide the console window on Windows.
+// PS2 и PSP: ISO по 2048 байт идёт через createdvd (PCSX2/ARMSX2 и PPSSPP ждут DVD-CHD), без
+// перестройки секторов; CD-образы (.cue, сырые 2352) этих консолей остаются createcd.
+// PS2 and PSP: a 2048-byte ISO goes through createdvd (PCSX2/ARMSX2 and PPSSPP expect a DVD CHD)
+// with no sector rebuild; CD images (.cue, raw 2352) of these consoles stay createcd.
 func CreateCDCHD(ctx context.Context, chdman, entry, tmpDir, baseName, console string, prep func(*exec.Cmd)) (string, []string, error) {
-	input, notes, err := aegiscore.PrepareCDInput(entry, tmpDir, baseName, console)
-	if err != nil {
-		return "", notes, err
-	}
 	out := filepath.Join(tmpDir, baseName+".chd")
-	cmd := exec.CommandContext(ctx, chdman, aegiscore.ChdmanCreateCDArgs(input, out)...)
+	var args []string
+	var notes []string
+	verb := "createcd"
+	if aegiscore.UseCreateDVD(entry, console) {
+		verb = "createdvd"
+		args = aegiscore.ChdmanCreateDVDArgs(entry, out)
+		notes = append(notes, "DVD CHD (chdman createdvd) для / for "+strings.ToUpper(console))
+	} else {
+		input, n, err := aegiscore.PrepareCDInput(entry, tmpDir, baseName, console)
+		notes = n
+		if err != nil {
+			return "", notes, err
+		}
+		args = aegiscore.ChdmanCreateCDArgs(input, out)
+	}
+	cmd := exec.CommandContext(ctx, chdman, args...)
 	cmd.Dir = tmpDir
 	if prep != nil {
 		prep(cmd)
 	}
 	if b, err := cmd.CombinedOutput(); err != nil {
-		return "", notes, errors.New("chdman createcd error: " + err.Error() + "\n" + tailString(string(b), 4000))
+		return "", notes, errors.New("chdman " + verb + " error: " + err.Error() + "\n" + tailString(string(b), 4000))
 	}
 	info, err := aegiscore.InspectCHD(out)
 	if err != nil {
 		return "", notes, errors.New("готовый CHD не читается / the finished CHD cannot be read: " + err.Error())
 	}
-	if len(info.Tracks) == 0 || info.LogicalBytes == 0 {
+	// У DVD-CHD нет дорожек, только размер. / A DVD CHD has no tracks, only a size.
+	if (verb == "createcd" && len(info.Tracks) == 0) || info.LogicalBytes == 0 {
 		return "", notes, errors.New("chdman создал пустой CHD (0 дорожек) / chdman produced an empty CHD (0 tracks)")
 	}
 	for _, is := range aegiscore.CheckCHDForConsole(info, console) {

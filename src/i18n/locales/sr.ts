@@ -1252,6 +1252,7 @@ export const SR: TranslationDict = {
   'engine.conv.chdExtract': 'Raspakivanje .chd ({src} ➔ {dst}) pomoću chdman.exe extractcd',
   'engine.conv.chdCompressMdf': 'Kompresija .mdf+.mds ➔ .chd (normalizacija u .bin+.cue + chdman.exe createcd)',
   'engine.conv.chdCompressCue': 'Kompresija kompleta {src} (sve staze) ➔ .chd v5 preko chdman.exe createcd',
+  'engine.conv.chdCompressDvd': 'Kompresija DVD image-a ({src} ➔ .chd) preko chdman.exe createdvd (PS2/PSP)',
   'engine.conv.chdCompressIso': 'Kompresija slike diska ({src} ➔ .chd v5 LZMA+FLAC) preko chdman.exe createcd',
   'engine.conv.needPsx2Psp': 'Pakovanje u EBOOT.PBP zahteva PSX2PSP (u pregledaču ostaje .bin+.cue/.iso)',
   'engine.conv.needMaxcso': 'Kompresija u .cso zahteva maxcso/ciso (bez alata ostaje originalni {src})',

@@ -9,6 +9,7 @@
 export type SdRepairFirmwareId =
   | 'r36s_arkos'
   | 'r36s_darkos'
+  | 'r36s_arkos4clone'
   | 'anbernic_muos'
   | 'anbernic_knulli'
   | 'batocera'
@@ -23,6 +24,7 @@ export type SdRepairFirmwareId =
 export const SD_REPAIR_FIRMWARE_IDS: readonly SdRepairFirmwareId[] = [
   'r36s_arkos',
   'r36s_darkos',
+  'r36s_arkos4clone',
   'anbernic_muos',
   'anbernic_knulli',
   'batocera',
@@ -137,6 +139,28 @@ const DARKOS_CONSOLES = [
   'wonderswancolor', 'x1', 'x68000', 'zeebo', 'zx81', 'zxspectrum',
 ];
 
+// Папки систем ArkOS4Clone (клоны R36S): все <path>/roms/…</path> из es_systems.cfg прошивки
+// (lcdyk0517/arkos4clone, rootfs/ArkOS/etc/emulationstation/es_systems.cfg, 20261126). Там есть ps2
+// (ARMSX2). wii и 3ds (только ядро 5.10) пока не добавлены: ждут отдельного решения.
+// ArkOS4Clone system folders (R36S clones): every <path>/roms/…</path> from the firmware's
+// es_systems.cfg (20261126). It has ps2 (ARMSX2). wii and 3ds (5.10 kernel only) are left out for now.
+const ARKOS4CLONE_CONSOLES = [
+  '3do', 'advision', 'alg', 'amiga', 'amigacd32', 'amstradcpc', 'apple2', 'arcade', 'arduboy', 'astrocde',
+  'atari2600', 'atari5200', 'atari7800', 'atari800', 'atarijaguar', 'atarilynx', 'atarist', 'atarixegs',
+  'atomiswave', 'bbcmicro', 'bbk', 'c128', 'c16', 'c64', 'cavestory', 'channelf', 'coco3', 'coleco', 'cps1',
+  'cps2', 'cps3', 'daphne', 'doom', 'dos', 'dragon32', 'dreamcast', 'easyrpg', 'enterprise', 'famicom',
+  'fbneo', 'fds', 'flash', 'gameandwatch', 'gamegear', 'gametank', 'gb', 'gba', 'gbc', 'gc', 'genesis',
+  'gx4000', 'hbmame', 'intellivision', 'j2me', 'krkr2', 'love2d', 'lowresnx', 'makecode', 'mame', 'mame2000',
+  'mame2003', 'mastersystem', 'megadrive', 'megaduck', 'movies', 'msumd', 'msx', 'msx2', 'mv', 'n64', 'n64dd',
+  'naomi', 'native32', 'nds', 'neogeo', 'neogeocd', 'nes', 'ngp', 'ngpc', 'odyssey2', 'onscripter', 'openbor',
+  'palm', 'pc98', 'pcengine', 'pcenginecd', 'pcfx', 'pico', 'pico-8/carts', 'piece', 'pokemonmini', 'ports',
+  'ps2', 'psp', 'pspminis', 'psx', 'puzzlescript', 'pymo', 'satellaview', 'saturn', 'scummvm', 'scv',
+  'sega32x', 'segacd', 'sfc', 'sg-1000', 'sgb', 'snes', 'snes-hacks', 'snesmsu1', 'solarus', 'spmp8000',
+  'sufami', 'supergrafx', 'supervision', 'thomson', 'ti99', 'tic80', 'turbografx', 'turbografxcd', 'tvc',
+  'uzebox', 'vectrex', 'vic20', 'videopac', 'vircon32', 'virtualboy', 'vmac', 'vmu', 'wasm4', 'wolf',
+  'wonderswan', 'wonderswancolor', 'x1', 'x68000', 'zx81', 'zxspectrum',
+];
+
 const THEMEMASTER_URL = 'https://github.com/JohnIrvine1433/ThemeMaster';
 const ONION_RELEASES = 'https://github.com/OnionUI/Onion/releases';
 const SPRUCE_RELEASES = 'https://github.com/spruceUI/spruceOS/releases';
@@ -184,6 +208,28 @@ export const SD_FIRMWARE_PROFILES: Record<SdRepairFirmwareId, SdFirmwareProfile>
       { label: 'dArkOS: game_systems.txt', url: 'https://github.com/christianhaitian/dArkOS/blob/master/game_systems.txt' },
       { label: 'ThemeMaster', url: THEMEMASTER_URL },
       { label: 'Emulationstation OGA Theme Gallery', url: 'https://github.com/Jetup13/Emulationstation-OGA-Theme-Gallery' },
+    ],
+  },
+  r36s_arkos4clone: {
+    id: 'r36s_arkos4clone',
+    rootKey: 'sd.root.easyroms',
+    themes: { catalog: 'oga', dir: 'themes' },
+    romsDir: '',
+    items: [
+      dir('bios', 'sd.why.bios'),
+      dir('tools', 'sd.why.arkTools'),
+      themes('themes', 'sd.why.arkThemes', THEMEMASTER_URL),
+      dir('bgmusic', 'sd.why.bgmusic'),
+      dir('launchimages', 'sd.why.launchimages'),
+      dir('backup', 'sd.why.arkBackup'),
+      ...consoles('', ARKOS4CLONE_CONSOLES),
+    ],
+    sources: [
+      { label: 'ArkOS4Clone: releases', url: 'https://github.com/lcdyk0517/arkos4clone/releases' },
+      {
+        label: 'ArkOS4Clone: es_systems.cfg',
+        url: 'https://github.com/lcdyk0517/arkos4clone/blob/main/rootfs/ArkOS/etc/emulationstation/es_systems.cfg',
+      },
     ],
   },
   anbernic_muos: {

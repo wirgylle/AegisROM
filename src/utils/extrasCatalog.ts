@@ -73,7 +73,7 @@ export interface ExtraItem {
 // MinUI/NextUI device folders named in the README of the paks below.
 export const MINUI_PLATFORMS = ['miyoomini', 'my282', 'my355', 'rg35xxplus', 'tg5040', 'tg5050'] as const;
 
-const ARK: SdRepairFirmwareId[] = ['r36s_arkos', 'r36s_darkos'];
+const ARK: SdRepairFirmwareId[] = ['r36s_arkos', 'r36s_darkos', 'r36s_arkos4clone'];
 
 export const EXTRAS_CATALOG: ExtraItem[] = [
   // ---------- ArkOS / dArkOS / ROCKNIX ----------
@@ -82,7 +82,7 @@ export const EXTRAS_CATALOG: ExtraItem[] = [
     name: 'ThemeMaster',
     author: 'JohnIrvine1433',
     category: 'tools',
-    firmwares: ['r36s_arkos', 'r36s_darkos', 'rocknix'],
+    firmwares: ['r36s_arkos', 'r36s_darkos', 'r36s_arkos4clone', 'rocknix'],
     desc: {
       en: 'EmulationStation theme manager on the device: browse, download and remove themes over Wi-Fi.',
       ru: 'Менеджер тем EmulationStation прямо на консоли: смотреть, скачивать и удалять темы по Wi-Fi.',
@@ -103,7 +103,7 @@ export const EXTRAS_CATALOG: ExtraItem[] = [
     download: {
       url: 'https://codeload.github.com/JohnIrvine1433/ThemeMaster/zip/HEAD',
       archive: 'repo',
-      dest: { r36s_arkos: 'tools', r36s_darkos: 'tools', rocknix: 'roms/ports' },
+      dest: { r36s_arkos: 'tools', r36s_darkos: 'tools', r36s_arkos4clone: 'tools', rocknix: 'roms/ports' },
       copy: [
         { from: 'ThemeMaster.sh', to: 'ThemeMaster.sh' },
         { from: 'ThemeMaster', to: 'ThemeMaster' },
@@ -136,7 +136,7 @@ export const EXTRAS_CATALOG: ExtraItem[] = [
     download: {
       url: 'https://raw.githubusercontent.com/SjslTech/R36S-Background-Music-Player/HEAD/Background_Music_Player.sh',
       archive: 'file',
-      dest: { r36s_arkos: 'tools', r36s_darkos: 'tools' },
+      dest: { r36s_arkos: 'tools', r36s_darkos: 'tools', r36s_arkos4clone: 'tools' },
       copy: [{ from: '', to: 'Background_Music_Player.sh' }],
       mkdirs: ['music'],
     },
@@ -146,7 +146,7 @@ export const EXTRAS_CATALOG: ExtraItem[] = [
     name: 'PortMaster',
     author: 'PortsMaster',
     category: 'ports',
-    firmwares: ['r36s_arkos', 'r36s_darkos', 'rocknix', 'anbernic_muos', 'anbernic_knulli', 'amberelec'],
+    firmwares: ['r36s_arkos', 'r36s_darkos', 'r36s_arkos4clone', 'rocknix', 'anbernic_muos', 'anbernic_knulli', 'amberelec'],
     desc: {
       en: 'Installer of PC game ports. Most firmwares ship it already; the ports themselves are in Emulators & BIOS → PortMaster.',
       ru: 'Установщик портов PC-игр. В большинстве прошивок уже есть; сами порты ставятся в «Эмуляторы и BIOS» → PortMaster.',

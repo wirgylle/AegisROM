@@ -93,6 +93,19 @@ const EN: Dict = {
   'scrape.write.toSearch':
     'Searching media for {count} ROMs: without box art — {noCover}; with box art but missing a chosen type (logo, video) — {hasCover}.',
   'scrape.src.localNoAccess': 'Ready-made media: no access to the folder. Open the media window and press “Allow access”.',
+  'scrape.diag.start': 'Checking the connection to media sources…',
+  'scrape.diag.hostOk': 'Connection: {host} answers ({ms} ms).',
+  'scrape.diag.hostFail': 'Connection: {host} does not answer: {error}.',
+  'scrape.diag.ghQuota': 'Connection: {host} answers, but the anonymous GitHub quota (60 requests per hour) is used up until {reset}. Until then Libretro checks images by exact file name.',
+  'scrape.diag.verdict.offline': 'No media source answers from this PC. Check the internet connection, proxy, firewall or antivirus (HTTPS scanning), then run the scraper again.',
+  'scrape.diag.verdict.libretroBlocked': 'Libretro is unreachable from this PC (GitHub and thumbnails.libretro.com). Usually an antivirus, firewall or ISP block. Other sources still work.',
+  'scrape.diag.verdict.ghQuota': 'The Libretro list loads after the GitHub quota resets; ROMs renamed by DAT (Redump/No-Intro) are found by exact name already now.',
+  'scrape.libretroLooking': 'Libretro [{i}/{total}]: matching titles',
+  'scrape.err.core': '{source}: the AegisROM core did not answer ({error}). This is not the internet: restart AegisROM and run the scraper again.',
+  'scrape.err.http': '{source}: the AegisROM core returned an error (HTTP {status}).',
+  'scrape.err.coreRoms': 'the AegisROM core did not answer',
+  'scrape.src.state.no-key': 'no program key',
+  'scrape.src.ss.noKey': 'This build has no ScreenScraper program key (devid), so ScreenScraper does not work with or without a login. Enter your own key in Tools → ScreenScraper or use the Skraper folder.',
 };
 
 const RU: Dict = {
@@ -183,6 +196,19 @@ const RU: Dict = {
   'scrape.write.toSearch':
     'Ищу медиа для {count} ромов: без обложки — {noCover}; обложка есть, но не хватает выбранного типа (логотип, видео) — {hasCover}.',
   'scrape.src.localNoAccess': 'Готовые медиа: нет доступа к папке. Откройте окно медиа и нажмите «Разрешить доступ».',
+  'scrape.diag.start': 'Проверяю связь с источниками медиа…',
+  'scrape.diag.hostOk': 'Связь: {host} отвечает ({ms} мс).',
+  'scrape.diag.hostFail': 'Связь: {host} не отвечает: {error}.',
+  'scrape.diag.ghQuota': 'Связь: {host} отвечает, но лимит GitHub без входа (60 запросов в час) исчерпан до {reset}. До этого Libretro проверяет картинки по точному имени файла.',
+  'scrape.diag.verdict.offline': 'С этого ПК не отвечает ни один источник медиа. Проверьте интернет, прокси, брандмауэр или антивирус (проверку HTTPS) и запустите скраппер ещё раз.',
+  'scrape.diag.verdict.libretroBlocked': 'Libretro недоступен с этого ПК (GitHub и thumbnails.libretro.com). Обычно это антивирус, брандмауэр или блокировка провайдера. Остальные источники работают.',
+  'scrape.diag.verdict.ghQuota': 'Список Libretro загрузится после сброса лимита GitHub; ромы, переименованные по DAT (Redump/No-Intro), находятся по точному имени уже сейчас.',
+  'scrape.libretroLooking': 'Libretro [{i}/{total}]: сверяю названия',
+  'scrape.err.core': '{source}: ядро AegisROM не ответило ({error}). Это не интернет: перезапустите AegisROM и запустите скраппер ещё раз.',
+  'scrape.err.http': '{source}: ядро AegisROM вернуло ошибку (HTTP {status}).',
+  'scrape.err.coreRoms': 'ядро AegisROM не ответило',
+  'scrape.src.state.no-key': 'нет ключа программы',
+  'scrape.src.ss.noKey': 'В этой сборке нет ключа программы ScreenScraper (devid), поэтому ScreenScraper не работает ни с логином, ни без. Введите свой ключ в «Инструменты» → ScreenScraper или используйте папку Skraper.',
 };
 
 export const SCRAPE_STRINGS: Record<string, Dict> = { en: EN, ru: RU };

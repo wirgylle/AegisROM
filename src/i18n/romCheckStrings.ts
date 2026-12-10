@@ -52,6 +52,7 @@ const EN: Dict = {
   'rc.issue.chdZstd': 'Compressed with Zstandard ({codec}): older cores (e.g. ArkOS builds for R36S) may not read it. Unverified on a device.',
   'rc.issue.chdDvdForCd': 'CHD made as DVD/HDD; PS1 needs a CD CHD (chdman createcd).',
   'rc.issue.chdCdForDvd': 'PSP needs a DVD CHD (chdman createdvd), this one is a CD CHD.',
+  'rc.issue.chdPs2IsoAsCd': 'PS2 ISO packed as a CD CHD (createcd); PCSX2/ARMSX2 expect a DVD CHD (chdman createdvd). Rebuild it.',
   'rc.issue.chdCookedTrack':
     'Track 1 is {type} without raw 2352-byte sectors. PCSX ReARMed (the main PS1 core on R36S) cannot read it. Recreate it from .bin/.cue, or from the ISO with the updated converter.',
   'rc.issue.chdNoTracks': 'CHD has no CD track list.',
@@ -154,6 +155,7 @@ const RU: Dict = {
   'rc.issue.chdZstd': 'Сжатие Zstandard ({codec}): старые ядра (например, сборки ArkOS для R36S) могут его не прочитать. На устройстве не проверено.',
   'rc.issue.chdDvdForCd': 'CHD сделан как DVD/HDD, а PS1 нужен CD-CHD (chdman createcd).',
   'rc.issue.chdCdForDvd': 'PSP нужен DVD-CHD (chdman createdvd), а этот сделан как CD.',
+  'rc.issue.chdPs2IsoAsCd': 'ISO PS2 сжат как CD-CHD (createcd), а PCSX2/ARMSX2 рассчитаны на DVD-CHD (chdman createdvd). Пересоздайте.',
   'rc.issue.chdCookedTrack':
     'Дорожка 1 типа {type}, без сырых секторов по 2352 байта. PCSX ReARMed (основное ядро PS1 на R36S) такой CHD не прочитает. Пересоздайте из .bin/.cue или из ISO обновлённым конвертером.',
   'rc.issue.chdNoTracks': 'В CHD нет списка CD-дорожек.',

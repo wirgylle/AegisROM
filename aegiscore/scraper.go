@@ -40,7 +40,7 @@ var libretroThumbnailsBase = "https://thumbnails.libretro.com"
 
 // libretroIndexRetryAfter — сколько не повторять загрузку индекса после сетевой ошибки,
 // чтобы пакетная сверка не ждала таймаут на каждом роме.
-const libretroIndexRetryAfter = 2 * time.Minute
+const libretroIndexRetryAfter = 5 * time.Minute
 
 // libretroIndexTimeout — список обложек больших систем (PS1, FBNeo) весит мегабайты,
 // 20 секунд на медленном канале не хватало, и вся консоль считалась «не найденной».
@@ -140,6 +140,16 @@ type TitleMatch struct {
 	Score      float64 // сходство 0..1 (1 для точного совпадения)
 	Reason     string  // почему не найдено (пусто, если найдено)
 	ReasonCode string  // MissNoSystem / MissNoTitle / MissNetwork / MissNotInDB; пусто, если найдено
+	// Probed — ссылки, проверенные напрямую, когда список не загрузился (иначе nil).
+	// Probed: URLs checked directly when the list did not load (nil otherwise).
+	Probed *LibretroMedia
+}
+
+func describeIndexErr(err error) string {
+	if _, ok := err.(IndexLoadError); ok {
+		return err.Error()
+	}
+	return DescribeNetError(err)
 }
 
 // MatchLibretroTitle ищет название рома в индексе обложек Libretro и объясняет, если не нашёл.
@@ -161,12 +171,19 @@ func MatchLibretroRom(libretroSystem, fileStem, cleanTitle, compKey, preferredRe
 	}
 	entries, err := LoadLibretroIndex(libretroSystem)
 	if err != nil {
-		code := MissNetwork
 		if se, ok := err.(httpStatusError); ok && se.code == http.StatusNotFound {
 			// Такой папки/репозитория у Libretro нет: консоль не поддерживается, это не сеть.
-			code = MissNoSystem
+			return TitleMatch{Reason: "у Libretro нет картинок для «" + libretroSystem + "»", ReasonCode: MissNoSystem}
 		}
-		return TitleMatch{Reason: "индекс Libretro недоступен: " + err.Error(), ReasonCode: code}
+		// Списка нет, но картинку с точным именем файла можно проверить напрямую на
+		// raw.githubusercontent.com (без лимита GitHub API). После переименования по DAT
+		// (Redump/No-Intro) имя файла рома совпадает с именем картинки.
+		// No list, but an image with the exact file name can be checked directly on
+		// raw.githubusercontent.com (no GitHub API quota). After a DAT rename the names match.
+		if media, name := ProbeLibretroByFileName(libretroSystem, fileStem); name != "" {
+			return TitleMatch{FileName: name, Source: TitleSourceLibretroExact, Score: 1, Probed: &media}
+		}
+		return TitleMatch{Reason: "индекс Libretro недоступен (нет связи): " + describeIndexErr(err), ReasonCode: MissNetwork}
 	}
 	if len(entries) == 0 {
 		return TitleMatch{Reason: "индекс Libretro для «" + libretroSystem + "» пуст", ReasonCode: MissNoSystem}

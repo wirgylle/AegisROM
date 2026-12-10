@@ -2,7 +2,7 @@
 // BIOS folder on disk via the File System Access API: walk, hash, copy.
 import { md5Hex } from './md5';
 import { calculateCRC32 } from './hasher';
-import { buildBiosReport, biosFilesForConsoles, type ScannedBiosFile } from './biosCheck';
+import { buildBiosReport, biosDestPathForProfile, biosFilesForConsoles, type ScannedBiosFile } from './biosCheck';
 import { normalizeBiosConsoleKey } from '../data/bios/biosGuide';
 import { checkOrRequestHandlePermission, loadDirectoryHandleRecord } from './persistentHandles';
 
@@ -191,10 +191,38 @@ export async function copyBiosIntoBuild(
   }
   if (perm !== 'granted') return { copied: 0, dir, skipped: 'noAccess' };
   const keys = Array.from(new Set(consoleShorts.map(normalizeBiosConsoleKey)));
-  const list = biosFilesForConsoles(buildBiosReport(cache.files), keys);
+  const list = biosFilesForConsoles(buildBiosReport(cache.files), keys).map((it) => ({
+    ...it,
+    to: biosDestPathForProfile(profileId, it),
+  }));
   if (list.length === 0) return { copied: 0, dir, skipped: 'nothing' };
   let destRoot = targetRoot;
   for (const seg of dir.split('/').filter(Boolean)) destRoot = await destRoot.getDirectoryHandle(seg, { create: true });
   const copied = await copyBiosFiles(rec.handle, destRoot, list);
   return { copied, dir };
+}
+
+/**
+ * BIOS для запуска во внешнем эмуляторе: папка BIOS на диске и проверенные файлы консоли.
+ * Без запроса разрешения и без чтения байтов: Go сам копирует файлы в папку эмулятора.
+ * dir = null — папка BIOS не выбрана или это не путь на диске (браузер).
+ * BIOS for an external emulator launch: the BIOS folder on disk and the console's verified files.
+ * No permission prompt and no byte reads: Go copies the files into the emulator folder itself.
+ */
+export async function getBiosLaunchInfo(
+  consoleShort: string
+): Promise<{ dir: string | null; files: { from: string; to: string }[] }> {
+  const cache = loadBiosScanCache();
+  const files = cache
+    ? biosFilesForConsoles(buildBiosReport(cache.files), [normalizeBiosConsoleKey(consoleShort)]).map(({ from, to }) => ({ from, to }))
+    : [];
+  let dir: string | null = null;
+  try {
+    const rec = await loadDirectoryHandleRecord(BIOS_HANDLE_KEY);
+    const h: any = rec?.handle;
+    dir = h && h.__aegisNativeFs && typeof h.path === 'string' && h.path ? h.path : null;
+  } catch {
+    dir = null;
+  }
+  return { dir, files };
 }

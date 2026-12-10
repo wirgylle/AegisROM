@@ -96,6 +96,7 @@ Tools are in three sections: **Library** (your main collection), **Flash drive /
 - What to do: choose what to run on, which kinds to download (box art, screenshot, logo, video) and the order of sources.
 - Sources, top to bottom: a ready folder of another program (Skraper, ES-DE, Batocera, RetroBat), Libretro (free, no account, no video), ScreenScraper (without login with the guest daily limit, or with a screenscraper.fr login and your account limit). If a source finds nothing, the next one is tried.
 - What you get: files in the media folder of your storage layout and a summary: how many were written, how many had nothing new, where writing failed and why.
+- If a source does not answer, the log gives the reason ("no connection" with the detail: timeout, DNS, certificate, GitHub quota of 60 requests per hour, "the AegisROM core did not answer") and checks the hosts from this PC: api.github.com, raw.githubusercontent.com, thumbnails.libretro.com, api.screenscraper.fr. "Not in the database" means the connection worked but the source has no such game. Until the Libretro list loads, ROMs named by DAT (Redump/No-Intro) are looked up by exact file name directly on GitHub.
 
 **Media in folders.**
 - Finds covers, videos and manuals already on disk (next to ROMs, in Skraper folders) without a new scan.

@@ -48,6 +48,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { GameInspectorCoverVideo } from './GameInspectorCoverVideo';
+import { ConsoleLogoChip } from './ConsolePlaceholder';
 import { MediaVersionsPanel, type MediaVersionsView } from './MediaVersionsPanel';
 import { GameMediaGallery, type GameMediaItem } from './GameMediaGallery';
 import { GAME_MEDIA_KINDS, GAME_MEDIA_LABELS, type GameMediaKind } from '../utils/gameMediaKinds';
@@ -72,6 +73,7 @@ import { requestBuildStop } from '../utils/buildQueue';
 import {
   EnvironmentEmulatorsTab,
   resolvePriorityEmulatorForConsole,
+  normalizeConsoleKeyForEmulator,
 } from './EnvironmentEmulatorsTab';
 import {
   BUILTIN_EXTENDED_GAMES,
@@ -155,6 +157,7 @@ import {
 import { describeScope, type ScopeOperation } from '../utils/operationScope';
 import { markProcessed } from '../utils/operationScopeStore';
 import { PortLaunchDialog, type PortLaunchTarget } from './PortLaunchDialog';
+import { GameLaunchIssueDialog, type GameLaunchIssue } from './GameLaunchIssueDialog';
 import { PortsTidyModal, type PortsTidyApi } from './PortsTidyModal';
 import {
   SUPPORTED_LANGUAGES,
@@ -210,7 +213,8 @@ import { loadAppSettings, subscribeAppSettings } from '../utils/appSettings';
 import { resolveQuickTestCore, pickCueDataTrack, pickBiosForRegion, fileExt } from '../utils/quickTest';
 import type { LocatedRom } from '../utils/romLocate';
 import { nativePathOf } from '../utils/nativeFs';
-import { getVerifiedBiosFiles } from '../utils/biosScan';
+import { getVerifiedBiosFiles, getBiosLaunchInfo } from '../utils/biosScan';
+import { biosNeedForLaunch, type LaunchIssueCode } from '../utils/emulatorLaunch';
 import { BufferPreviewList, BufferRunButton } from './BufferPreviewList';
 import type { BufferActionKind, BufferExistingPolicy } from '../utils/bufferConflicts';
 import { logLevelOf } from '../utils/logLevel';
@@ -1790,6 +1794,16 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     return list;
   }, [enrichedGamesSource, sidebarGroupBy, t, activeCollator]);
 
+  // Подсказка с полным названием консоли у списка категорий. position: fixed, чтобы её не обрезал
+  // список с прокруткой. / Full console name tooltip for the category list; fixed so the scrolling list
+  // does not clip it.
+  const [sidebarTip, setSidebarTip] = useState<{ text: string; top: number; left: number } | null>(null);
+  const showSidebarTip = useCallback((el: HTMLElement, text: string) => {
+    const r = el.getBoundingClientRect();
+    setSidebarTip({ text, top: r.top + r.height / 2, left: r.right + 8 });
+  }, []);
+  const hideSidebarTip = useCallback(() => setSidebarTip(null), []);
+
   // Принадлежность к коллекциям и сериям по всей Библиотеке (только когда фильтр включён).
   // Collection and series membership over the whole Library (only while the filter is on).
   // Галочки обновляются сразу, а пересчёт списка идёт следом. / Checkboxes update at once, the list follows.
@@ -2089,6 +2103,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   const [portMasterOpen, setPortMasterOpen] = useState(false);
   // Окно «Запуск на ПК» для порта и «Порядок в папке портов». / The port PC launch and ports tidy windows.
   const [portLaunch, setPortLaunch] = useState<PortLaunchTarget | null>(null);
+  // Проблема запуска во внешнем эмуляторе (нет эмулятора, рома, BIOS). / An external launch problem.
+  const [launchIssue, setLaunchIssue] = useState<
+    (GameLaunchIssue & { retry: (o?: { force?: boolean; allowPick?: boolean }) => Promise<void> }) | null
+  >(null);
   const [portsTidyOpen, setPortsTidyOpen] = useState(false);
   useEffect(() => {
     if (previewTab !== 'library') setPortMasterOpen(false);
@@ -2605,6 +2623,13 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       starredEmulatorsByConsole
     );
     const activeEmuName = `${resolvedEmu.option.name.split(' (')[0]} ★`;
+    // Эмулятор отмечен ★ для консоли в «Эмуляторы и BIOS»: в десктопе главная кнопка запускает его,
+    // встроенное ядро остаётся ссылкой «в окне». / A ★ emulator for the console: on desktop the main
+    // button starts it; the built-in core stays as an "in the window" link.
+    const preferExternal = Boolean(
+      isNativeDesktopHost &&
+        starredEmulatorsByConsole[normalizeConsoleKeyForEmulator(selectedGame.consoleShort)]
+    );
 
     const hasMultiDisc = Boolean(selectedGame.discs && selectedGame.discs.length > 1);
     const activeDiscObj =
@@ -2623,65 +2648,110 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         });
         return;
       }
-      const targetRom = activeDiscObj
-        ? activeDiscObj.cleanFile || activeDiscObj.oldFile
-        : hasMultiDisc && selectedGame.m3uFileName
-        ? selectedGame.m3uFileName
+      // Многодисковая игра без выбранного диска: эмулятору — первый диск (и .m3u, если он есть на
+      // диске: RetroArch и DuckStation меняют диски по нему). PCSX2 .m3u не понимает.
+      // A multi-disc game with no disc picked: the first disc (plus the .m3u when it is on disk:
+      // RetroArch and DuckStation switch discs from it). PCSX2 does not read .m3u.
+      const launchDisc = activeDiscObj || (hasMultiDisc && selectedGame.discs ? selectedGame.discs[0] : null);
+      const launchSrc: any = launchDisc || selectedGame;
+      const targetRom = launchDisc
+        ? launchDisc.cleanFile || launchDisc.oldFile
         : selectedGame.oldFile || selectedGame.cleanFile;
-      const targetRelPath = activeDiscObj
-        ? activeDiscObj.relativePath || ''
+      const targetRelPath = launchDisc
+        ? launchDisc.relativePath || ''
         : selectedGame.relativePath || '';
       if (isNativeDesktopHost) {
-        onAddLog?.(
-          `▶ ${tf('insp.launchLog', {
-            title: selectedGame.title,
-            rom: targetRom,
-            emu: resolvedEmu.option.name,
-          })}`
-        );
-        try {
-          const resp = await fetch('/api/native/emulators/launch', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              consoleCode: selectedGame.consoleShort,
-              emulatorId: resolvedEmu.option.id,
-              exePath: resolvedEmu.exePath,
-              coreFile: resolvedEmu.option.isUniversalRetroArch
-                ? resolvedEmu.option.coreOrBinary
-                : '',
-              romFileName: targetRom,
-              relativePath: targetRelPath,
-              libraryPath: effectiveLibraryPath,
-              sdCardPath: selectedFolderName || '',
-              isRetroArch: Boolean(resolvedEmu.option.isUniversalRetroArch),
-            }),
-          });
-          const data = await resp.json();
-          if (data && data.ok) {
-            updateLiveTaskProgress(
-              false,
-              100,
-              `✔ ${tf('insp.launchOk', {
-                pid: data.pid,
-                title: selectedGame.title,
-                emu: resolvedEmu.option.name,
-              })}`
-            );
-            onAddLog?.(
-              `✔ ${tf('insp.launchOkLog', {
-                pid: data.pid,
-                cmd: data.commandLine,
-              })}`
-            );
-          } else {
-            const errTxt = data?.error || t('insp.launchErrNotFound');
-            updateLiveTaskProgress(false, 0, `⚠ ${errTxt}`);
-            onAddLog?.(`⚠ ${tf('insp.launchCancelled', { err: errTxt })}`);
+        const runLaunch = async (opts: { force?: boolean; allowPick?: boolean } = {}) => {
+          // Файл рома по пути из базы: тот же поиск, что у «Запуска» в окне (без повторного выбора).
+          // The ROM file by the database path: the same lookup as the in-window Play (no re-picking).
+          let romPath = nativePathOf(launchSrc.fileObj) || '';
+          if (!romPath && onResolveRomForLaunch) {
+            const found = await onResolveRomForLaunch({
+              relativePath: targetRelPath || targetRom,
+              altNames: [launchSrc.cleanFile, launchSrc.oldFile].filter((n: unknown): n is string => Boolean(n)),
+              parentHandle: launchSrc.parentHandle,
+            });
+            romPath = (found && nativePathOf(found.file)) || '';
           }
-        } catch (err) {
-          onAddLog?.(`⛔ ${tf('insp.launchProcessErr', { err: String(err) })}`);
-        }
+          const m3uPath =
+            hasMultiDisc && !activeDiscObj && selectedGame.m3uFileName && romPath
+              ? romPath.replace(/[^\\/]+$/, selectedGame.m3uFileName)
+              : '';
+          const biosNeed = biosNeedForLaunch(selectedGame.consoleShort, resolvedEmu.option.name);
+          const bios =
+            biosNeed === 'none' ? { dir: null, files: [] } : await getBiosLaunchInfo(selectedGame.consoleShort);
+          onAddLog?.(
+            `▶ ${tf('insp.launchLog', {
+              title: selectedGame.title,
+              rom: romPath || targetRom,
+              emu: resolvedEmu.option.name,
+            })}`
+          );
+          try {
+            const resp = await fetch('/api/native/emulators/launch', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                consoleCode: selectedGame.consoleShort,
+                emulatorId: resolvedEmu.option.id,
+                exePath: resolvedEmu.exePath,
+                coreFile: resolvedEmu.option.isUniversalRetroArch
+                  ? resolvedEmu.option.coreOrBinary
+                  : '',
+                romFileName: targetRom,
+                relativePath: targetRelPath,
+                libraryPath: libraryDiskPath || effectiveLibraryPath,
+                sdCardPath: selectedFolderName || '',
+                isRetroArch: Boolean(resolvedEmu.option.isUniversalRetroArch),
+                romPath,
+                m3uPath,
+                biosDir: bios.dir || '',
+                biosFiles: bios.files,
+                biosRequired: biosNeed === 'required',
+                force: Boolean(opts.force),
+                allowPick: Boolean(opts.allowPick),
+              }),
+            });
+            const data = await resp.json();
+            if (data && data.ok) {
+              setLaunchIssue(null);
+              if (Array.isArray(data.biosCopied) && data.biosCopied.length) {
+                onAddLog?.(tf('gl.log.biosCopied', { files: data.biosCopied.join(', ') }));
+              }
+              updateLiveTaskProgress(
+                false,
+                100,
+                `✔ ${tf('insp.launchOk', {
+                  pid: data.pid,
+                  title: selectedGame.title,
+                  emu: resolvedEmu.option.name,
+                })}`
+              );
+              onAddLog?.(
+                `✔ ${tf('insp.launchOkLog', {
+                  pid: data.pid,
+                  cmd: data.commandLine,
+                })}`
+              );
+            } else {
+              const errTxt = data?.error || t('insp.launchErrNotFound');
+              onAddLog?.(tf('gl.log.issue', { title: selectedGame.title, err: errTxt }));
+              setLaunchIssue({
+                code: (data?.code as LaunchIssueCode) || 'start_failed',
+                title: selectedGame.title,
+                console: selectedGame.consoleShort.toUpperCase(),
+                emu: resolvedEmu.option.name.split(' (')[0],
+                error: errTxt,
+                biosDir: data?.biosDir,
+                tried: Array.isArray(data?.tried) ? data.tried : undefined,
+                retry: runLaunch,
+              });
+            }
+          } catch (err) {
+            onAddLog?.(`⛔ ${tf('insp.launchProcessErr', { err: String(err) })}`);
+          }
+        };
+        await runLaunch();
         return;
       }
 
@@ -2850,9 +2920,11 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     const playButtonEl = (wide: boolean) => (
       <button
         type="button"
-        onClick={qtCore ? handleQuickTest : handleLaunchGame}
+        onClick={qtCore && !preferExternal ? handleQuickTest : handleLaunchGame}
         title={
-          qtCore
+          preferExternal
+            ? `${t('insp.launchExternalHint')}: ${resolvedEmu.exePath}`
+            : qtCore
             ? tf('qt.buttonHint', { core: qtCore.label })
             : `${tf('qt.unsupported', { console: selectedGame.consoleShort })} (${activeEmuName})`
         }
@@ -2861,7 +2933,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       >
         <Play className="w-4 h-4 fill-white shrink-0" />
         <span className="truncate">
-          {qtCore
+          {preferExternal
+            ? tf('gl.externalMain', { emu: activeEmuName })
+            : qtCore
             ? t('qt.button')
             : isNativeDesktopHost
             ? t('insp.launchNative')
@@ -3112,9 +3186,11 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             {qtCore && (
               <button
                 type="button"
-                onClick={handleLaunchGame}
+                onClick={preferExternal ? handleQuickTest : handleLaunchGame}
                 title={
-                  isNativeDesktopHost
+                  preferExternal
+                    ? tf('qt.buttonHint', { core: qtCore.label })
+                    : isNativeDesktopHost
                     ? `${t('insp.launchExternalHint')}: ${resolvedEmu.exePath}`
                     : `${t('insp.launchCmd')}: ${selectedGame.title}`
                 }
@@ -3122,7 +3198,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               >
                 <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">
-                  {isNativeDesktopHost
+                  {preferExternal
+                    ? t('gl.inWindow')
+                    : isNativeDesktopHost
                     ? tf('insp.launchExternal', { emu: activeEmuName })
                     : t('insp.launchCmd')}
                 </span>
@@ -3497,7 +3575,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                 ))}
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto space-y-0.5 pr-1">
+              <div className="flex-1 min-h-0 overflow-y-auto space-y-0.5 pr-1" onScroll={sidebarTip ? hideSidebarTip : undefined} data-testid="sidebar-cats">
                 <button
                   onClick={() => {
                     startUiTransition(() => {
@@ -3547,9 +3625,21 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                         ? 'bg-accent-soft dark:bg-accent-soft-dark text-accent dark:text-accent-dark font-semibold'
                         : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                     }`}
-                    title={grp.label}
+                    title={sidebarGroupBy === 'console' ? undefined : grp.label}
+                    aria-label={`${grp.label}: ${grp.count}`}
+                    data-sidebar-key={grp.key}
+                    onMouseEnter={sidebarGroupBy === 'console' ? (e) => showSidebarTip(e.currentTarget, grp.label) : undefined}
+                    onMouseLeave={sidebarGroupBy === 'console' ? hideSidebarTip : undefined}
+                    onFocus={sidebarGroupBy === 'console' ? (e) => showSidebarTip(e.currentTarget, grp.label) : undefined}
+                    onBlur={sidebarGroupBy === 'console' ? hideSidebarTip : undefined}
                   >
-                    <span className="truncate">{grp.label}</span>
+                    {sidebarGroupBy === 'console' ? (
+                      // Логотип вместо длинного названия, полное имя — во всплывающей подсказке.
+                      // A logo instead of the long name, the full name is in the hover tooltip.
+                      <ConsoleLogoChip consoleShort={grp.key} className="h-6 w-[112px]" />
+                    ) : (
+                      <span className="truncate">{grp.label}</span>
+                    )}
                     <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums ml-1.5">
                       {grp.count}
                     </span>
@@ -3557,6 +3647,17 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                 ))}
               </div>
             </div>
+
+            {sidebarTip && (
+              <div
+                role="tooltip"
+                data-testid="sidebar-console-tip"
+                className="fixed z-[60] -translate-y-1/2 pointer-events-none max-w-[280px] rounded-md bg-slate-900 dark:bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-white dark:text-slate-900 shadow-lg"
+                style={{ top: sidebarTip.top, left: sidebarTip.left }}
+              >
+                {sidebarTip.text}
+              </div>
+            )}
 
             {/* Каталог PortMaster: внизу левой колонки, открывается в Библиотеке. */}
             {/* PortMaster catalog: at the bottom of the left column, opens in the Library. */}
@@ -5574,6 +5675,25 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             setEnvInitialSubTab('bios');
             setPreviewTab('env');
           }}
+        />
+      )}
+
+      {launchIssue && (
+        <GameLaunchIssueDialog
+          issue={launchIssue}
+          onClose={() => setLaunchIssue(null)}
+          onOpenEmulators={() => {
+            setLaunchIssue(null);
+            setEnvInitialSubTab('emulators');
+            setPreviewTab('env');
+          }}
+          onOpenBios={() => {
+            setLaunchIssue(null);
+            setEnvInitialSubTab('bios');
+            setPreviewTab('env');
+          }}
+          onRunAnyway={() => void launchIssue.retry({ force: true })}
+          onPickFile={() => void launchIssue.retry({ allowPick: true })}
         />
       )}
 
