@@ -12,6 +12,8 @@ export interface PortLaunchTarget {
   /** Путь скрипта от корня ромов: ports/<имя>.sh. / The script path from the ROM root. */
   relativePath: string;
   romFileName?: string;
+  /** Абсолютные пути-кандидаты скрипта (portLaunchCandidates). / Absolute script candidates. */
+  paths?: string[];
 }
 
 interface PortLaunchResponse {
@@ -20,6 +22,8 @@ interface PortLaunchResponse {
   engine?: 'godot' | 'love' | '';
   emulatorId?: string;
   scriptPath?: string;
+  /** Где Go искал скрипт (not-found). / Where Go looked for the script. */
+  checked?: string[];
   commandLine?: string;
   error?: string;
 }
@@ -61,6 +65,7 @@ export const PortLaunchDialog: React.FC<PortLaunchDialogProps> = ({
         body: JSON.stringify({
           relativePath: target.relativePath,
           romFileName: target.romFileName || '',
+          paths: target.paths || [],
           libraryPath,
         }),
       });
@@ -167,7 +172,22 @@ export const PortLaunchDialog: React.FC<PortLaunchDialogProps> = ({
       </div>
     );
   } else if (res?.code === 'not-found') {
-    body = <p data-testid="port-launch-missing">{t('pl.notFound')}</p>;
+    body = (
+      <div className="space-y-2" data-testid="port-launch-missing">
+        <p>{tf('pl.notFoundFile', { file: target.romFileName || target.relativePath.split('/').pop() || '?' })}</p>
+        {res.checked && res.checked.length > 0 && (
+          <div>
+            <p className="text-slate-500 dark:text-slate-400">{t('pl.checked')}</p>
+            <ul className="mt-1 max-h-32 overflow-auto font-mono text-[11px] break-all" data-testid="port-launch-checked">
+              {res.checked.slice(0, 8).map((p) => (
+                <li key={p}>{p}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <p>{t('pl.notFound')}</p>
+      </div>
+    );
   } else if (res) {
     body = <p className="text-rose-600">{tf('pl.err', { err: res.error || res.code || '?' })}</p>;
   }

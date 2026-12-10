@@ -213,6 +213,10 @@ import { loadAppSettings, subscribeAppSettings } from '../utils/appSettings';
 import { resolveQuickTestCore, pickCueDataTrack, pickBiosForRegion, fileExt } from '../utils/quickTest';
 import type { LocatedRom } from '../utils/romLocate';
 import { nativePathOf } from '../utils/nativeFs';
+import { portLaunchCandidates } from '../utils/portsFolder';
+import { nativeDirPath as nativeFolderPath } from '../utils/romLocate';
+import { layoutDir } from '../core/storage';
+import { loadDirectoryHandleRecord } from '../utils/persistentHandles';
 import { getVerifiedBiosFiles, getBiosLaunchInfo } from '../utils/biosScan';
 import { biosNeedForLaunch, type LaunchIssueCode } from '../utils/emulatorLaunch';
 import { BufferPreviewList, BufferRunButton } from './BufferPreviewList';
@@ -327,6 +331,8 @@ export interface UnifiedGameRow {
   // The port is installed into <library>/ports/ (install time and library folder name).
   portMasterInstalledAt?: string;
   portMasterRootName?: string;
+  // Абсолютный путь скрипта порта на диске после установки (своё окно/Edge). / Absolute script path after install.
+  portMasterScriptPath?: string;
   discNumber?: number;
   discCount?: number;
   isMultiDisc?: boolean;
@@ -1032,6 +1038,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           at: r.portMasterInstalledAt,
           relativePath: r.relativePath || '',
           rootName: r.portMasterRootName,
+          scriptPath: r.portMasterScriptPath,
         };
       }
     }
@@ -1082,6 +1089,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
           portMasterDataPath: port.requiredDataTargetPath,
           portMasterInstalledAt: new Date().toISOString(),
           portMasterRootName: rootName,
+          portMasterScriptPath: res.scriptPath || undefined,
           status: t('pm.install.installedStatus'),
         };
         const rows = existing
@@ -2103,6 +2111,36 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   const [portMasterOpen, setPortMasterOpen] = useState(false);
   // Окно «Запуск на ПК» для порта и «Порядок в папке портов». / The port PC launch and ports tidy windows.
   const [portLaunch, setPortLaunch] = useState<PortLaunchTarget | null>(null);
+  // Окно запуска порта на ПК: абсолютные пути-кандидаты скрипта (записанный при установке, файл скана,
+  // корни базы). Раньше Go получал только имя папки и не находил только что установленный порт.
+  // The PC port launch window: absolute script candidates (saved at install, scanned file, library roots).
+  // Go used to get only the folder name and missed a freshly installed port.
+  const openPortLaunch = async (row: {
+    title: string;
+    relativePath?: string;
+    oldFile?: string;
+    fileObj?: unknown;
+    portMasterScriptPath?: string;
+  }) => {
+    const roots: string[] = [nativeFolderPath(layoutDir('roms')), libraryDiskPath];
+    try {
+      const rec = await loadDirectoryHandleRecord('library_root');
+      roots.push(nativeFolderPath(rec?.handle));
+    } catch {}
+    const relativePath = row.relativePath || `ports/${row.oldFile || ''}`;
+    setPortLaunch({
+      title: row.title,
+      relativePath,
+      romFileName: row.oldFile,
+      paths: portLaunchCandidates({
+        scriptPath: row.portMasterScriptPath,
+        filePath: nativePathOf(row.fileObj) || '',
+        relativePath,
+        romFileName: row.oldFile,
+        roots,
+      }),
+    });
+  };
   // Проблема запуска во внешнем эмуляторе (нет эмулятора, рома, BIOS). / An external launch problem.
   const [launchIssue, setLaunchIssue] = useState<
     (GameLaunchIssue & { retry: (o?: { force?: boolean; allowPick?: boolean }) => Promise<void> }) | null
@@ -2641,11 +2679,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       // Порт PortMaster: не эмулятор и не «укажите файл», а окно запуска на ПК (Godot/LÖVE или объяснение).
       // A PortMaster port: no emulator and no file picker, the PC launch window instead.
       if (isPortRow(selectedGame)) {
-        setPortLaunch({
-          title: selectedGame.title,
-          relativePath: selectedGame.relativePath || `ports/${selectedGame.oldFile}`,
-          romFileName: selectedGame.oldFile,
-        });
+        void openPortLaunch(selectedGame);
         return;
       }
       // Многодисковая игра без выбранного диска: эмулятору — первый диск (и .m3u, если он есть на
@@ -3298,13 +3332,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               <button
                 type="button"
                 data-testid="port-run-on-pc"
-                onClick={() =>
-                  setPortLaunch({
-                    title: selectedGame.title,
-                    relativePath: selectedGame.relativePath || `ports/${selectedGame.oldFile}`,
-                    romFileName: selectedGame.oldFile,
-                  })
-                }
+                onClick={() => void openPortLaunch(selectedGame)}
                 className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 px-2.5 py-1.5 rounded-lg font-bold text-[11px] cursor-pointer"
               >
                 ▶ {t('pl.button')}
@@ -3739,10 +3767,11 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
                 onCatalogLoaded={setPortMasterCatalog}
                 onAddLog={onAddLog}
                 onRunPort={(port, info) =>
-                  setPortLaunch({
+                  void openPortLaunch({
                     title: port.title,
                     relativePath: info.relativePath,
-                    romFileName: info.relativePath.split('/').pop() || `${port.slug}.sh`,
+                    oldFile: info.relativePath.split('/').pop() || `${port.slug}.sh`,
+                    portMasterScriptPath: info.scriptPath,
                   })
                 }
                 onTidyPorts={portsTidy ? () => setPortsTidyOpen(true) : undefined}
@@ -5701,7 +5730,7 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         <PortLaunchDialog
           target={portLaunch}
           isNative={!!isNativeDesktopHost}
-          libraryPath={effectiveLibraryPath}
+          libraryPath={libraryDiskPath || effectiveLibraryPath}
           onClose={() => setPortLaunch(null)}
           onAddLog={onAddLog}
           onEmulatorPathSaved={(id, exe) =>

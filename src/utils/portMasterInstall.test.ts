@@ -280,6 +280,8 @@ test('нативное окно: ставит Go, окно опрашивает 
     pollMs: 1,
   });
   assert.equal(res.relativePath, 'ports/Game.sh');
+  // Абсолютный путь скрипта для запуска на ПК. / Absolute script path for the PC launch.
+  assert.equal(res.scriptPath, 'D:/Roms/ports/Game.sh');
   assert.equal(res.files, 4);
   assert.ok(seen.some((p) => p.phase === 'download' && p.pct === 50));
   assert.ok(seen.some((p) => p.phase === 'unpack' && p.pct === 75));

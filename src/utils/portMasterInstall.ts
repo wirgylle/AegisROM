@@ -25,6 +25,13 @@ export interface PortInstallResult {
   /** Путь от корня библиотеки, как relativePath у ромов. / Path from the library root, like ROM relativePath. */
   relativePath: string;
   dataFiles: number;
+  /**
+   * Абсолютный путь скрипта на диске (только своё окно и Edge: папка из Go). По нему запуск находит
+   * порт сразу после установки, не угадывая корень библиотеки.
+   * Absolute script path on disk (native window and Edge only: a Go folder). The launch finds the port
+   * right after install by it, without guessing the library root.
+   */
+  scriptPath?: string;
 }
 
 /**
@@ -197,6 +204,13 @@ export function nativeDirPath(dir: any): string | null {
   return dir && dir.__aegisNativeFs && typeof dir.path === 'string' && dir.path ? dir.path : null;
 }
 
+/** Склеить путь на диске, не меняя разделитель корня. / Join a disk path keeping the root's separator. */
+export function joinDiskPath(dir: string, rel: string): string {
+  const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/';
+  const tail = rel.split(/[\\/]+/).filter(Boolean).join(sep);
+  return dir.replace(/[\\/]+$/, '') + sep + tail;
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -314,10 +328,12 @@ export async function installPortMasterPort(opts: {
 
   const launcherName = launcher || `${slug}.sh`;
   onProgress?.({ phase: 'done', pct: 100 });
+  const portsPath = nativeDirPath(portsDir);
   return {
     files,
     launcher: launcherName,
     relativePath: `${PORTS_DIR_NAME}/${launcherName}`,
     dataFiles,
+    ...(portsPath ? { scriptPath: joinDiskPath(portsPath, launcherName) } : {}),
   };
 }
