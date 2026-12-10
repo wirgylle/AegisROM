@@ -246,6 +246,19 @@ func ListGameMedia(romPath string) []GameMediaFile {
 	seen := map[string]bool{}
 	for _, base := range bases {
 		dirs := []string{"images", "marquees", "videos", "manuals"}
+		// Папки видов прямо в папке медиа базы (media/<битность>/<консоль>/boxes, screenshot, wheels…),
+		// как их кладут Skraper, «Разбор доп. файлов» и скраппер. Раньше здесь читались только
+		// images/videos/manuals/marquees, и полный вид игры показывал одну картинку и одно видео.
+		// Kind folders right in the library media folder (boxes, screenshot, wheels…). Only
+		// images/videos/manuals/marquees used to be read, so the game view showed one image and one video.
+		if top, err := os.ReadDir(base); err == nil {
+			for _, e := range top {
+				low := strings.ToLower(e.Name())
+				if e.IsDir() && gameMediaDirKind[low] != "" && !gmLayout[low] {
+					dirs = append(dirs, e.Name())
+				}
+			}
+		}
 		for c := range gmContainer {
 			entries, err := os.ReadDir(filepath.Join(base, c))
 			if err != nil {

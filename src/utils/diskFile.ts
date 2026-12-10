@@ -92,3 +92,42 @@ export async function copyFileHandle(src: any, dir: any, name: string): Promise<
     throw e;
   }
 }
+
+const normDiskPath = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+
+/**
+ * Один ли это файл или папка на диске (Go, os.SameFile). null — не нативные handle'ы.
+ * Пути сравниваются без регистра: на Windows так и есть, а ошибка в сторону «тот же» лишь оставляет файл.
+ * Is this the same file or folder on disk (Go, os.SameFile). null: not native handles.
+ * Paths compare case-insensitively: true on Windows, and erring towards "same" only keeps a file.
+ */
+export async function diskIdentical(a: any, b: any): Promise<boolean | null> {
+  if (!isDiskHandle(a) || !isDiskHandle(b)) return null;
+  if (normDiskPath(a.path) === normDiskPath(b.path)) return true;
+  try {
+    const data = await vfsCall(`identical?a=${qp(a.path)}&b=${qp(b.path)}`);
+    return Boolean(data?.identical);
+  } catch {
+    // Не удалось спросить — считаем «тем же»: ничего не удалим. / Could not ask: treat as the same, nothing gets deleted.
+    return true;
+  }
+}
+
+/**
+ * В корзину через Go. true — файл в корзине; false — не нативный handle (корзины нет).
+ * Ошибка корзины бросается: насовсем вместо корзины ничего не удаляется.
+ * To the Recycle Bin through Go. true: trashed; false: not a native handle (no Recycle Bin).
+ * A Recycle Bin error is thrown: nothing is deleted for good instead.
+ */
+export async function diskTrashFile(h: any): Promise<boolean> {
+  if (!isDiskHandle(h)) return false;
+  const resp = await fetch('/api/native/romcheck/trash', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paths: [h.path] }),
+  });
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok || !data?.ok) throw new Error(data?.error || `trash: HTTP ${resp.status}`);
+  return true;
+}

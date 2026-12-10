@@ -190,3 +190,53 @@ func TestGameMediaSingleFolderMirror(t *testing.T) {
 		}
 	}
 }
+
+// Папки видов (как у Skraper) прямо в media/<битность>/<консоль>: полный вид игры показывает все,
+// а не только images/ и videos/ (жалоба 2026-12-10: из 8–10 файлов PS2 видны были два).
+// Kind folders (Skraper-style) right in media/<bits>/<console>: the game view lists them all.
+func TestGameMediaSingleFolderKindDirs(t *testing.T) {
+	root := t.TempDir()
+	romDir := filepath.Join(root, "roms", "6_128bit", "ps2")
+	mediaDir := filepath.Join(root, "media", "6_128bit", "ps2")
+	if err := os.WriteFile(filepath.Join(root, "aegisrom-layout.json"), []byte(`{"app":"AegisROM","layout":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const g = "God of War (USA)"
+	files := map[string]string{
+		filepath.Join(romDir, g+".iso"):                          "boxart",
+		filepath.Join(mediaDir, "boxes", g+".png"):               "boxart",
+		filepath.Join(mediaDir, "box3d", g+".png"):               "box3d",
+		filepath.Join(mediaDir, "screenshot", g+".png"):          "snap",
+		filepath.Join(mediaDir, "titlescreens", g+".png"):        "title",
+		filepath.Join(mediaDir, "wheels", g+".png"):              "marquee",
+		filepath.Join(mediaDir, "fanart", g+".jpg"):              "fanart",
+		filepath.Join(mediaDir, "support", g+".png"):             "support",
+		filepath.Join(mediaDir, "images", g+".png"):              "image",
+		filepath.Join(mediaDir, "videos", g+".mp4"):              "video",
+		filepath.Join(mediaDir, "manuals", g+".pdf"):             "manual",
+		filepath.Join(mediaDir, "boxes", "Other Game (USA).png"): "",
+	}
+	for p := range files {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := map[string]bool{}
+	for _, f := range ListGameMedia(filepath.Join(romDir, g+".iso")) {
+		got[f.Kind] = true
+	}
+	for p, kind := range files {
+		if kind == "" || filepath.Dir(p) == romDir {
+			continue
+		}
+		if !got[kind] {
+			t.Errorf("kind %s (%s) not listed: %v", kind, p, got)
+		}
+	}
+	if len(got) != 10 {
+		t.Errorf("kinds: %v", got)
+	}
+}

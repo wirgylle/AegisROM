@@ -228,3 +228,36 @@ func TestVFSSameComparesBytes(t *testing.T) {
 		t.Fatalf("outside roots must be refused: %d", rec.Code)
 	}
 }
+
+// Копия файла в него же (другое написание пути) не проходит, а «same» отвечает identical, а не same:
+// иначе «Упорядочить медиа» удаляло единственный экземпляр как дубль.
+// Copying a file onto itself fails and "same" answers identical rather than same.
+func TestVFSSameFileIsNotADuplicate(t *testing.T) {
+	root := t.TempDir()
+	mux := http.NewServeMux()
+	RegisterVFSRoutes(mux, t.TempDir(), nil, VFSOptions{PickFolder: func(string) (string, error) { return root, nil }})
+	vfsDo(mux, http.MethodPost, "/api/native/vfs/pick", `{}`)
+	dir := filepath.Join(root, "media", "ps2", "boxes")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "God of War (USA).png")
+	if err := os.WriteFile(p, []byte("COVER"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	alt := filepath.Join(root, "media", "ps2", ".", "boxes", "God of War (USA).png")
+	rec := vfsDo(mux, http.MethodGet, "/api/native/vfs/same?a="+q(p)+"&b="+q(alt), "")
+	if !strings.Contains(rec.Body.String(), `"identical":true`) || strings.Contains(rec.Body.String(), `"same":true`) {
+		t.Fatalf("same file: %d %s", rec.Code, rec.Body)
+	}
+	rec = vfsDo(mux, http.MethodGet, "/api/native/vfs/identical?a="+q(filepath.Join(root, "media", "ps2"))+"&b="+q(filepath.Join(root, "media", "ps2", "boxes", "..")), "")
+	if !strings.Contains(rec.Body.String(), `"identical":true`) {
+		t.Fatalf("same folder: %d %s", rec.Code, rec.Body)
+	}
+	if rec := vfsDo(mux, http.MethodPost, "/api/native/vfs/copy?from="+q(p)+"&to="+q(alt), ""); rec.Code == http.StatusOK {
+		t.Fatalf("copy onto itself must fail: %d %s", rec.Code, rec.Body)
+	}
+	if b, err := os.ReadFile(p); err != nil || string(b) != "COVER" {
+		t.Fatalf("file damaged: %q %v", b, err)
+	}
+}

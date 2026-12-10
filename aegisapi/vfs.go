@@ -524,6 +524,14 @@ func RegisterVFSRoutes(mux *http.ServeMux, dataDir string, touch func(), opts VF
 		if !ok {
 			return
 		}
+		// Один и тот же файл на диске (тот же путь в другом написании, ссылка) — не «копия»:
+		// удалить его как дубль значит удалить единственный экземпляр.
+		// The very same file on disk (another spelling of the path, a link) is not a "copy":
+		// deleting it as a duplicate would delete the only one.
+		if sameDiskEntry(a, b) {
+			writeJSONOK(w, map[string]any{"same": false, "identical": true})
+			return
+		}
 		same, err := sameFileBytes(a, b)
 		if err != nil {
 			vfsFSError(w, err)
@@ -531,7 +539,43 @@ func RegisterVFSRoutes(mux *http.ServeMux, dataDir string, touch func(), opts VF
 		}
 		writeJSONOK(w, map[string]any{"same": same})
 	})
+
+	// Один ли это файл или папка на диске (os.SameFile: регистр, разделители, ссылки).
+	// Is this the same file or folder on disk (os.SameFile: case, separators, links).
+	mux.HandleFunc("/api/native/vfs/identical", func(w http.ResponseWriter, r *http.Request) {
+		touch()
+		a, ok := resolveQuery(w, r, "a")
+		if !ok {
+			return
+		}
+		b, ok := resolveQuery(w, r, "b")
+		if !ok {
+			return
+		}
+		writeJSONOK(w, map[string]any{"identical": sameDiskEntry(a, b)})
+	})
 }
+
+// sameDiskEntry: тот же путь или тот же объект на диске. Нет одного из них — false.
+// sameDiskEntry: the same path or the same object on disk. Either missing: false.
+func sameDiskEntry(a, b string) bool {
+	if samePath(filepath.Clean(a), filepath.Clean(b)) {
+		return true
+	}
+	sa, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	sb, err := os.Stat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(sa, sb)
+}
+
+// errSameFile: копия файла в него же. Без этой проверки «перенос» (копия + удаление источника)
+// удалял бы единственный экземпляр. / Copying a file onto itself; a move would delete the only copy.
+var errSameFile = errors.New("source and target are the same file")
 
 // sameFileBytes: одинаковый размер и одинаковые байты. / Same size and same bytes.
 func sameFileBytes(a, b string) (bool, error) {
@@ -615,6 +659,9 @@ func movePath(from, to string) error {
 }
 
 func copyFile(from, to string) error {
+	if sameDiskEntry(from, to) {
+		return errSameFile
+	}
 	in, err := os.Open(from)
 	if err != nil {
 		return err
