@@ -103,6 +103,9 @@ var libretroIndexRetryDelay = 2 * time.Second
 // Повторяем сетевые сбои и 5xx; 404 и прочие 4xx повторять бессмысленно.
 // Retry network errors and 5xx; 404 and other 4xx won't change.
 func isRetryableIndexError(err error) bool {
+	if _, ok := err.(GitHubLimitError); ok {
+		return false
+	}
 	if se, ok := err.(httpStatusError); ok {
 		return se.code >= 500
 	}
@@ -182,6 +185,11 @@ func MatchLibretroRom(libretroSystem, fileStem, cleanTitle, compKey, preferredRe
 		// raw.githubusercontent.com (no GitHub API quota). After a DAT rename the names match.
 		if media, name := ProbeLibretroByFileName(libretroSystem, fileStem); name != "" {
 			return TitleMatch{FileName: name, Source: TitleSourceLibretroExact, Score: 1, Probed: &media}
+		}
+		if le, ok := err.(IndexLoadError); ok && le.Answered() {
+			// Связь есть: серверы ответили ошибкой. Не называем это «нет связи».
+			// Connected: the servers answered with an error. Not "no connection".
+			return TitleMatch{Reason: "индекс Libretro недоступен: серверы ответили ошибкой — " + le.Error(), ReasonCode: MissNetwork}
 		}
 		return TitleMatch{Reason: "индекс Libretro недоступен (нет связи): " + describeIndexErr(err), ReasonCode: MissNetwork}
 	}
