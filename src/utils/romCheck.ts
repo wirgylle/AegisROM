@@ -260,6 +260,10 @@ export function chdIssues(info: ChdHeaderInfo, console: string): RomCheckIssue[]
     if (t1 && !['MODE2_RAW', 'MODE1_RAW', 'AUDIO'].includes(t1.type)) {
       out.push({ level: 'error', code: 'chdCookedTrack', params: { type: t1.type } });
     }
+  } else if (c === 'ps2' && info.kind === 'cd') {
+    // ISO PS2 (2048) через createcd: PCSX2/ARMSX2 рассчитаны на DVD-CHD. / A PS2 ISO packed with createcd.
+    const t1 = info.tracks.find((t) => t.number === 1);
+    if (t1 && t1.type === 'MODE1') out.push({ level: 'warn', code: 'chdPs2IsoAsCd' });
   } else if (c === 'psp' && info.kind === 'cd') {
     out.push({ level: 'error', code: 'chdCdForDvd' });
   }

@@ -37,6 +37,44 @@ func ChdmanCreateCDArgs(input, output string) []string {
 	return []string{"createcd", "-f", "-c", ChdmanCDCodecs, "-i", input, "-o", output}
 }
 
+// ChdmanDVDCodecs pins the DVD codecs (chdman's usual set, no Zstandard).
+const ChdmanDVDCodecs = "lzma,zlib,huff,flac"
+
+// ChdmanCreateDVDArgs returns the chdman arguments for a DVD CHD (PS2/PSP ISO with 2048-byte sectors).
+func ChdmanCreateDVDArgs(input, output string) []string {
+	return []string{"createdvd", "-f", "-c", ChdmanDVDCodecs, "-i", input, "-o", output}
+}
+
+// IsDVDConsole: консоли, чьи ISO по 2048 байт сжимаются как DVD (createdvd), а не CD.
+// PCSX2/ARMSX2 (PS2) и PPSSPP (PSP) ждут DVD-CHD; CD-игры PS2 (.bin/.cue) остаются createcd.
+// IsDVDConsole: consoles whose 2048-byte ISOs become a DVD CHD (createdvd), not a CD one.
+// PCSX2/ARMSX2 (PS2) and PPSSPP (PSP) expect a DVD CHD; PS2 CD games (.bin/.cue) stay createcd.
+func IsDVDConsole(c string) bool {
+	switch strings.ToLower(strings.TrimSpace(c)) {
+	case "ps2", "playstation2", "psp":
+		return true
+	}
+	return false
+}
+
+// UseCreateDVD says whether this input must go through chdman createdvd: a DVD console and a
+// single image with 2048-byte sectors (.iso, or .bin/.img that is really a cooked ISO).
+// .cue/.gdi/.toc/.ccd/.mds and raw 2352/2448 images are CDs and stay createcd.
+func UseCreateDVD(entry, console string) bool {
+	if !IsDVDConsole(console) {
+		return false
+	}
+	switch strings.ToLower(filepath.Ext(entry)) {
+	case ".cue", ".gdi", ".toc", ".nrg", ".ccd", ".mds", ".chd":
+		return false
+	}
+	l, size, err := InspectDiscImage(entry)
+	if err != nil || size < 32768 {
+		return false
+	}
+	return l.SectorSize == 2048
+}
+
 var cdSync = []byte{0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00}
 
 // DiscLayout describes a raw single-track disc image.

@@ -62,6 +62,7 @@ import {
   BitnessGroupTag,
   enrichGameForBuild,
   describeFormatConversion,
+  chdmanVerb,
   resolveTargetFolderForGame,
   convertCartridgeBinaryBuffer,
   streamCopyFileToWritable,
@@ -2659,7 +2660,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
             discEchoes.push(`${dStem}.cue`);
           } else if (item.rule.actionType === 'optical_iso_to_chd') {
             lines.push(
-              `if exist "chdman.exe" ( chdman.exe createcd -f -i "${srcDisc}" -o "${subDir}\\${dStem}.chd" ) else ( if exist "${srcDisc}" copy /y "${srcDisc}" "${subDir}\\" >nul )`
+              `if exist "chdman.exe" ( chdman.exe ${chdmanVerb(item.game.consoleShort, srcDisc)} -f -i "${srcDisc}" -o "${subDir}\\${dStem}.chd" ) else ( if exist "${srcDisc}" copy /y "${srcDisc}" "${subDir}\\" >nul )`
             );
             discEchoes.push(`${dStem}.chd`);
           } else {
@@ -2689,7 +2690,7 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
       } else if (item.rule.actionType === 'optical_iso_to_chd') {
         lines.push(`echo [BIN+CUE/ISO -^> CHD v5] "${srcFile}" -^> "${dstPath}"`);
         lines.push(
-          `if exist "chdman.exe" ( chdman.exe createcd -f -i "${srcFile}" -o "${dstPath}" ) else ( echo [SKIP] chdman.exe required for .chd! )`
+          `if exist "chdman.exe" ( chdman.exe ${chdmanVerb(item.game.consoleShort, srcFile)} -f -i "${srcFile}" -o "${dstPath}" ) else ( echo [SKIP] chdman.exe required for .chd! )`
         );
       } else if (item.game.companionFiles && item.game.companionFiles.length > 0 && item.targetExt === '.bin+.cue') {
         lines.push(`echo [SET ${item.sourceExt} (${item.game.companionFiles.length})] "${srcFile}"`);
@@ -3679,7 +3680,15 @@ export const SmartBuildsAndConverterTab: React.FC<SmartBuildsAndConverterTabProp
                 {t('builds.conv.matrixTitle')}
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
-                {(['PSX', 'PSP', 'GENESIS', 'SNES', 'GBA', 'NES'] as const).map((cCode) => {
+                {/* Плюс консоли очереди, для которых у профиля есть форматы (PS2, N64). / Plus queued consoles the profile has formats for. */}
+                {[
+                  ...(['PSX', 'PSP', 'GENESIS', 'SNES', 'GBA', 'NES'] as string[]),
+                  ...Object.keys(selectedProfile.availableFormats).filter(
+                    (c) =>
+                      !['PSX', 'PSP', 'GENESIS', 'SNES', 'GBA', 'NES'].includes(c) &&
+                      queuedGames.some((g) => g.consoleShort.toUpperCase() === c)
+                  ),
+                ].map((cCode) => {
                   const avail = selectedProfile.availableFormats[cCode] || ['.chd', '.iso'];
                   const currentTarget =
                     formatOverrides[cCode] || selectedProfile.defaultFormats[cCode] || avail[0];

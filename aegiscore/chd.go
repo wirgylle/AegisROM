@@ -261,6 +261,13 @@ func CheckCHDForConsole(info *CHDInfo, console string) []CHDIssue {
 			}
 		}
 	case "ps2", "psp":
+		if info.Kind == "cd" && c == "ps2" {
+			for _, t := range info.Tracks {
+				if t.Number == 1 && t.Type == "MODE1" {
+					add("warn", "chd_ps2_iso_as_cd", "ISO PS2 сжат как CD (createcd); PCSX2/ARMSX2 рассчитаны на DVD-CHD (createdvd) / PS2 ISO was packed as a CD CHD (createcd); PCSX2/ARMSX2 expect a DVD CHD (createdvd)")
+				}
+			}
+		}
 		if info.Kind == "cd" && c == "psp" {
 			add("error", "chd_cd_for_dvd", "PSP нужен CHD формата DVD (createdvd), а этот сделан как CD / PSP needs a DVD CHD (createdvd), this one is a CD CHD")
 		}

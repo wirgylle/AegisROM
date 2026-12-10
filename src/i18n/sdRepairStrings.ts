@@ -8,6 +8,7 @@ type Dict = Record<string, string>;
 const EN: Dict = {
   'tools.sd.fw.r36s_arkos': 'R36S / RGB10 / RG351 (ArkOS — EASYROMS)',
   'tools.sd.fw.r36s_darkos': 'R36S / RG353 / RGB30 (dArkOS — EASYROMS)',
+  'tools.sd.fw.r36s_arkos4clone': 'R36S clones (ArkOS4Clone — EASYROMS)',
   'tools.sd.fw.anbernic_muos': 'Anbernic RG35XX / RG40XX (muOS — SD1)',
   'tools.sd.fw.anbernic_knulli': 'Anbernic / TrimUI (KNULLI — SHARE)',
   'tools.sd.fw.batocera': 'Batocera (SHARE / userdata)',
@@ -128,6 +129,7 @@ const EN: Dict = {
 const RU: Dict = {
   'tools.sd.fw.r36s_arkos': 'R36S / RGB10 / RG351 (ArkOS — EASYROMS)',
   'tools.sd.fw.r36s_darkos': 'R36S / RG353 / RGB30 (dArkOS — EASYROMS)',
+  'tools.sd.fw.r36s_arkos4clone': 'Клоны R36S (ArkOS4Clone — EASYROMS)',
   'tools.sd.fw.anbernic_muos': 'Anbernic RG35XX / RG40XX (muOS — SD1)',
   'tools.sd.fw.anbernic_knulli': 'Anbernic / TrimUI (KNULLI — SHARE)',
   'tools.sd.fw.batocera': 'Batocera (SHARE / userdata)',

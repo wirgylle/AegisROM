@@ -1169,6 +1169,9 @@ export const TARGET_SYSTEM_PROFILES: TargetSystemProfile[] = [
     defaultFormats: {
       PSX: '.chd',
       PSP: '.iso',
+      // PS2 (ARMSX2 в ArkOS4Clone 20261126, папка ps2): ES принимает .iso .chd .bin .elf .7z .zip.
+      // ISO → DVD-CHD (createdvd), CD-игры .bin/.cue → CD-CHD. / ISO → DVD CHD, CD games → CD CHD.
+      PS2: '.chd',
       GENESIS: '.md',
       SNES: '.sfc',
       NES: '.nes',
@@ -1178,6 +1181,7 @@ export const TARGET_SYSTEM_PROFILES: TargetSystemProfile[] = [
     availableFormats: {
       PSX: ['.chd', '.pbp', '.iso', '.bin+.cue'],
       PSP: ['.cso', '.chd', '.iso'],
+      PS2: ['.chd', '.iso'],
       GENESIS: ['.md', '.bin', '.zip'],
       SNES: ['.sfc', '.smc', '.zip'],
       NES: ['.nes', '.zip'],
@@ -1285,6 +1289,7 @@ export const TARGET_SYSTEM_PROFILES: TargetSystemProfile[] = [
     defaultFormats: {
       PSX: '.chd',
       PSP: '.chd',
+      PS2: '.chd',
       GENESIS: '.md',
       SNES: '.sfc',
       NES: '.nes',
@@ -1294,6 +1299,7 @@ export const TARGET_SYSTEM_PROFILES: TargetSystemProfile[] = [
     availableFormats: {
       PSX: ['.chd', '.iso', '.bin+.cue', '.pbp'],
       PSP: ['.chd', '.iso', '.cso'],
+      PS2: ['.chd', '.iso'],
       GENESIS: ['.md', '.bin', '.zip'],
       SNES: ['.sfc', '.smc', '.zip'],
       NES: ['.nes', '.zip'],
@@ -1331,6 +1337,16 @@ export const TARGET_SYSTEM_PROFILES: TargetSystemProfile[] = [
     },
   },
 ];
+
+/**
+ * Команда chdman для пакета .CMD: ISO PS2/PSP → createdvd, остальное → createcd (как в Go).
+ * chdman verb for the .CMD pack: PS2/PSP ISO → createdvd, anything else → createcd (as in Go).
+ */
+export function chdmanVerb(consoleShort: string, srcFile: string): 'createcd' | 'createdvd' {
+  const c = String(consoleShort || '').toUpperCase();
+  const iso = /\.iso$/i.test(String(srcFile || ''));
+  return (c === 'PS2' || c === 'PSP') && iso ? 'createdvd' : 'createcd';
+}
 
 // ============================================================================
 // FORMAT CONVERSION PLANNER & REAL BINARY CONVERTER ENGINE
@@ -1459,6 +1475,23 @@ export function describeFormatConversion(
       src === '.gdi') &&
     dst === '.chd'
   ) {
+    // PS2/PSP: ISO по 2048 байт → DVD-CHD (createdvd), как ждут PCSX2/ARMSX2 и PPSSPP; Go решает так же.
+    // PS2/PSP: a 2048-byte ISO → DVD CHD (createdvd), as PCSX2/ARMSX2 and PPSSPP expect; Go decides the same.
+    const c = consoleShort.toUpperCase();
+    if ((c === 'PS2' || c === 'PSP') && src === '.iso') {
+      return {
+        consoleCode: consoleShort,
+        sourceFormat: src,
+        targetFormat: dst,
+        actionType: 'optical_iso_to_chd',
+        conversionKind: 'chdman_required',
+        canExecuteInBrowser: false,
+        requiresChdman: true,
+        operationSummary: tfStatic('engine.conv.chdCompressDvd', { src }),
+        toolEngine: 'chdman.exe (MAME createdvd)',
+        sizeRatio: 0.58,
+      };
+    }
     return {
       consoleCode: consoleShort,
       sourceFormat: src,
@@ -1973,6 +2006,7 @@ export function resolveTargetFolderForGame(
     const folderMap: Record<string, string> = {
       PSX: 'psx',
       PSP: 'psp',
+      PS2: 'ps2',
       GENESIS: 'megadrive',
       SNES: 'snes',
       NES: 'nes',

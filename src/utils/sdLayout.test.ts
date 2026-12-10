@@ -151,3 +151,14 @@ test('system folder names protect firmware folders from phantom cleanup', async 
   assert.ok(!names.has('batocera.conf'));
   assert.ok(!names.has('nes'), 'console folders are not in the system list');
 });
+
+// ArkOS4Clone (20261126): папка ps2 для ARMSX2, bios, tools; wii и 3ds пока не создаём.
+// ArkOS4Clone (20261126): ps2 folder for ARMSX2, bios, tools; wii and 3ds are not created yet.
+test('ArkOS4Clone profile has ps2 and bios', () => {
+  const p = getSdFirmwareProfile('r36s_arkos4clone');
+  assert.equal(p.id, 'r36s_arkos4clone');
+  const paths = new Set(p.items.map((i) => i.path));
+  for (const want of ['ps2', 'bios', 'psx', 'tools', 'themes', 'gc']) assert.ok(paths.has(want), want);
+  assert.ok(!paths.has('wii') && !paths.has('3ds'));
+  assert.ok(SD_REPAIR_FIRMWARE_IDS.includes('r36s_arkos4clone'));
+});

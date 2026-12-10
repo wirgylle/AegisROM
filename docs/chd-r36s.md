@@ -49,6 +49,20 @@ ZIP/7z/RAR не обрезаны; заголовки NES/GB/GBA/NDS/MD/N64; CHD:
 Маршруты: `POST /api/native/romcheck/reveal|trash|rebuild-chd` (`aegisapi/romcheck_actions.go`), пути только внутри
 выбранных папок (`ResolveVFSPath`).
 
+### PS2 на R36S (ArkOS4Clone 20261126)
+
+Прошивка ArkOS4Clone 20261126 добавила PS2 на эмуляторе ARMSX2 (сборка PCSX2 для ARM). По её `es_systems.cfg`:
+игры в `/roms/ps2` (`EASYROMS/ps2`), расширения `.iso .chd .bin .elf .7z .zip`; BIOS в `/roms/bios` (релиз-ноты).
+ARMSX2, как PCSX2, ищет BIOS по содержимому файла, имя неважно, подпапки не смотрит. Поэтому:
+
+- профиль R36S: PS2 по умолчанию `.chd`, можно `.iso`;
+- ISO PS2 (секторы 2048) сжимается `chdman createdvd` (DVD-CHD), CD-игры PS2 (`.bin/.cue`) остаются `createcd`.
+  То же для PSP. Решение в Go: `aegiscore.UseCreateDVD`, пакет `.CMD` делает так же (`chdmanVerb`);
+- BIOS PS2 копируется в `bios/` плоско, даже если в своей папке BIOS он лежит в `pcsx2/bios/` (`biosDestPathForProfile`);
+- «Проверка ромов»: CD-CHD из ISO PS2 даёт предупреждение `chdPs2IsoAsCd`, «Исправить» пересобирает в DVD-CHD.
+
+На устройстве не проверено.
+
 ## EN
 
 ### Why converted CHDs did not open on the R36S
@@ -86,3 +100,13 @@ Actions (0.6.3), per game and on the selected ones:
 
 Routes: `POST /api/native/romcheck/reveal|trash|rebuild-chd` (`aegisapi/romcheck_actions.go`), paths only inside the
 picked folders (`ResolveVFSPath`).
+
+### PS2 on the R36S (ArkOS4Clone 20261126)
+
+ArkOS4Clone 20261126 added PS2 with ARMSX2 (a PCSX2 build for ARM). Its `es_systems.cfg`: games in `/roms/ps2`
+(`EASYROMS/ps2`), extensions `.iso .chd .bin .elf .7z .zip`; BIOS in `/roms/bios` (release notes). ARMSX2, like PCSX2,
+finds the BIOS by content, any name, without subfolders. So: the R36S profile defaults PS2 to `.chd` (`.iso` also offered);
+a PS2 ISO (2048-byte sectors) goes through `chdman createdvd`, PS2 CD games (`.bin/.cue`) stay `createcd` (same for PSP;
+`aegiscore.UseCreateDVD`, `chdmanVerb` for the `.CMD` pack); the PS2 BIOS is copied flat into `bios/`
+(`biosDestPathForProfile`); the ROM check warns `chdPs2IsoAsCd` for a CD CHD made from a PS2 ISO and Fix rebuilds it as DVD.
+Not tested on a device.
