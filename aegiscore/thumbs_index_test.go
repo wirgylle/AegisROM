@@ -234,3 +234,60 @@ func TestProbeByFileNameWhenIndexDown(t *testing.T) {
 		t.Errorf("%+v", m2)
 	}
 }
+
+// PS2: рекурсивное дерево GitHub отвечает 500 — список собирается по папкам Named_*.
+// PS2: the recursive GitHub tree answers 500, so the list is read folder by folder.
+func TestGitHubRecursive500FallsBackToFolders(t *testing.T) {
+	withGitHubServer(t, nil, false, 200)
+	files := map[string]string{
+		"Named_Boxarts/Okami (USA).png":      "100644",
+		"Named_Boxarts_1024/Okami (USA).png": "100644",
+		"Named_Snaps/Okami (USA).png":        "100644",
+	}
+	var recursiveHits int32
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("recursive") == "1" {
+			atomic.AddInt32(&recursiveHits, 1)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		var out struct {
+			Tree []fakeTreeEntry `json:"tree"`
+		}
+		path := r.URL.Path
+		if strings.HasSuffix(path, "/git/trees/HEAD") {
+			for _, d := range []string{"Named_Boxarts", "Named_Boxarts_1024", "Named_Snaps"} {
+				out.Tree = append(out.Tree, fakeTreeEntry{Path: d, Type: "tree", SHA: "sha-" + d})
+			}
+		} else {
+			dir := strings.TrimPrefix(path[strings.LastIndex(path, "/")+1:], "sha-")
+			if dir == "Named_Boxarts_1024" {
+				t.Errorf("Named_Boxarts_1024 не нужен / not needed")
+			}
+			for p, mode := range files {
+				if strings.HasPrefix(p, dir+"/") {
+					out.Tree = append(out.Tree, fakeTreeEntry{Path: strings.TrimPrefix(p, dir+"/"), Mode: mode, Type: "blob"})
+				}
+			}
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+	defer gh.Close()
+	libretroGitHubAPIBase = gh.URL
+	m := MatchLibretroRom("Sony - PlayStation 2", "Okami (USA)", "Okami", "okami", "USA")
+	if m.FileName != "Okami (USA)" {
+		t.Fatalf("%+v", m)
+	}
+	if n := atomic.LoadInt32(&recursiveHits); n != 1 {
+		t.Errorf("recursive hits %d, want 1 (then folders)", n)
+	}
+}
+
+// Оба сервера ответили кодом: причина не «нет связи». / Both answered with a code: not "no connection".
+func TestAnsweredErrorsAreNotNoConnection(t *testing.T) {
+	withGitHubServer(t, nil, false, http.StatusInternalServerError)
+	m := MatchLibretroRom("Sony - PlayStation 2", "", "Okami", "okami", "USA")
+	if m.ReasonCode != MissNetwork || strings.Contains(m.Reason, "нет связи") || !strings.Contains(m.Reason, "серверы ответили ошибкой") {
+		t.Errorf("%+v", m)
+	}
+}

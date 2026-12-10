@@ -191,11 +191,8 @@ func fetchGitHubIndex(system string) (*libretroIndexData, error) {
 	client := &http.Client{Timeout: libretroIndexTimeout}
 	base := fmt.Sprintf("%s/repos/%s/%s/git/trees/", libretroGitHubAPIBase, libretroThumbsOrg, url.PathEscape(LibretroRepoName(system)))
 	t, err := getGitHubTree(client, base+"HEAD?recursive=1")
-	if err != nil {
-		return nil, err
-	}
-	d := newIndexData(thumbSourceGitHub)
-	if !t.Truncated {
+	if err == nil && !t.Truncated {
+		d := newIndexData(thumbSourceGitHub)
 		for _, e := range t.Tree {
 			if e.Type == "blob" {
 				d.addPath(e.Path, e.Mode)
@@ -203,16 +200,54 @@ func fetchGitHubIndex(system string) (*libretroIndexData, error) {
 		}
 		return d, nil
 	}
-	root, err := getGitHubTree(client, base+"HEAD")
+	if err != nil && !isRetryableIndexError(err) {
+		// 404 (репозитория нет), лимит: по папкам будет то же самое. / Per folder would fail the same way.
+		return nil, err
+	}
+	// Обрезано или ошибка сервера: у больших систем (PS2: Named_Boxarts_1024 удваивает дерево)
+	// рекурсивное дерево GitHub отдаёт 500 или таймаут. Читаем корень и каждую папку Named_* отдельно.
+	// Truncated or a server error: for big systems (PS2: Named_Boxarts_1024 doubles the tree) GitHub
+	// answers the recursive tree with 500 or a timeout. Read the root and each Named_* folder instead.
+	return fetchGitHubIndexByFolder(client, base)
+}
+
+// gitHubTreeRetry: один повтор при 5xx и сетевой ошибке. / One retry on 5xx and network errors.
+func gitHubTreeRetry(client *http.Client, treeURL string) (*ghTree, error) {
+	t, err := getGitHubTree(client, treeURL)
+	if err != nil && isRetryableIndexError(err) {
+		if _, limited := err.(GitHubLimitError); !limited {
+			time.Sleep(libretroIndexRetryDelay)
+			t, err = getGitHubTree(client, treeURL)
+		}
+	}
+	return t, err
+}
+
+func fetchGitHubIndexByFolder(client *http.Client, base string) (*libretroIndexData, error) {
+	var root *ghTree
+	var err error
+	// HEAD, затем имя ветки по умолчанию у libretro-thumbnails. / HEAD, then the default branch name.
+	for _, ref := range []string{"HEAD", "master"} {
+		root, err = gitHubTreeRetry(client, base+ref)
+		if err == nil {
+			break
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
+	d := newIndexData(thumbSourceGitHub)
 	for _, e := range root.Tree {
-		if e.Type != "tree" || !strings.HasPrefix(e.Path, "Named_") {
+		if e.Type != "tree" || !isThumbType(e.Path) {
 			continue
 		}
-		sub, err := getGitHubTree(client, base+url.PathEscape(e.SHA))
+		sub, err := gitHubTreeRetry(client, base+url.PathEscape(e.SHA))
 		if err != nil {
+			if len(d.Types) > 0 {
+				// Часть типов уже есть (например, боксарты): лучше неполный список, чем никакого.
+				// Some types are in (box art, say): a partial list beats none.
+				continue
+			}
 			return nil, err
 		}
 		for _, f := range sub.Tree {
@@ -222,6 +257,15 @@ func fetchGitHubIndex(system string) (*libretroIndexData, error) {
 		}
 	}
 	return d, nil
+}
+
+func isThumbType(dir string) bool {
+	for _, t := range thumbTypes {
+		if t == dir {
+			return true
+		}
+	}
+	return false
 }
 
 func diskCachePath(system string) string {
@@ -377,6 +421,18 @@ func (e IndexLoadError) Error() string {
 	return "GitHub: " + DescribeNetError(e.GitHub) + "; thumbnails.libretro.com: " + DescribeNetError(e.Server)
 }
 
+// Answered: оба сервера ответили кодом — связь есть, ошибка на их стороне или в запросе.
+// Answered: both servers replied with a status code — connected; the error is theirs or the request's.
+func (e IndexLoadError) Answered() bool {
+	return isHTTPAnswer(e.GitHub) && isHTTPAnswer(e.Server)
+}
+
+func isHTTPAnswer(err error) bool {
+	var se httpStatusError
+	var le GitHubLimitError
+	return errors.As(err, &se) || errors.As(err, &le)
+}
+
 // GitHubLimitError — GitHub API без входа даёт 60 запросов в час на IP; лимит исчерпан.
 // GitHubLimitError: the GitHub API allows 60 anonymous requests per hour per IP; used up.
 type GitHubLimitError struct{ Reset time.Time }
@@ -414,11 +470,11 @@ func DescribeNetError(err error) string {
 	if errors.As(err, &se) {
 		switch {
 		case se.code == http.StatusNotFound:
-			return "нет такой папки (HTTP 404)"
+			return "нет такого адреса (HTTP 404)"
 		case se.code == http.StatusForbidden:
 			return "доступ запрещён (HTTP 403)"
 		case se.code >= 500:
-			return fmt.Sprintf("сервер не работает (HTTP %d)", se.code)
+			return fmt.Sprintf("ошибка на стороне сервера (HTTP %d)", se.code)
 		}
 		return se.Error()
 	}
