@@ -905,107 +905,38 @@ func runHybridModernDesktopApp() bool {
 	mux.HandleFunc("/api/native/emulators/launch", func(w http.ResponseWriter, r *http.Request) {
 		atomic.StoreInt64(&lastHeartbeatUnix, time.Now().Unix())
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		var req struct {
-			ConsoleCode  string `json:"consoleCode"`
-			EmulatorID   string `json:"emulatorId"`
-			ExePath      string `json:"exePath"`
-			CoreFile     string `json:"coreFile"`
-			RomFileName  string `json:"romFileName"`
-			RelativePath string `json:"relativePath"`
-			LibraryPath  string `json:"libraryPath"`
-			SdCardPath   string `json:"sdCardPath"`
-			IsRetroArch  bool   `json:"isRetroArch"`
-		}
+		var req aegisapi.GameLaunchRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-
-		cfg := loadEmulatorConfig(appDir)
-		detected, _ := detectInstalledEmulators(cfg.CustomPaths)
-
-		resolvedExe := req.ExePath
-		if resolvedExe == "" || func() bool { st, e := os.Stat(resolvedExe); return e != nil || st.IsDir() }() {
-			if req.EmulatorID != "" && detected[req.EmulatorID] != "" {
-				resolvedExe = detected[req.EmulatorID]
-			} else if req.IsRetroArch && detected["retroarch"] != "" {
-				resolvedExe = detected["retroarch"]
-			}
-		}
-		if resolvedExe == "" || func() bool { st, e := os.Stat(resolvedExe); return e != nil || st.IsDir() }() {
-			_ = json.NewEncoder(w).Encode(map[string]interface{}{
-				"ok":    false,
-				"error": "EXE эмулятора не найден на этом ПК. Укажите путь к эмулятору во вкладке «4. Среда».",
-			})
-			return
-		}
-
-		// Try to locate the real ROM file on local filesystem
-		candidates := aegisapi.RomPathCandidates(req.ConsoleCode, req.RomFileName, req.RelativePath, req.LibraryPath, req.SdCardPath)
-		resolvedRom := firstExistingFile(candidates)
-		if resolvedRom == "" {
-			// Prompt user once to pick the ROM file on disk if it wasn't resolved automatically
-			pickedRom, _ := promptSelectExeOrFile(
-				"Укажите файл игры для запуска: "+req.RomFileName,
-				"Образы игр и ROM (*.chd;*.cue;*.iso;*.img;*.bin;*.nes;*.sfc;*.smc;*.md;*.gba;*.z64;*.zip)|*.chd;*.cue;*.iso;*.img;*.bin;*.nes;*.sfc;*.smc;*.md;*.gba;*.z64;*.zip|Все файлы (*.*)|*.*",
-			)
-			resolvedRom = pickedRom
-		}
-		if resolvedRom == "" {
-			_ = json.NewEncoder(w).Encode(map[string]interface{}{
-				"ok":    false,
-				"error": "Файл игры не выбран или не найден на диске для прямого запуска.",
-			})
-			return
-		}
-
-		var args []string
-		exeLow := strings.ToLower(filepath.Base(resolvedExe))
-		if req.IsRetroArch || strings.Contains(exeLow, "retroarch") {
-			corePath := req.CoreFile
-			if corePath != "" && !filepath.IsAbs(corePath) {
-				corePath = filepath.Join(filepath.Dir(resolvedExe), "cores", req.CoreFile)
-			}
-			if corePath != "" {
-				if st, err := os.Stat(corePath); err == nil && !st.IsDir() {
-					args = append(args, "-L", corePath)
+		// RU: Ром — по пути из базы; окно выбора файла только по явной просьбе (allowPick).
+		// EN: The ROM comes from the database path; the file dialog only on an explicit ask (allowPick).
+		res := aegisapi.RunGameLaunch(req, aegisapi.GameLaunchDeps{
+			Emulator: func(req aegisapi.GameLaunchRequest) string {
+				isFile := func(p string) bool { st, e := os.Stat(p); return p != "" && e == nil && !st.IsDir() }
+				if isFile(req.ExePath) {
+					return req.ExePath
 				}
-			}
-			args = append(args, resolvedRom)
-		} else if strings.Contains(exeLow, "duckstation") {
-			args = []string{"-batch", "-fullscreen", "--", resolvedRom}
-		} else if strings.Contains(exeLow, "pcsx2") {
-			args = []string{"-fullscreen", "-batch", "--", resolvedRom}
-		} else if strings.Contains(exeLow, "dolphin") {
-			args = []string{"-b", "-e", resolvedRom}
-		} else if strings.Contains(exeLow, "rpcs3") {
-			args = []string{"--no-gui", resolvedRom}
-		} else if strings.Contains(exeLow, "xemu") {
-			args = []string{"-full-screen", "-dvd_path", resolvedRom}
-		} else if strings.Contains(exeLow, "mgba") || strings.Contains(exeLow, "ryujinx") {
-			args = []string{"-f", resolvedRom}
-		} else {
-			args = []string{resolvedRom}
-		}
-
-		cmd := exec.Command(resolvedExe, args...)
-		cmd.Dir = filepath.Dir(resolvedExe)
-		if err := cmd.Start(); err != nil {
-			_ = json.NewEncoder(w).Encode(map[string]interface{}{
-				"ok":    false,
-				"error": "Не удалось запустить процесс: " + err.Error(),
-			})
-			return
-		}
-		go func() { _ = cmd.Wait() }()
-
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"ok":          true,
-			"pid":         cmd.Process.Pid,
-			"exePath":     resolvedExe,
-			"romPath":     resolvedRom,
-			"commandLine": fmt.Sprintf("\"%s\" %s", resolvedExe, strings.Join(args, " ")),
+				cfg := loadEmulatorConfig(appDir)
+				detected, _ := detectInstalledEmulators(cfg.CustomPaths)
+				if req.EmulatorID != "" && isFile(detected[req.EmulatorID]) {
+					return detected[req.EmulatorID]
+				}
+				if req.IsRetroArch && isFile(detected["retroarch"]) {
+					return detected["retroarch"]
+				}
+				return ""
+			},
+			Core: aegisapi.WindowsCorePath,
+			PickFile: func(title string) (string, error) {
+				return promptSelectExeOrFile(
+					title,
+					"Образы игр и ROM (*.chd;*.cue;*.iso;*.img;*.bin;*.m3u;*.cso;*.nes;*.sfc;*.smc;*.md;*.gba;*.z64;*.zip)|*.chd;*.cue;*.iso;*.img;*.bin;*.m3u;*.cso;*.nes;*.sfc;*.smc;*.md;*.gba;*.z64;*.zip|Все файлы (*.*)|*.*",
+				)
+			},
 		})
+		_ = json.NewEncoder(w).Encode(res)
 	})
 
 	// 4–5. Библиотека, сборки, PortMaster и скрапер: общие для всех оболочек (aegisapi).

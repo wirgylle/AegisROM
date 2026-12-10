@@ -73,6 +73,7 @@ import { requestBuildStop } from '../utils/buildQueue';
 import {
   EnvironmentEmulatorsTab,
   resolvePriorityEmulatorForConsole,
+  normalizeConsoleKeyForEmulator,
 } from './EnvironmentEmulatorsTab';
 import {
   BUILTIN_EXTENDED_GAMES,
@@ -156,6 +157,7 @@ import {
 import { describeScope, type ScopeOperation } from '../utils/operationScope';
 import { markProcessed } from '../utils/operationScopeStore';
 import { PortLaunchDialog, type PortLaunchTarget } from './PortLaunchDialog';
+import { GameLaunchIssueDialog, type GameLaunchIssue } from './GameLaunchIssueDialog';
 import { PortsTidyModal, type PortsTidyApi } from './PortsTidyModal';
 import {
   SUPPORTED_LANGUAGES,
@@ -211,7 +213,8 @@ import { loadAppSettings, subscribeAppSettings } from '../utils/appSettings';
 import { resolveQuickTestCore, pickCueDataTrack, pickBiosForRegion, fileExt } from '../utils/quickTest';
 import type { LocatedRom } from '../utils/romLocate';
 import { nativePathOf } from '../utils/nativeFs';
-import { getVerifiedBiosFiles } from '../utils/biosScan';
+import { getVerifiedBiosFiles, getBiosLaunchInfo } from '../utils/biosScan';
+import { biosNeedForLaunch, type LaunchIssueCode } from '../utils/emulatorLaunch';
 import { BufferPreviewList, BufferRunButton } from './BufferPreviewList';
 import type { BufferActionKind, BufferExistingPolicy } from '../utils/bufferConflicts';
 import { logLevelOf } from '../utils/logLevel';
@@ -2100,6 +2103,10 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
   const [portMasterOpen, setPortMasterOpen] = useState(false);
   // Окно «Запуск на ПК» для порта и «Порядок в папке портов». / The port PC launch and ports tidy windows.
   const [portLaunch, setPortLaunch] = useState<PortLaunchTarget | null>(null);
+  // Проблема запуска во внешнем эмуляторе (нет эмулятора, рома, BIOS). / An external launch problem.
+  const [launchIssue, setLaunchIssue] = useState<
+    (GameLaunchIssue & { retry: (o?: { force?: boolean; allowPick?: boolean }) => Promise<void> }) | null
+  >(null);
   const [portsTidyOpen, setPortsTidyOpen] = useState(false);
   useEffect(() => {
     if (previewTab !== 'library') setPortMasterOpen(false);
@@ -2608,6 +2615,13 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       starredEmulatorsByConsole
     );
     const activeEmuName = `${resolvedEmu.option.name.split(' (')[0]} ★`;
+    // Эмулятор отмечен ★ для консоли в «Эмуляторы и BIOS»: в десктопе главная кнопка запускает его,
+    // встроенное ядро остаётся ссылкой «в окне». / A ★ emulator for the console: on desktop the main
+    // button starts it; the built-in core stays as an "in the window" link.
+    const preferExternal = Boolean(
+      isNativeDesktopHost &&
+        starredEmulatorsByConsole[normalizeConsoleKeyForEmulator(selectedGame.consoleShort)]
+    );
 
     const hasMultiDisc = Boolean(selectedGame.discs && selectedGame.discs.length > 1);
     const activeDiscObj =
@@ -2626,65 +2640,110 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
         });
         return;
       }
-      const targetRom = activeDiscObj
-        ? activeDiscObj.cleanFile || activeDiscObj.oldFile
-        : hasMultiDisc && selectedGame.m3uFileName
-        ? selectedGame.m3uFileName
+      // Многодисковая игра без выбранного диска: эмулятору — первый диск (и .m3u, если он есть на
+      // диске: RetroArch и DuckStation меняют диски по нему). PCSX2 .m3u не понимает.
+      // A multi-disc game with no disc picked: the first disc (plus the .m3u when it is on disk:
+      // RetroArch and DuckStation switch discs from it). PCSX2 does not read .m3u.
+      const launchDisc = activeDiscObj || (hasMultiDisc && selectedGame.discs ? selectedGame.discs[0] : null);
+      const launchSrc: any = launchDisc || selectedGame;
+      const targetRom = launchDisc
+        ? launchDisc.cleanFile || launchDisc.oldFile
         : selectedGame.oldFile || selectedGame.cleanFile;
-      const targetRelPath = activeDiscObj
-        ? activeDiscObj.relativePath || ''
+      const targetRelPath = launchDisc
+        ? launchDisc.relativePath || ''
         : selectedGame.relativePath || '';
       if (isNativeDesktopHost) {
-        onAddLog?.(
-          `▶ ${tf('insp.launchLog', {
-            title: selectedGame.title,
-            rom: targetRom,
-            emu: resolvedEmu.option.name,
-          })}`
-        );
-        try {
-          const resp = await fetch('/api/native/emulators/launch', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              consoleCode: selectedGame.consoleShort,
-              emulatorId: resolvedEmu.option.id,
-              exePath: resolvedEmu.exePath,
-              coreFile: resolvedEmu.option.isUniversalRetroArch
-                ? resolvedEmu.option.coreOrBinary
-                : '',
-              romFileName: targetRom,
-              relativePath: targetRelPath,
-              libraryPath: effectiveLibraryPath,
-              sdCardPath: selectedFolderName || '',
-              isRetroArch: Boolean(resolvedEmu.option.isUniversalRetroArch),
-            }),
-          });
-          const data = await resp.json();
-          if (data && data.ok) {
-            updateLiveTaskProgress(
-              false,
-              100,
-              `✔ ${tf('insp.launchOk', {
-                pid: data.pid,
-                title: selectedGame.title,
-                emu: resolvedEmu.option.name,
-              })}`
-            );
-            onAddLog?.(
-              `✔ ${tf('insp.launchOkLog', {
-                pid: data.pid,
-                cmd: data.commandLine,
-              })}`
-            );
-          } else {
-            const errTxt = data?.error || t('insp.launchErrNotFound');
-            updateLiveTaskProgress(false, 0, `⚠ ${errTxt}`);
-            onAddLog?.(`⚠ ${tf('insp.launchCancelled', { err: errTxt })}`);
+        const runLaunch = async (opts: { force?: boolean; allowPick?: boolean } = {}) => {
+          // Файл рома по пути из базы: тот же поиск, что у «Запуска» в окне (без повторного выбора).
+          // The ROM file by the database path: the same lookup as the in-window Play (no re-picking).
+          let romPath = nativePathOf(launchSrc.fileObj) || '';
+          if (!romPath && onResolveRomForLaunch) {
+            const found = await onResolveRomForLaunch({
+              relativePath: targetRelPath || targetRom,
+              altNames: [launchSrc.cleanFile, launchSrc.oldFile].filter((n: unknown): n is string => Boolean(n)),
+              parentHandle: launchSrc.parentHandle,
+            });
+            romPath = (found && nativePathOf(found.file)) || '';
           }
-        } catch (err) {
-          onAddLog?.(`⛔ ${tf('insp.launchProcessErr', { err: String(err) })}`);
-        }
+          const m3uPath =
+            hasMultiDisc && !activeDiscObj && selectedGame.m3uFileName && romPath
+              ? romPath.replace(/[^\\/]+$/, selectedGame.m3uFileName)
+              : '';
+          const biosNeed = biosNeedForLaunch(selectedGame.consoleShort, resolvedEmu.option.name);
+          const bios =
+            biosNeed === 'none' ? { dir: null, files: [] } : await getBiosLaunchInfo(selectedGame.consoleShort);
+          onAddLog?.(
+            `▶ ${tf('insp.launchLog', {
+              title: selectedGame.title,
+              rom: romPath || targetRom,
+              emu: resolvedEmu.option.name,
+            })}`
+          );
+          try {
+            const resp = await fetch('/api/native/emulators/launch', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                consoleCode: selectedGame.consoleShort,
+                emulatorId: resolvedEmu.option.id,
+                exePath: resolvedEmu.exePath,
+                coreFile: resolvedEmu.option.isUniversalRetroArch
+                  ? resolvedEmu.option.coreOrBinary
+                  : '',
+                romFileName: targetRom,
+                relativePath: targetRelPath,
+                libraryPath: libraryDiskPath || effectiveLibraryPath,
+                sdCardPath: selectedFolderName || '',
+                isRetroArch: Boolean(resolvedEmu.option.isUniversalRetroArch),
+                romPath,
+                m3uPath,
+                biosDir: bios.dir || '',
+                biosFiles: bios.files,
+                biosRequired: biosNeed === 'required',
+                force: Boolean(opts.force),
+                allowPick: Boolean(opts.allowPick),
+              }),
+            });
+            const data = await resp.json();
+            if (data && data.ok) {
+              setLaunchIssue(null);
+              if (Array.isArray(data.biosCopied) && data.biosCopied.length) {
+                onAddLog?.(tf('gl.log.biosCopied', { files: data.biosCopied.join(', ') }));
+              }
+              updateLiveTaskProgress(
+                false,
+                100,
+                `✔ ${tf('insp.launchOk', {
+                  pid: data.pid,
+                  title: selectedGame.title,
+                  emu: resolvedEmu.option.name,
+                })}`
+              );
+              onAddLog?.(
+                `✔ ${tf('insp.launchOkLog', {
+                  pid: data.pid,
+                  cmd: data.commandLine,
+                })}`
+              );
+            } else {
+              const errTxt = data?.error || t('insp.launchErrNotFound');
+              onAddLog?.(tf('gl.log.issue', { title: selectedGame.title, err: errTxt }));
+              setLaunchIssue({
+                code: (data?.code as LaunchIssueCode) || 'start_failed',
+                title: selectedGame.title,
+                console: selectedGame.consoleShort.toUpperCase(),
+                emu: resolvedEmu.option.name.split(' (')[0],
+                error: errTxt,
+                biosDir: data?.biosDir,
+                tried: Array.isArray(data?.tried) ? data.tried : undefined,
+                retry: runLaunch,
+              });
+            }
+          } catch (err) {
+            onAddLog?.(`⛔ ${tf('insp.launchProcessErr', { err: String(err) })}`);
+          }
+        };
+        await runLaunch();
         return;
       }
 
@@ -2853,9 +2912,11 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
     const playButtonEl = (wide: boolean) => (
       <button
         type="button"
-        onClick={qtCore ? handleQuickTest : handleLaunchGame}
+        onClick={qtCore && !preferExternal ? handleQuickTest : handleLaunchGame}
         title={
-          qtCore
+          preferExternal
+            ? `${t('insp.launchExternalHint')}: ${resolvedEmu.exePath}`
+            : qtCore
             ? tf('qt.buttonHint', { core: qtCore.label })
             : `${tf('qt.unsupported', { console: selectedGame.consoleShort })} (${activeEmuName})`
         }
@@ -2864,7 +2925,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
       >
         <Play className="w-4 h-4 fill-white shrink-0" />
         <span className="truncate">
-          {qtCore
+          {preferExternal
+            ? tf('gl.externalMain', { emu: activeEmuName })
+            : qtCore
             ? t('qt.button')
             : isNativeDesktopHost
             ? t('insp.launchNative')
@@ -3115,9 +3178,11 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             {qtCore && (
               <button
                 type="button"
-                onClick={handleLaunchGame}
+                onClick={preferExternal ? handleQuickTest : handleLaunchGame}
                 title={
-                  isNativeDesktopHost
+                  preferExternal
+                    ? tf('qt.buttonHint', { core: qtCore.label })
+                    : isNativeDesktopHost
                     ? `${t('insp.launchExternalHint')}: ${resolvedEmu.exePath}`
                     : `${t('insp.launchCmd')}: ${selectedGame.title}`
                 }
@@ -3125,7 +3190,9 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
               >
                 <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">
-                  {isNativeDesktopHost
+                  {preferExternal
+                    ? t('gl.inWindow')
+                    : isNativeDesktopHost
                     ? tf('insp.launchExternal', { emu: activeEmuName })
                     : t('insp.launchCmd')}
                 </span>
@@ -5566,6 +5633,25 @@ export const FigmaConceptStudio: React.FC<FigmaConceptStudioProps> = ({
             setEnvInitialSubTab('bios');
             setPreviewTab('env');
           }}
+        />
+      )}
+
+      {launchIssue && (
+        <GameLaunchIssueDialog
+          issue={launchIssue}
+          onClose={() => setLaunchIssue(null)}
+          onOpenEmulators={() => {
+            setLaunchIssue(null);
+            setEnvInitialSubTab('emulators');
+            setPreviewTab('env');
+          }}
+          onOpenBios={() => {
+            setLaunchIssue(null);
+            setEnvInitialSubTab('bios');
+            setPreviewTab('env');
+          }}
+          onRunAnyway={() => void launchIssue.retry({ force: true })}
+          onPickFile={() => void launchIssue.retry({ allowPick: true })}
         />
       )}
 
