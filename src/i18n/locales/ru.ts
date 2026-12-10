@@ -1837,7 +1837,7 @@ export const RU: TranslationDict = {
   "tools.scrapeReport.missed": "Не найдено: {total}",
   "tools.scrapeReport.reason.no-title": "Имя — номер или мусор",
   "tools.scrapeReport.reason.not-in-db": "Нет в базе",
-  "tools.scrapeReport.reason.network": "Ошибка сети",
+  "tools.scrapeReport.reason.network": "Нет связи",
   "tools.scrapeReport.reason.no-system": "Консоль не поддерживается",
   "tools.scrapeReport.reason.ss-auth": "ScreenScraper: ошибка входа",
   "tools.scrapeReport.reason.ss-limit": "ScreenScraper: лимит",

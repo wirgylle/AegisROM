@@ -1,14 +1,18 @@
 package aegiscore
 
 import (
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -134,6 +138,9 @@ func getGitHubTree(client *http.Client, treeURL string) (*ghTree, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, resp.Body)
+		if le := gitHubLimitFrom(resp); le != nil {
+			return nil, *le
+		}
 		return nil, httpStatusError{resp.StatusCode}
 	}
 	var t ghTree
@@ -344,13 +351,102 @@ func loadIndexData(system string) (*libretroIndexData, error) {
 	if disk != nil {
 		return disk, nil
 	}
-	if err == nil && ghErr != nil {
-		err = ghErr
-	}
 	if err == nil {
 		err = httpStatusError{http.StatusNotFound}
 	}
-	return nil, err
+	if ghErr == nil {
+		// GitHub выключен (тесты): ошибка только старого сервера, как раньше.
+		// GitHub disabled (tests): the old server's error alone, as before.
+		return nil, err
+	}
+	// Оба адреса не дали список: в причине обе ошибки, чтобы было видно, что именно сломалось.
+	// Both hosts failed: the reason carries both errors, so it is clear what broke.
+	return nil, IndexLoadError{GitHub: ghErr, Server: err}
+}
+
+// IndexLoadError — список обложек не загрузился ни с GitHub, ни со старого сервера.
+// Это всегда «нет связи», а не «консоль не поддерживается»: репозиторий на GitHub есть.
+// IndexLoadError: the list loaded from neither GitHub nor the old server. Always a connection
+// problem, never "console unsupported": the GitHub repository exists.
+type IndexLoadError struct {
+	GitHub error
+	Server error
+}
+
+func (e IndexLoadError) Error() string {
+	return "GitHub: " + DescribeNetError(e.GitHub) + "; thumbnails.libretro.com: " + DescribeNetError(e.Server)
+}
+
+// GitHubLimitError — GitHub API без входа даёт 60 запросов в час на IP; лимит исчерпан.
+// GitHubLimitError: the GitHub API allows 60 anonymous requests per hour per IP; used up.
+type GitHubLimitError struct{ Reset time.Time }
+
+func (e GitHubLimitError) Error() string {
+	if e.Reset.IsZero() {
+		return "исчерпан лимит запросов GitHub без входа (60 в час)"
+	}
+	return "исчерпан лимит запросов GitHub без входа (60 в час), снова можно в " + e.Reset.Local().Format("15:04")
+}
+
+// gitHubLimitFrom: 403/429 с X-RateLimit-Remaining: 0 — это лимит, а не запрет доступа.
+// gitHubLimitFrom: a 403/429 with X-RateLimit-Remaining: 0 is the quota, not a denial.
+func gitHubLimitFrom(resp *http.Response) *GitHubLimitError {
+	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusTooManyRequests {
+		return nil
+	}
+	if resp.Header.Get("X-RateLimit-Remaining") != "0" && resp.StatusCode != http.StatusTooManyRequests {
+		return nil
+	}
+	e := &GitHubLimitError{}
+	if sec, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil && sec > 0 {
+		e.Reset = time.Unix(sec, 0)
+	}
+	return e
+}
+
+// DescribeNetError переводит сетевую ошибку Go в понятную причину: таймаут, нет соединения,
+// DNS, сертификат, код ответа. / DescribeNetError turns a Go network error into a plain reason.
+func DescribeNetError(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	var se httpStatusError
+	if errors.As(err, &se) {
+		switch {
+		case se.code == http.StatusNotFound:
+			return "нет такой папки (HTTP 404)"
+		case se.code == http.StatusForbidden:
+			return "доступ запрещён (HTTP 403)"
+		case se.code >= 500:
+			return fmt.Sprintf("сервер не работает (HTTP %d)", se.code)
+		}
+		return se.Error()
+	}
+	var le GitHubLimitError
+	if errors.As(err, &le) {
+		return le.Error()
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return "нет ответа (таймаут)"
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return "адрес не найден (DNS): проверьте интернет"
+	}
+	var certErr *tls.CertificateVerificationError
+	if errors.As(err, &certErr) {
+		return "сертификат не принят (антивирус или прокси подменяет HTTPS)"
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return "нет соединения (интернет, прокси, брандмауэр или антивирус)"
+	}
+	msg := err.Error()
+	if len(msg) > 160 {
+		msg = msg[:160]
+	}
+	return msg
 }
 
 // fetchLibretroListing — список Named_Boxarts со старого сервера (с одним повтором).
@@ -529,4 +625,129 @@ func exactFileMatch(system, fileStem string) string {
 		}
 	}
 	return ""
+}
+
+// --- Прямая проверка картинки по имени файла, когда список не загрузился ---
+// --- Direct image check by file name when the list did not load ---
+
+var (
+	probeMu    sync.Mutex
+	probeCache = map[string]probeResult{}
+	// rawDownUntil: raw.githubusercontent.com не отвечал — до этого времени не пробуем, чтобы
+	// не ждать таймаут на каждом роме. / raw did not answer: skip until then, no per-ROM timeouts.
+	rawDownUntil time.Time
+	probeClient  = &http.Client{Timeout: 10 * time.Second}
+)
+
+type probeResult struct {
+	media LibretroMedia
+	name  string
+}
+
+// probeOne: есть ли картинка typ/name на raw.githubusercontent.com. Берём первые байты:
+// PNG — картинка; короткий текст «…/Имя.png» — файл-ссылка, идём к цели.
+// probeOne: whether typ/name exists on raw. First bytes: PNG is an image; a short "…/Name.png"
+// text is a symlink, follow it. err != nil only on a network failure (not a 404).
+func probeOne(system, typ, name string) (string, error) {
+	get := func(n string) ([]byte, int, error) {
+		req, err := http.NewRequest(http.MethodGet, rawThumbURL(system, typ, n), nil)
+		if err != nil {
+			return nil, 0, err
+		}
+		req.Header.Set("Range", "bytes=0-1023")
+		resp, err := probeClient.Do(req)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return body, resp.StatusCode, nil
+	}
+	body, code, err := get(name)
+	if err != nil {
+		return "", err
+	}
+	if code != http.StatusOK && code != http.StatusPartialContent {
+		return "", nil
+	}
+	if strings.HasPrefix(string(body), "\x89PNG") {
+		return rawThumbURL(system, typ, name), nil
+	}
+	t := strings.TrimSpace(string(body))
+	if len(t) < 512 && strings.HasSuffix(strings.ToLower(t), ".png") && !strings.ContainsAny(t, "\n\x00") {
+		target := strings.TrimSuffix(t[strings.LastIndex(t, "/")+1:], ".png")
+		if b2, c2, err := get(target); err == nil && (c2 == http.StatusOK || c2 == http.StatusPartialContent) && strings.HasPrefix(string(b2), "\x89PNG") {
+			return rawThumbURL(system, typ, target), nil
+		}
+	}
+	return "", nil
+}
+
+// ProbeLibretroByFileName ищет картинки с точным именем файла рома без списка (боксарт,
+// скриншот, титульный экран). Возвращает ссылки и имя или "" — не найдено / нет связи.
+// ProbeLibretroByFileName looks for images named exactly like the ROM file, without the list.
+func ProbeLibretroByFileName(system, fileStem string) (LibretroMedia, string) {
+	name := SanitizeThumbName(fileStem)
+	if libretroRawBase == "" || strings.TrimSpace(system) == "" || name == "" {
+		return LibretroMedia{}, ""
+	}
+	key := system + "|" + name
+	probeMu.Lock()
+	if r, ok := probeCache[key]; ok {
+		probeMu.Unlock()
+		return r.media, r.name
+	}
+	if time.Now().Before(rawDownUntil) {
+		probeMu.Unlock()
+		return LibretroMedia{}, ""
+	}
+	probeMu.Unlock()
+
+	var m LibretroMedia
+	for _, typ := range []string{ThumbBoxarts, ThumbSnaps, ThumbTitles} {
+		u, err := probeOne(system, typ, name)
+		if err != nil {
+			probeMu.Lock()
+			rawDownUntil = time.Now().Add(libretroIndexRetryAfter)
+			probeMu.Unlock()
+			return LibretroMedia{}, ""
+		}
+		switch typ {
+		case ThumbBoxarts:
+			m.BoxArt = u
+		case ThumbSnaps:
+			m.Snap = u
+		case ThumbTitles:
+			m.Title = u
+		}
+		if typ == ThumbBoxarts && u == "" {
+			// Нет боксарта — почти наверняка имя не то; остальные типы не проверяем.
+			// No box art: the name is almost surely wrong; other types are not checked.
+			break
+		}
+	}
+	r := probeResult{media: m}
+	if m.BoxArt != "" || m.Snap != "" || m.Title != "" {
+		r.name = name
+	}
+	probeMu.Lock()
+	probeCache[key] = r
+	probeMu.Unlock()
+	return r.media, r.name
+}
+
+// ResetLibretroFailures забывает прошлые сбои загрузки (кнопка «ещё раз», проверка связи).
+// ResetLibretroFailures forgets earlier load failures (the "retry" button, connection check).
+func ResetLibretroFailures() {
+	cacheMu.Lock()
+	libretroIndexFailures = make(map[string]indexFailure)
+	cacheMu.Unlock()
+	probeMu.Lock()
+	rawDownUntil = time.Time{}
+	for k, r := range probeCache {
+		if r.name == "" {
+			delete(probeCache, k)
+		}
+	}
+	probeMu.Unlock()
 }
