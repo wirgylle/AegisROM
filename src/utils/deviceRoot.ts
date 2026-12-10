@@ -26,7 +26,7 @@ let knownDirs: Set<string> | null = null;
 export function easyRomsKnownDirs(): Set<string> {
   if (knownDirs) return knownDirs;
   const out = new Set<string>();
-  for (const id of ['r36s_arkos', 'r36s_darkos'] as const) {
+  for (const id of ['r36s_arkos', 'r36s_darkos', 'r36s_arkos4clone'] as const) {
     for (const it of SD_FIRMWARE_PROFILES[id].items) {
       if (it.isFile) continue;
       const top = it.path.split('/').filter(Boolean)[0];

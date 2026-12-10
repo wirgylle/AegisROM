@@ -95,6 +95,8 @@ test('CHD inspection with chdman', (t) => {
     assert.equal(info!.truncated, false);
     assert.deepEqual(chdIssues(info!, 'psx').map((i) => i.code), ['chdCookedTrack']);
     assert.deepEqual(chdIssues(info!, 'saturn'), []);
+    // ISO PS2 через createcd: предупреждение и пересборка в DVD-CHD. / A PS2 ISO packed with createcd.
+    assert.deepEqual(chdIssues(info!, 'ps2').map((i) => i.code), ['chdPs2IsoAsCd']);
     const size = readFileSync(join(dir, 'g.chd')).length;
     truncateSync(join(dir, 'g.chd'), size - 50);
     const cut = await inspectChd(named(new Uint8Array(readFileSync(join(dir, 'g.chd'))), 'g.chd'));

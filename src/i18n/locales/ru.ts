@@ -1252,6 +1252,7 @@ export const RU: TranslationDict = {
   'engine.conv.chdExtract': 'Распаковка .chd ({src} ➔ {dst}) через chdman.exe extractcd',
   'engine.conv.chdCompressMdf': 'Сжатие Alcohol .mdf+.mds ➔ .chd (нормализация в .bin+.cue + chdman.exe createcd)',
   'engine.conv.chdCompressCue': 'Сжатие комплекта {src} (все треки) ➔ .chd (v5 LZMA+FLAC) через chdman.exe createcd',
+  'engine.conv.chdCompressDvd': 'Сжатие DVD-образа ({src} ➔ .chd) через chdman.exe createdvd (PS2/PSP)',
   'engine.conv.chdCompressIso': 'Сжатие образа диска ({src} ➔ .chd v5 LZMA+FLAC) через chdman.exe createcd',
   'engine.conv.needPsx2Psp': 'Упаковка в EBOOT.PBP требует PSX2PSP (в браузере без фейкового переименования — остаётся .bin+.cue/.iso)',
   'engine.conv.needMaxcso': 'Сжатие в .cso требует maxcso/ciso (без утилиты файл сохраняется как оригинальный {src})',

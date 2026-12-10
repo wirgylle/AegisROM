@@ -1252,6 +1252,7 @@ export const JA: TranslationDict = {
   'engine.conv.chdExtract': 'chdman.exe extractcd により .chd ({src} ➔ {dst}) を展開',
   'engine.conv.chdCompressMdf': '.mdf+.mds ➔ .chd 圧縮（BIN+CUE正規化 + chdman.exe createcd）',
   'engine.conv.chdCompressCue': '{src} セット（全トラック）を chdman.exe createcd で .chd (v5) へ圧縮',
+  'engine.conv.chdCompressDvd': 'DVDイメージを圧縮（{src} ➔ .chd、chdman.exe createdvd、PS2/PSP）',
   'engine.conv.chdCompressIso': 'ディスクイメージ（{src} ➔ .chd v5 LZMA+FLAC）を chdman.exe で圧縮',
   'engine.conv.needPsx2Psp': 'EBOOT.PBP 化には PSX2PSP が必要（ブラウザでは .bin+.cue/.iso をそのまま保持）',
   'engine.conv.needMaxcso': '.cso 圧縮には maxcso/ciso が必要（未導入時は元の {src} を保持）',

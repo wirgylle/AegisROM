@@ -91,3 +91,13 @@ test('console key aliases', () => {
   assert.equal(normalizeBiosConsoleKey('Mega-CD'), 'segacd');
   assert.equal(normalizeBiosConsoleKey('DC'), 'dreamcast');
 });
+
+// R36S (ArkOS4Clone, ARMSX2): BIOS PS2 кладётся плоско в bios/, остальное как в справочнике.
+// R36S (ArkOS4Clone, ARMSX2): the PS2 BIOS goes flat into bios/, the rest follows the guide.
+test('biosDestPathForProfile flattens PS2 BIOS for R36S only', async () => {
+  const { biosDestPathForProfile } = await import('./biosCheck.ts');
+  const ps2 = { to: 'pcsx2/bios/scph39001.bin', system: 'ps2' };
+  assert.equal(biosDestPathForProfile('r36s_arkos', ps2), 'scph39001.bin');
+  assert.equal(biosDestPathForProfile('steamdeck_emudeck', ps2), 'pcsx2/bios/scph39001.bin');
+  assert.equal(biosDestPathForProfile('r36s_arkos', { to: 'dc/dc_boot.bin', system: 'dreamcast' }), 'dc/dc_boot.bin');
+});

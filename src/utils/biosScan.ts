@@ -2,7 +2,7 @@
 // BIOS folder on disk via the File System Access API: walk, hash, copy.
 import { md5Hex } from './md5';
 import { calculateCRC32 } from './hasher';
-import { buildBiosReport, biosFilesForConsoles, type ScannedBiosFile } from './biosCheck';
+import { buildBiosReport, biosDestPathForProfile, biosFilesForConsoles, type ScannedBiosFile } from './biosCheck';
 import { normalizeBiosConsoleKey } from '../data/bios/biosGuide';
 import { checkOrRequestHandlePermission, loadDirectoryHandleRecord } from './persistentHandles';
 
@@ -191,7 +191,10 @@ export async function copyBiosIntoBuild(
   }
   if (perm !== 'granted') return { copied: 0, dir, skipped: 'noAccess' };
   const keys = Array.from(new Set(consoleShorts.map(normalizeBiosConsoleKey)));
-  const list = biosFilesForConsoles(buildBiosReport(cache.files), keys);
+  const list = biosFilesForConsoles(buildBiosReport(cache.files), keys).map((it) => ({
+    ...it,
+    to: biosDestPathForProfile(profileId, it),
+  }));
   if (list.length === 0) return { copied: 0, dir, skipped: 'nothing' };
   let destRoot = targetRoot;
   for (const seg of dir.split('/').filter(Boolean)) destRoot = await destRoot.getDirectoryHandle(seg, { create: true });

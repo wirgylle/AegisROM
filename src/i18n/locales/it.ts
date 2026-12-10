@@ -1252,6 +1252,7 @@ export const IT: TranslationDict = {
   'engine.conv.chdExtract': 'Estrai .chd ({src} ➔ {dst}) tramite chdman.exe extractcd',
   'engine.conv.chdCompressMdf': 'Comprimi Alcohol .mdf+.mds ➔ .chd (pre-normalizza in .bin+.cue + chdman.exe createcd)',
   'engine.conv.chdCompressCue': 'Comprimi set {src} (tutte le tracce) ➔ .chd (v5 LZMA+FLAC) via chdman.exe createcd',
+  'engine.conv.chdCompressDvd': 'Comprimi immagine DVD ({src} ➔ .chd) via chdman.exe createdvd (PS2/PSP)',
   'engine.conv.chdCompressIso': 'Comprimi immagine disco ({src} ➔ .chd v5 LZMA+FLAC) via chdman.exe createcd',
   'engine.conv.needPsx2Psp': 'Creazione EBOOT.PBP richiede PSX2PSP (nel browser preserva intatto .bin+.cue/.iso originale)',
   'engine.conv.needMaxcso': 'Compressione .cso richiede maxcso/ciso (senza tool, mantiene {src} originale)',
